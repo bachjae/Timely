@@ -1,10 +1,15 @@
 package com.example.ui.viewmodel
 
+import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
+import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.CalendarSyncManager
 import com.example.domain.engine.FocusAudioSynthesizer
+import com.example.domain.gamification.GamificationEngine
+import com.example.domain.gamification.HamsterMood
+import com.example.domain.gamification.MoodContext
 
 data class PlannerUiState(
     val selectedDate: String = "",
@@ -17,8 +22,8 @@ data class PlannerUiState(
     val allRituals: List<DailyRitualEntity> = emptyList(),
     val isBacklogDrawerOpen: Boolean = false,
     val activeTab: NavigationTab = NavigationTab.TODAY,
-    
-    // Focus Mode
+
+    // Focus Mode (contextual -- launched from a task, not a nav tab)
     val activeFocusTask: TaskBlockEntity? = null,
     val focusTimerRunning: Boolean = false,
     val focusRemainingSeconds: Int = 25 * 60,
@@ -27,7 +32,8 @@ data class PlannerUiState(
     val isFocusSoundPlaying: Boolean = false,
     val dndEnabled: Boolean = true,
     val focusNotes: String = "",
-    
+    val isFocusSessionVisible: Boolean = false,
+
     // Sync & Security
     val syncStatus: CalendarSyncManager.SyncStatus = CalendarSyncManager.SyncStatus(),
     val isEncryptionEnabled: Boolean = true,
@@ -39,12 +45,27 @@ data class PlannerUiState(
     val peakEnergyMorningStart: Int = 510, // 8:30 AM
     val peakEnergyMorningEnd: Int = 720,   // 12:00 PM
 
+    // Timmy the Butler -- gamification state, all derived from real calendar data
+    val todayDateString: String = "",
+    val mascotProfile: MascotProfileEntity = MascotProfileEntity(id = 0),
+    val mascotMood: HamsterMood = HamsterMood.FLOW_HAPPY,
+    val moodContext: MoodContext = MoodContext(),
+    val currentEnergy: Float = 0.5f,
+    val harmony: GamificationEngine.HarmonyBreakdown = GamificationEngine.HarmonyBreakdown(0, 0, 0, 0),
+    val contractProgress: GamificationEngine.ContractProgress = GamificationEngine.ContractProgress(
+        morningAnchorDone = false, zeroOverlapsDone = false, afternoonTriageDone = false
+    ),
+    val todaysContractRow: DailyContractEntity? = null,
+    val timmyPageTab: TimmyPageTab = TimmyPageTab.MOOD,
+    val recentSeedGain: Int? = null, // transient -- one-shot toast/animation trigger, cleared after consumption
+
     // Dialogs & Modals
     val isMorningKickoffOpen: Boolean = false,
     val isEveningWrapupOpen: Boolean = false,
     val isAddTaskDialogOpen: Boolean = false,
     val isAddHabitDialogOpen: Boolean = false,
     val isSyncHubOpen: Boolean = false,
+    val isIcsImporting: Boolean = false,
     val isCsvExportOpen: Boolean = false,
     val generatedCsvContent: String = "",
     val taskToEdit: TaskBlockEntity? = null,
@@ -55,8 +76,10 @@ data class PlannerUiState(
 enum class NavigationTab {
     TODAY,
     CALENDAR,
+    TIMMY,
     EXPLORE,
-    FOCUS,
     ANALYTICS,
     SETTINGS
 }
+
+enum class TimmyPageTab { MOOD, WARDROBE, CONTRACT }

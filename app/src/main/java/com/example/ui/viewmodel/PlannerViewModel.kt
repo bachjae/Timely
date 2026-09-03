@@ -6,8 +6,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
+import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
+import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.repository.PlannerRepository
 import com.example.data.repository.SampleDataProvider
@@ -15,6 +17,8 @@ import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncManager
 import com.example.domain.engine.CsvExportManager
 import com.example.domain.engine.FocusAudioSynthesizer
+import com.example.domain.gamification.AccessoryCatalog
+import com.example.domain.gamification.GamificationEngine
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +27,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** Immutable snapshot of the persisted sources this ViewModel reacts to. */
+private data class CoreSnapshot(
+    val allTasks: List<TaskBlockEntity>,
+    val habits: List<HabitEntity>,
+    val rituals: List<DailyRitualEntity>,
+    val mascotProfile: MascotProfileEntity,
+    val todaysContractRow: DailyContractEntity?
+)
 
 class PlannerViewModel(
     application: Application,
@@ -34,34 +47,69 @@ class PlannerViewModel(
 
     private var timerJob: Job? = null
 
+    /** Ticks once a minute so mood/energy/harmony re-evaluate against the real clock even with no DB writes. */
+    private val _nowTick = MutableStateFlow(System.currentTimeMillis())
+
     init {
-        // Observe tasks, backlog, habits, and rituals reactively
         viewModelScope.launch {
+            while (true) {
+                delay(60_000)
+                _nowTick.value = System.currentTimeMillis()
+            }
+        }
+
+        // Observe tasks, habits, rituals, and Timmy's profile reactively; recompute every derived
+        // gamification value (mood, harmony, contract, energy) from the real live state each tick.
+        viewModelScope.launch {
+            val todayDateForContract = SampleDataProvider.getTodayDateString()
             combine(
                 repository.getAllTasks(),
                 repository.getAllHabits(),
                 repository.getAllRituals(),
-                _uiState
-            ) { allTasks, habits, rituals, state ->
-                val dateFiltered = allTasks.filter { it.dateString == state.selectedDate && !it.isBacklog }
-                val backlog = allTasks.filter { it.isBacklog }
-                val currentRitual = rituals.find { it.dateString == state.selectedDate }
-                    ?: DailyRitualEntity(dateString = state.selectedDate)
+                repository.observeMascotProfile(),
+                repository.observeContract(todayDateForContract)
+            ) { allTasks, habits, rituals, mascotProfile, contractRow ->
+                CoreSnapshot(allTasks, habits, rituals, mascotProfile ?: MascotProfileEntity(id = 0), contractRow)
+            }.combine(_uiState) { core, state -> core to state }
+                .combine(_nowTick) { pair, now -> Triple(pair.first, pair.second, now) }
+                .collect { (core, state, now) ->
+                    val dateFiltered = core.allTasks.filter { it.dateString == state.selectedDate && !it.isBacklog }
+                    val backlog = core.allTasks.filter { it.isBacklog }
+                    val currentRitual = core.rituals.find { it.dateString == state.selectedDate }
+                        ?: DailyRitualEntity(dateString = state.selectedDate)
 
-                // Apply defensive locking proximity check
-                val defensivelyLocked = AutoSchedulerEngine.evaluateDefensiveLocks(dateFiltered)
+                    val todayDateString = SampleDataProvider.getTodayDateString()
+                    val nowMinutes = SampleDataProvider.getNowMinutesOfDay()
+                    val todayTasks = core.allTasks.filter { it.dateString == todayDateString && !it.isBacklog }
+                    val todayRitual = core.rituals.find { it.dateString == todayDateString }
 
-                state.copy(
-                    allTasks = allTasks,
-                    scheduledTasks = defensivelyLocked,
-                    backlogTasks = backlog,
-                    habits = habits,
-                    allRituals = rituals,
-                    currentRitual = currentRitual
-                )
-            }.collect { updatedState ->
-                _uiState.value = updatedState
-            }
+                    // Only defensively lock imminent blocks when actually viewing today's schedule.
+                    val evalMinutes = if (state.selectedDate == todayDateString) nowMinutes else -1
+                    val defensivelyLocked = AutoSchedulerEngine.evaluateDefensiveLocks(dateFiltered, evalMinutes)
+
+                    val mood = GamificationEngine.evaluateMood(todayTasks, core.mascotProfile, nowMinutes, now)
+                    val moodContext = GamificationEngine.buildMoodContext(todayTasks, nowMinutes)
+                    val harmony = GamificationEngine.computeHarmonyScore(todayTasks, todayRitual)
+                    val contract = GamificationEngine.evaluateContract(todayTasks, todayRitual)
+                    val energy = GamificationEngine.currentEnergy(core.mascotProfile, now)
+
+                    _uiState.value = state.copy(
+                        allTasks = core.allTasks,
+                        scheduledTasks = defensivelyLocked,
+                        backlogTasks = backlog,
+                        habits = core.habits,
+                        allRituals = core.rituals,
+                        currentRitual = currentRitual,
+                        todayDateString = todayDateString,
+                        mascotProfile = core.mascotProfile,
+                        mascotMood = mood,
+                        moodContext = moodContext,
+                        currentEnergy = energy,
+                        harmony = harmony,
+                        contractProgress = contract,
+                        todaysContractRow = core.todaysContractRow
+                    )
+                }
         }
     }
 
@@ -97,12 +145,17 @@ class PlannerViewModel(
 
     fun toggleTaskCompletion(task: TaskBlockEntity) {
         viewModelScope.launch {
+            val completingNow = !task.isCompleted
             val updated = task.copy(
-                isCompleted = !task.isCompleted,
-                actualMinutesSpent = if (!task.isCompleted && task.actualMinutesSpent == 0) task.durationMinutes else task.actualMinutesSpent
+                isCompleted = completingNow,
+                actualMinutesSpent = if (completingNow && task.actualMinutesSpent == 0) task.durationMinutes else task.actualMinutesSpent
             )
             repository.updateTask(updated)
-            showSnackbar(if (updated.isCompleted) "Completed: ${task.title} 🎉" else "Marked pending: ${task.title}")
+            if (completingNow) {
+                awardSeeds(1, "Nice work! +1 seed for finishing '${task.title}' 🌻")
+            } else {
+                showSnackbar("Marked pending: ${task.title}")
+            }
         }
     }
 
@@ -177,7 +230,8 @@ class PlannerViewModel(
             repository.updateTask(updated)
             repository.recalculateTravelBuffersForDate(_uiState.value.selectedDate)
             repository.recalculateTravelBuffersForDate(tomorrow)
-            showSnackbar("Deferred '${task.title}' to tomorrow")
+            // Anti-Guilt Protection: proactively rescheduling instead of ghosting a block is rewarded, not punished.
+            awardSeeds(1, "Responsible reschedule — +1 seed. '${task.title}' moved to tomorrow.")
         }
     }
 
@@ -187,7 +241,7 @@ class PlannerViewModel(
         viewModelScope.launch {
             val currentDate = _uiState.value.selectedDate
             repository.runAutoScheduleForDate(currentDate)
-            showSnackbar("✨ Auto-scheduled day with circadian windows & travel buffers!")
+            awardSeeds(1, "✨ Auto-scheduled with circadian windows & travel buffers! +1 seed")
         }
     }
 
@@ -195,7 +249,7 @@ class PlannerViewModel(
         viewModelScope.launch {
             val currentDate = _uiState.value.selectedDate
             repository.recalculateTravelBuffersForDate(currentDate)
-            showSnackbar("🚗 Auto-calculated & inserted travel buffers for location shifts!")
+            awardSeeds(1, "🚗 Travel buffers auto-inserted! +1 seed")
         }
     }
 
@@ -258,7 +312,7 @@ class PlannerViewModel(
             )
             repository.saveRitual(updated)
             _uiState.update { it.copy(isMorningKickoffOpen = false) }
-            showSnackbar("☀️ Morning plan locked in! Let's conquer the day. ⚡")
+            awardSeeds(1, "☀️ Morning plan locked in — +1 seed. Let's conquer the day! ⚡")
         }
     }
 
@@ -281,7 +335,7 @@ class PlannerViewModel(
         }
     }
 
-    // --- Focus / Pomodoro Mode ---
+    // --- Focus / Pomodoro Mode (contextual: launched from a task, not a nav tab) ---
 
     fun startFocusSession(task: TaskBlockEntity? = null, durationMinutes: Int = 25) {
         timerJob?.cancel()
@@ -292,7 +346,7 @@ class PlannerViewModel(
                 focusTotalSeconds = totalSecs,
                 focusRemainingSeconds = totalSecs,
                 focusTimerRunning = true,
-                activeTab = NavigationTab.FOCUS
+                isFocusSessionVisible = true
             )
         }
 
@@ -301,6 +355,12 @@ class PlannerViewModel(
         }
 
         startTimerCountdown()
+    }
+
+    fun closeFocusSession() {
+        timerJob?.cancel()
+        FocusAudioSynthesizer.stopSound()
+        _uiState.update { it.copy(isFocusSessionVisible = false, focusTimerRunning = false) }
     }
 
     private fun startTimerCountdown() {
@@ -361,11 +421,12 @@ class PlannerViewModel(
                     actualMinutesSpent = activeTask.actualMinutesSpent + logActualMinutes
                 )
                 repository.updateTask(updated)
-                showSnackbar("Logged $logActualMinutes mins to '${activeTask.title}'")
+                awardSeeds(1, "Logged $logActualMinutes mins to '${activeTask.title}' — +1 seed 🌻")
             }
         }
         resetFocusTimer()
         FocusAudioSynthesizer.stopSound()
+        _uiState.update { it.copy(isFocusSessionVisible = false) }
     }
 
     // --- Google Calendar & Ecosystem Sync ---
@@ -396,6 +457,35 @@ class PlannerViewModel(
                 "Privacy Masking active: Personal blocks masked as 'Busy' 🔒"
             else "Privacy Masking disabled: Titles shared openly 🔓"
         )
+    }
+
+    /**
+     * Universal calendar import: fetches a plain .ics feed URL (Google/Outlook/Apple/any app's
+     * public "secret address in iCal format" link) and imports its events for the next 30 days.
+     * No auth, no per-provider integration -- see [com.example.domain.engine.IcsCalendarImporter].
+     */
+    fun importFromIcsUrl(url: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isIcsImporting = true) }
+            val result = com.example.domain.engine.IcsCalendarImporter.fetchAndParse(url)
+            when (result) {
+                is com.example.domain.engine.IcsCalendarImporter.ImportResult.Success -> {
+                    val now = System.currentTimeMillis()
+                    val thirtyDaysOut = now + 30L * 24 * 60 * 60 * 1000
+                    val blocks = com.example.domain.engine.IcsCalendarImporter.toTaskBlocks(result.events, now - 86_400_000L, thirtyDaysOut)
+                    if (blocks.isEmpty()) {
+                        showSnackbar("Connected, but no events in the next 30 days to import.")
+                    } else {
+                        repository.insertTasks(blocks)
+                        showSnackbar("📅 Imported ${blocks.size} event${if (blocks.size == 1) "" else "s"} from your calendar!")
+                    }
+                }
+                is com.example.domain.engine.IcsCalendarImporter.ImportResult.Failure -> {
+                    showSnackbar(result.message)
+                }
+            }
+            _uiState.update { it.copy(isIcsImporting = false) }
+        }
     }
 
     fun importTasksFromInbox() {
@@ -471,6 +561,105 @@ class PlannerViewModel(
 
     fun setAddHabitVisible(visible: Boolean) {
         _uiState.update { it.copy(isAddHabitDialogOpen = visible) }
+    }
+
+    // --- Timmy the Butler: gamification actions ---
+
+    fun setTimmyPageTab(tab: TimmyPageTab) {
+        _uiState.update { it.copy(timmyPageTab = tab) }
+    }
+
+    /** Drag-to-feed drop: spends one seed, grants XP, tops up Autopilot Energy. No-op if the dish is empty. */
+    fun feedTimmy() {
+        viewModelScope.launch {
+            val profile = _uiState.value.mascotProfile
+            if (profile.seedsAvailable <= 0) {
+                showSnackbar("No seeds in the dish yet — complete a block to earn one 🌻")
+                return@launch
+            }
+            val levelBefore = profile.level
+            val updated = GamificationEngine.applyFeed(profile, System.currentTimeMillis())
+            repository.saveMascotProfile(updated)
+            if (updated.level > levelBefore) {
+                showSnackbar("🎉 ${updated.name} leveled up to ${updated.level} — ${GamificationEngine.rankTitleForLevel(updated.level)}!")
+            }
+        }
+    }
+
+    fun unlockAccessory(accessoryId: String) {
+        viewModelScope.launch {
+            val item = AccessoryCatalog.byId(accessoryId) ?: return@launch
+            val profile = _uiState.value.mascotProfile
+            val unlocked = AccessoryCatalog.parseIdSet(profile.unlockedAccessoriesCsv)
+            if (accessoryId in unlocked) {
+                equipAccessory(accessoryId)
+                return@launch
+            }
+            if (profile.seedsAvailable < item.seedPrice) {
+                showSnackbar("Need ${item.seedPrice - profile.seedsAvailable} more seeds for ${item.displayName} 🌻")
+                return@launch
+            }
+            val newUnlocked = unlocked + accessoryId
+            val newEquipped = AccessoryCatalog.parseIdSet(profile.equippedAccessoriesCsv)
+                .filterNot { AccessoryCatalog.byId(it)?.slot == item.slot }
+                .toSet() + accessoryId
+            val updated = profile.copy(
+                seedsAvailable = profile.seedsAvailable - item.seedPrice,
+                unlockedAccessoriesCsv = AccessoryCatalog.toCsv(newUnlocked),
+                equippedAccessoriesCsv = AccessoryCatalog.toCsv(newEquipped)
+            )
+            repository.saveMascotProfile(updated)
+            showSnackbar("Unlocked & equipped ${item.displayName}! ✨")
+        }
+    }
+
+    fun equipAccessory(accessoryId: String) {
+        viewModelScope.launch {
+            val item = AccessoryCatalog.byId(accessoryId) ?: return@launch
+            val profile = _uiState.value.mascotProfile
+            val unlocked = AccessoryCatalog.parseIdSet(profile.unlockedAccessoriesCsv)
+            if (accessoryId !in unlocked) {
+                unlockAccessory(accessoryId)
+                return@launch
+            }
+            val currentlyEquipped = AccessoryCatalog.parseIdSet(profile.equippedAccessoriesCsv)
+            val alreadyEquipped = accessoryId in currentlyEquipped
+            val newEquipped = if (alreadyEquipped) {
+                currentlyEquipped - accessoryId
+            } else {
+                currentlyEquipped.filterNot { AccessoryCatalog.byId(it)?.slot == item.slot }.toSet() + accessoryId
+            }
+            repository.saveMascotProfile(profile.copy(equippedAccessoriesCsv = AccessoryCatalog.toCsv(newEquipped)))
+        }
+    }
+
+    /** Claims today's "Heist Complete" reward once all 3 Daily Contract objectives are done. */
+    fun claimContractReward() {
+        viewModelScope.launch {
+            val today = _uiState.value.todayDateString
+            val progress = _uiState.value.contractProgress
+            if (!progress.allDone) return@launch
+            val existing = repository.getContractOnce(today)
+            if (existing?.rewardClaimed == true) return@launch
+            repository.saveContract(
+                DailyContractEntity(
+                    dateString = today,
+                    morningAnchorDone = progress.morningAnchorDone,
+                    zeroOverlapsDone = progress.zeroOverlapsDone,
+                    afternoonTriageDone = progress.afternoonTriageDone,
+                    rewardClaimed = true
+                )
+            )
+            awardSeeds(3, "🏆 Heist Complete! Golden Seed Drop — +3 seeds")
+        }
+    }
+
+    private fun awardSeeds(count: Int, message: String) {
+        viewModelScope.launch {
+            val updated = GamificationEngine.grantSeeds(_uiState.value.mascotProfile, count)
+            repository.saveMascotProfile(updated)
+            showSnackbar(message)
+        }
     }
 
     override fun onCleared() {

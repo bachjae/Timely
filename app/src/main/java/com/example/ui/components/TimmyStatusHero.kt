@@ -1,0 +1,182 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.domain.gamification.GamificationEngine
+import com.example.ui.theme.AccentIndigo
+import kotlin.math.roundToInt
+
+/**
+ * The Today screen's greeting hero: Harmony Score ring + Daily Contract mini-tracker,
+ * both computed live from real calendar state (see [GamificationEngine]).
+ */
+@Composable
+fun TimmyStatusHero(
+    greeting: String,
+    subtitle: String,
+    harmony: GamificationEngine.HarmonyBreakdown,
+    contractProgress: GamificationEngine.ContractProgress,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .testTag("timmy_status_hero"),
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = AccentIndigo),
+        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(58.dp)) {
+                    androidx.compose.foundation.Canvas(modifier = Modifier.size(58.dp)) {
+                        val stroke = 6.dp.toPx()
+                        drawArc(
+                            color = Color.White.copy(alpha = 0.22f),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(stroke, cap = StrokeCap.Round),
+                            size = Size(size.width - stroke, size.height - stroke),
+                            topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2)
+                        )
+                        drawArc(
+                            color = Color.White,
+                            startAngle = -90f,
+                            sweepAngle = 360f * (harmony.total / 100f).coerceIn(0f, 1f),
+                            useCenter = false,
+                            style = Stroke(stroke, cap = StrokeCap.Round),
+                            size = Size(size.width - stroke, size.height - stroke),
+                            topLeft = androidx.compose.ui.geometry.Offset(stroke / 2, stroke / 2)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${harmony.total}%", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                ContractChip("Morning anchor", contractProgress.morningAnchorDone, Modifier.weight(1f))
+                ContractChip("Zero overlaps", contractProgress.zeroOverlapsDone, Modifier.weight(1f))
+                ContractChip("PM triage", contractProgress.afternoonTriageDone, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContractChip(label: String, done: Boolean, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(Color.White.copy(alpha = 0.16f))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(14.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (done) Color(0xFF3FE0A0) else Color.White.copy(alpha = 0.22f)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (done) Text("✓", fontSize = 9.sp, color = Color(0xFF123829), fontWeight = FontWeight.Bold)
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+            color = Color.White,
+            textAlign = TextAlign.Start,
+            maxLines = 1
+        )
+    }
+}
+
+/** Compact seed/energy stat row shown just under the hero. */
+@Composable
+fun TimmyQuickStatsRow(
+    seedsAvailable: Int,
+    energy: Float,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Card(
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("$seedsAvailable", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
+                Text("🌻 Seeds banked", style = MaterialTheme.typography.labelSmall, color = com.example.ui.theme.Slate500)
+            }
+        }
+        Card(
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("${(energy * 100).roundToInt()}%", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = AccentIndigo)
+                Text("⚡ Autopilot", style = MaterialTheme.typography.labelSmall, color = com.example.ui.theme.Slate500)
+            }
+        }
+    }
+}

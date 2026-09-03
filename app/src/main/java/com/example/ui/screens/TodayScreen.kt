@@ -64,13 +64,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelTimeManager
+import com.example.domain.gamification.dialogueFor
 import com.example.ui.components.BacklogDockDrawer
 import com.example.ui.components.CircadianPillTabs
 import com.example.ui.components.TaskBlockCard
 import com.example.ui.components.WeekCalendarStrip
-import com.example.ui.mascot.HamsterMascot
-import com.example.ui.mascot.MascotCompanionCard
-import com.example.ui.mascot.MascotState
+import com.example.ui.components.TimmyQuickStatsRow
+import com.example.ui.components.TimmyStatusHero
+import com.example.ui.mascot.TimmyMoodPortrait
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.BorderCrisp
@@ -188,17 +189,19 @@ fun TodayScreen(
                                 ),
                                 color = Slate900
                             )
-                            // Mini Mascot indicator
+                            // Timmy avatar -- tap to jump to his tab
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(26.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFEF3C7)),
+                                    .background(Color.White)
+                                    .clickable { viewModel.setActiveTab(NavigationTab.TIMMY) }
+                                    .testTag("btn_timmy_avatar"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                HamsterMascot(
-                                    state = if (celebrationActive) MascotState.CELEBRATION else MascotState.IDLE,
-                                    size = 20.dp
+                                TimmyMoodPortrait(
+                                    mood = uiState.mascotMood,
+                                    size = 22.dp
                                 )
                             }
                         }
@@ -322,12 +325,19 @@ fun TodayScreen(
                 }
             }
 
-            // 2. Mascot Companion Banner (Solves clutter & adds delightful momentum)
+            // 2. Timmy's status hero -- Harmony Score + Daily Contract, both computed live
             item {
-                MascotCompanionCard(
-                    completedCount = completedCount,
-                    totalCount = totalCount,
-                    currentFocusTask = uiState.activeFocusTask?.title
+                TimmyStatusHero(
+                    greeting = "Good ${timeOfDayGreeting()}, Jae",
+                    subtitle = uiState.mascotMood.dialogueFor(uiState.moodContext),
+                    harmony = uiState.harmony,
+                    contractProgress = uiState.contractProgress
+                )
+            }
+            item {
+                TimmyQuickStatsRow(
+                    seedsAvailable = uiState.mascotProfile.seedsAvailable,
+                    energy = uiState.currentEnergy
                 )
             }
 
@@ -499,8 +509,8 @@ fun TodayScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            HamsterMascot(
-                                state = MascotState.IDLE,
+                            TimmyMoodPortrait(
+                                mood = uiState.mascotMood,
                                 size = 64.dp
                             )
                             Text(
@@ -580,7 +590,6 @@ fun TodayScreen(
                                             onToggleDefensiveLock = { viewModel.toggleDefensiveLock(task) },
                                             onStartFocus = {
                                                 viewModel.startFocusSession(task, task.durationMinutes)
-                                                viewModel.setActiveTab(NavigationTab.FOCUS)
                                             },
                                             onMeetingRanLong = { extra -> viewModel.handleMeetingRanLong(task, extra) },
                                             onDeferToTomorrow = { viewModel.snoozeTaskToTomorrow(task) },
@@ -689,7 +698,6 @@ fun TodayScreen(
                             onToggleDefensiveLock = { viewModel.toggleDefensiveLock(task) },
                             onStartFocus = {
                                 viewModel.startFocusSession(task, task.durationMinutes)
-                                viewModel.setActiveTab(NavigationTab.FOCUS)
                             },
                             onMeetingRanLong = { extra -> viewModel.handleMeetingRanLong(task, extra) },
                             onDeferToTomorrow = { viewModel.snoozeTaskToTomorrow(task) },
@@ -736,5 +744,14 @@ fun TodayScreen(
                 onClose = { viewModel.toggleBacklogDrawer() }
             )
         }
+    }
+}
+
+private fun timeOfDayGreeting(): String {
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    return when {
+        hour < 12 -> "morning"
+        hour < 17 -> "afternoon"
+        else -> "evening"
     }
 }

@@ -9,15 +9,19 @@ import androidx.room.RoomDatabase
     entities = [
         TaskBlockEntity::class,
         HabitEntity::class,
-        DailyRitualEntity::class
+        DailyRitualEntity::class,
+        MascotProfileEntity::class,
+        DailyContractEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskBlockDao(): TaskBlockDao
     abstract fun habitDao(): HabitDao
     abstract fun dailyRitualDao(): DailyRitualDao
+    abstract fun mascotProfileDao(): MascotProfileDao
+    abstract fun dailyContractDao(): DailyContractDao
 
     companion object {
         @Volatile

@@ -34,7 +34,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,8 +54,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.heightIn
 import com.example.domain.engine.CalendarSyncManager
-import com.example.ui.mascot.HamsterIcon
-import com.example.ui.mascot.HamsterIconType
+import com.example.domain.gamification.HamsterMood
+import com.example.ui.mascot.TimmyArt
+import com.example.ui.mascot.TimmyPortrait
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -61,8 +69,12 @@ fun SyncHubDialog(
     onTriggerSync: () -> Unit,
     onTogglePrivacyMasking: () -> Unit,
     onImportInbox: () -> Unit,
+    onImportIcs: (String) -> Unit,
+    isIcsImporting: Boolean,
     onDismiss: () -> Unit
 ) {
+    var icsUrl by remember { mutableStateOf("") }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -127,7 +139,7 @@ fun SyncHubDialog(
                                         .background(LimeChartreuse),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    HamsterIcon(icon = HamsterIconType.SyncPhone, size = 32.dp)
+                                    TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.WORKING), size = 32.dp)
                                 }
                                 Column {
                                     Text("Google Calendar", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = DarkCharcoal)
@@ -223,6 +235,61 @@ fun SyncHubDialog(
                                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Import", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Universal .ics import -- works with Google/Outlook/Apple/any calendar app,
+                // no login required (just a plain public "iCal format" feed URL).
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.Link, contentDescription = null, tint = DarkCharcoal, modifier = Modifier.size(18.dp))
+                            Text("Connect Any Calendar", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp), color = DarkCharcoal)
+                        }
+                        Text(
+                            "Paste a public .ics link (Google's \"Secret address in iCal format\", Outlook's \"Publish a calendar\" link, Apple Calendar's share link, etc). No sign-in needed.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                        )
+                        OutlinedTextField(
+                            value = icsUrl,
+                            onValueChange = { icsUrl = it },
+                            placeholder = { Text("https://calendar.google.com/.../basic.ics") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("input_ics_url"),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = DarkCharcoal, focusedLabelColor = DarkCharcoal)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { if (icsUrl.isNotBlank()) onImportIcs(icsUrl) },
+                            enabled = icsUrl.isNotBlank() && !isIcsImporting,
+                            colors = ButtonDefaults.buttonColors(containerColor = DarkCharcoal, contentColor = Color.White),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_import_ics")
+                        ) {
+                            if (isIcsImporting) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                            } else {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Import Calendar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

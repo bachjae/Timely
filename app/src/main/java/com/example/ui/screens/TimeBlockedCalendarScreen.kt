@@ -447,7 +447,6 @@ fun TimeBlockedCalendarScreen(
                 onToggleDefensiveLock = { task -> viewModel.toggleDefensiveLock(task) },
                 onStartFocus = { task ->
                     viewModel.startFocusSession(task, task.durationMinutes)
-                    viewModel.setActiveTab(NavigationTab.FOCUS)
                 },
                 onMeetingRanLong = { task, extra -> viewModel.handleMeetingRanLong(task, extra) },
                 onDeferToTomorrow = { task -> viewModel.snoozeTaskToTomorrow(task) },

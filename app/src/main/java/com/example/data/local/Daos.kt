@@ -70,3 +70,27 @@ interface DailyRitualDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdate(ritual: DailyRitualEntity)
 }
+
+@Dao
+interface MascotProfileDao {
+    @Query("SELECT * FROM mascot_profile WHERE id = 0 LIMIT 1")
+    fun observeProfile(): Flow<MascotProfileEntity?>
+
+    @Query("SELECT * FROM mascot_profile WHERE id = 0 LIMIT 1")
+    suspend fun getProfile(): MascotProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: MascotProfileEntity)
+}
+
+@Dao
+interface DailyContractDao {
+    @Query("SELECT * FROM daily_contract WHERE dateString = :dateString LIMIT 1")
+    fun observeContract(dateString: String): Flow<DailyContractEntity?>
+
+    @Query("SELECT * FROM daily_contract WHERE dateString = :dateString LIMIT 1")
+    suspend fun getContract(dateString: String): DailyContractEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(contract: DailyContractEntity)
+}

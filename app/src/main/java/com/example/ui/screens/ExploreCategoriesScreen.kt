@@ -51,8 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.heightIn
 import com.example.data.repository.SampleDataProvider
-import com.example.ui.mascot.HamsterMascot
-import com.example.ui.mascot.MascotState
+import com.example.domain.gamification.HamsterMood
+import com.example.ui.mascot.TimmyArt
+import com.example.ui.mascot.TimmyPortrait
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -232,7 +233,7 @@ fun ExploreCategoriesScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    HamsterMascot(state = MascotState.IDLE, size = 64.dp)
+                    TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.FLOW_HAPPY), size = 64.dp)
                     Text(
                         text = "No recurring habits yet",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),

@@ -67,3 +67,34 @@ data class DailyRitualEntity(
     val plannedFocusMinutes: Int = 270,
     val meetingMinutes: Int = 120
 )
+
+/**
+ * Singleton row (id is always 0) holding Timmy's persistent gamification state:
+ * economy (seeds/xp/level), Autopilot Energy, and wardrobe unlock/equip sets.
+ */
+@Entity(tableName = "mascot_profile")
+data class MascotProfileEntity(
+    @PrimaryKey
+    val id: Int = 0,
+    val name: String = "Timmy",
+    val level: Int = 1,
+    val currentXp: Int = 0,
+    val xpToNextLevel: Int = 100,
+    val seedsAvailable: Int = 0,
+    val totalSeedsHarvested: Int = 0,
+    val autopilotEnergy: Float = 0.5f, // 0f..1f, value as-of lastFedTimestamp (decays with time -- see GamificationEngine)
+    val lastFedTimestamp: Long = 0L,
+    val equippedAccessoriesCsv: String = "acc_glasses_default",
+    val unlockedAccessoriesCsv: String = "acc_glasses_default"
+)
+
+/** Today's 3-objective "Daily Schedule Contract" ("The Heist"), one row per date. */
+@Entity(tableName = "daily_contract")
+data class DailyContractEntity(
+    @PrimaryKey
+    val dateString: String,
+    val morningAnchorDone: Boolean = false,
+    val zeroOverlapsDone: Boolean = false,
+    val afternoonTriageDone: Boolean = false,
+    val rewardClaimed: Boolean = false
+)

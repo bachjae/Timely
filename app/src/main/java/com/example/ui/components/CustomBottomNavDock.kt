@@ -11,20 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,91 +32,73 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.mascot.TimmyPortrait
+import com.example.R
 import com.example.ui.theme.AccentIndigo
-import com.example.ui.theme.BorderCrisp
-import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate400
-import com.example.ui.theme.Slate500
-import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
 import com.example.ui.viewmodel.NavigationTab
 
+/**
+ * Floating pill bottom nav. Timmy owns the center slot as his own full-color portrait --
+ * every other tab is a plain outline icon, so his icon reads as the one splash of character.
+ */
 @Composable
 fun CustomBottomNavDock(
     currentTab: NavigationTab,
     onTabSelected: (NavigationTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = Color.White,
-        shadowElevation = 4.dp
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Slate900,
+            shape = RoundedCornerShape(32.dp),
+            shadowElevation = 14.dp
         ) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = BorderCrisp
-            )
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                NavBottomBarItem(
+                NavIconItem(
                     title = "Today",
-                    iconFilled = Icons.Filled.CheckCircle,
-                    iconOutlined = Icons.Outlined.CheckCircle,
+                    icon = Icons.Outlined.CheckCircle,
                     isSelected = currentTab == NavigationTab.TODAY,
                     onClick = { onTabSelected(NavigationTab.TODAY) },
-                    testTag = "nav_tab_today",
-                    modifier = Modifier.weight(1f)
+                    testTag = "nav_tab_today"
                 )
-
-                NavBottomBarItem(
+                NavIconItem(
                     title = "Calendar",
-                    iconFilled = Icons.Filled.CalendarMonth,
-                    iconOutlined = Icons.Outlined.CalendarMonth,
+                    icon = Icons.Outlined.CalendarMonth,
                     isSelected = currentTab == NavigationTab.CALENDAR,
                     onClick = { onTabSelected(NavigationTab.CALENDAR) },
-                    testTag = "nav_tab_calendar",
-                    modifier = Modifier.weight(1f)
+                    testTag = "nav_tab_calendar"
                 )
-
-                NavBottomBarItem(
-                    title = "Focus",
-                    iconFilled = Icons.Filled.PlayArrow,
-                    iconOutlined = Icons.Outlined.PlayArrow,
-                    isSelected = currentTab == NavigationTab.FOCUS,
-                    onClick = { onTabSelected(NavigationTab.FOCUS) },
-                    testTag = "nav_tab_focus",
-                    modifier = Modifier.weight(1f)
+                NavTimmyItem(
+                    isSelected = currentTab == NavigationTab.TIMMY,
+                    onClick = { onTabSelected(NavigationTab.TIMMY) }
                 )
-
-                NavBottomBarItem(
+                NavIconItem(
                     title = "Stats",
-                    iconFilled = Icons.Filled.BarChart,
-                    iconOutlined = Icons.Outlined.BarChart,
+                    icon = Icons.Outlined.QueryStats,
                     isSelected = currentTab == NavigationTab.ANALYTICS,
                     onClick = { onTabSelected(NavigationTab.ANALYTICS) },
-                    testTag = "nav_tab_stats",
-                    modifier = Modifier.weight(1f)
+                    testTag = "nav_tab_stats"
                 )
-
-                NavBottomBarItem(
+                NavIconItem(
                     title = "Settings",
-                    iconFilled = Icons.Filled.Settings,
-                    iconOutlined = Icons.Outlined.Settings,
+                    icon = Icons.Outlined.Settings,
                     isSelected = currentTab == NavigationTab.SETTINGS,
                     onClick = { onTabSelected(NavigationTab.SETTINGS) },
-                    testTag = "nav_tab_settings",
-                    modifier = Modifier.weight(1f)
+                    testTag = "nav_tab_settings"
                 )
             }
         }
@@ -132,54 +106,80 @@ fun CustomBottomNavDock(
 }
 
 @Composable
-private fun NavBottomBarItem(
+private fun NavIconItem(
     title: String,
-    iconFilled: ImageVector,
-    iconOutlined: ImageVector,
+    icon: ImageVector,
     isSelected: Boolean,
     onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
+    testTag: String
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-
     Column(
-        modifier = modifier
+        modifier = Modifier
             .testTag(testTag)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
+            .clip(RoundedCornerShape(100.dp))
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .then(
+                if (isSelected) Modifier.background(AccentIndigo, RoundedCornerShape(100.dp)) else Modifier
             )
-            .height(52.dp)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 14.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = if (isSelected) Color.White else Slate400,
+            modifier = Modifier.height(19.dp)
+        )
+        if (isSelected) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun NavTimmyItem(
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier
+            .testTag("nav_tab_timmy")
+            .clip(RoundedCornerShape(100.dp))
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .then(
+                if (isSelected) Modifier.background(AccentIndigo, RoundedCornerShape(100.dp)) else Modifier
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(width = 44.dp, height = 26.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(if (isSelected) Slate900 else Color.Transparent),
-            contentAlignment = Alignment.Center
+                .clip(RoundedCornerShape(100.dp))
+                .background(Color.White),
         ) {
-            Icon(
-                imageVector = if (isSelected) iconFilled else iconOutlined,
-                contentDescription = title,
-                tint = if (isSelected) Color.White else Slate400,
-                modifier = Modifier.size(18.dp)
+            TimmyPortrait(
+                drawableRes = R.drawable.timmy_pose_front,
+                size = 26.dp,
+                modifier = Modifier.padding(2.dp),
+                breathing = false
             )
         }
-
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-            ),
-            color = if (isSelected) Slate900 else Slate500,
-            maxLines = 1
-        )
+        if (isSelected) {
+            Text(
+                text = "Timmy",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                color = Color.White,
+                maxLines = 1
+            )
+        }
     }
 }

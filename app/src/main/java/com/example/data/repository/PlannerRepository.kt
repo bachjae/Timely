@@ -1,8 +1,10 @@
 package com.example.data.repository
 
 import com.example.data.local.AppDatabase
+import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
+import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.AutoSchedulerEngine
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +18,8 @@ class PlannerRepository(private val database: AppDatabase) {
     private val taskDao = database.taskBlockDao()
     private val habitDao = database.habitDao()
     private val ritualDao = database.dailyRitualDao()
+    private val mascotDao = database.mascotProfileDao()
+    private val contractDao = database.dailyContractDao()
 
     init {
         // Initialize default sample data if database is empty
@@ -27,6 +31,9 @@ class PlannerRepository(private val database: AppDatabase) {
                 for (ritual in SampleDataProvider.getInitialRituals()) {
                     ritualDao.insertOrUpdate(ritual)
                 }
+            }
+            if (mascotDao.getProfile() == null) {
+                mascotDao.upsert(MascotProfileEntity(id = 0))
             }
         }
     }
@@ -106,4 +113,16 @@ class PlannerRepository(private val database: AppDatabase) {
         val withBuffers = AutoSchedulerEngine.calculateAndInsertTravelBuffersWithGeocoding(shifted)
         taskDao.insertTasks(withBuffers)
     }
+
+    // --- Gamification: Timmy the Butler ---
+
+    fun observeMascotProfile(): Flow<MascotProfileEntity?> = mascotDao.observeProfile()
+
+    suspend fun saveMascotProfile(profile: MascotProfileEntity) = mascotDao.upsert(profile)
+
+    fun observeContract(dateString: String): Flow<DailyContractEntity?> = contractDao.observeContract(dateString)
+
+    suspend fun getContractOnce(dateString: String): DailyContractEntity? = contractDao.getContract(dateString)
+
+    suspend fun saveContract(contract: DailyContractEntity) = contractDao.upsert(contract)
 }

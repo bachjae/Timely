@@ -45,8 +45,7 @@ import com.example.ui.components.BarChartItem
 import com.example.ui.components.PillBarChart
 import com.example.ui.components.PlannedVsActualGauge
 import com.example.ui.components.SmoothWaveLineChart
-import com.example.ui.mascot.HamsterIcon
-import com.example.ui.mascot.HamsterIconType
+import com.example.R
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -62,21 +61,40 @@ fun AnalyticsScreen(
     viewModel: PlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    val barItems = listOf(
-        BarChartItem("Mon", 0.85f, 4.5f),
-        BarChartItem("Tue", 0.72f, 3.8f),
-        BarChartItem("Wed", 0.95f, 5.2f),
-        BarChartItem("Thu", 0.65f, 3.0f),
-        BarChartItem("Fri", 0.88f, 4.8f),
-        BarChartItem("Sat", 0.50f, 2.0f),
-        BarChartItem("Sun", 0.78f, 3.5f)
-    )
-
-    val productivityTrendPoints = listOf(72f, 85f, 68f, 94f, 88f, 76f, 92f)
-    val trendLabels = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    // Real last-7-days data, grouped from the actual task log (no mock numbers).
+    val last7Days = remember(uiState.allTasks) {
+        (6 downTo 0).map { offset -> com.example.data.repository.SampleDataProvider.getDateOffset(-offset) }
+    }
+    val dayLabels = remember(last7Days) {
+        last7Days.map { dateStr ->
+            try {
+                val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+                val date = sdf.parse(dateStr) ?: java.util.Date()
+                java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(date).take(3)
+            } catch (e: Exception) { "?" }
+        }
+    }
+    val barItems = remember(uiState.allTasks, last7Days) {
+        last7Days.mapIndexed { i, dateStr ->
+            val dayTasks = uiState.allTasks.filter { it.dateString == dateStr && !it.isBacklog }
+            val completion = if (dayTasks.isEmpty()) 0f else dayTasks.count { it.isCompleted }.toFloat() / dayTasks.size
+            val hours = dayTasks.filter { it.isCompleted }.sumOf { it.actualMinutesSpent.coerceAtLeast(it.durationMinutes) } / 60f
+            BarChartItem(dayLabels[i], completion, hours)
+        }
+    }
+    val productivityTrendPoints = remember(barItems) { barItems.map { it.percentage * 100f } }
+    val trendLabels = dayLabels
+    val avgCompletionPct = remember(barItems) {
+        if (barItems.isEmpty()) 0 else (barItems.sumOf { it.percentage.toDouble() } / barItems.size * 100).toInt()
+    }
+    val peakDayPct = remember(barItems) { ((barItems.maxOfOrNull { it.percentage } ?: 0f) * 100).toInt() }
 
     val plannedFocusMinutes = uiState.allTasks.sumOf { it.durationMinutes }
     val actualFocusMinutes = uiState.allTasks.sumOf { it.actualMinutesSpent.coerceAtLeast(if (it.isCompleted) it.durationMinutes else 0) }
+    val overallCompletionPct = remember(uiState.allTasks) {
+        val real = uiState.allTasks.filter { !it.isBacklog }
+        if (real.isEmpty()) 0 else (real.count { it.isCompleted }.toDouble() / real.size * 100).toInt()
+    }
 
     val totalTravelMins = remember(uiState.allTasks) {
         TravelTimeManager.getTotalTravelMinutes(uiState.allTasks)
@@ -105,7 +123,11 @@ fun AnalyticsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    HamsterIcon(icon = HamsterIconType.Analytics, size = 36.dp)
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(id = R.drawable.icon_harmony_badge),
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp)
+                    )
                     Column {
                         Text(
                             text = "Analytics & Trends",
@@ -156,11 +178,11 @@ fun AnalyticsScreen(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "78.4%",
+                            text = "$overallCompletionPct%",
                             style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
                             color = DarkCharcoal
                         )
-                        Text("+6.2% vs last week", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = OnLimeContainer)
+                        Text("Harmony today: ${uiState.harmony.total}%", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = OnLimeContainer)
                     }
                 }
 
@@ -173,11 +195,11 @@ fun AnalyticsScreen(
                         Text("Deep Focus Hours", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = DarkCharcoal)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "24.5 hrs",
+                            text = "${"%.1f".format(actualFocusMinutes / 60f)} hrs",
                             style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
                             color = DarkCharcoal
                         )
-                        Text("Circadian optimized ⚡", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = OnLimeContainer)
+                        Text("🌻 ${uiState.mascotProfile.seedsAvailable} seeds banked", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = OnLimeContainer)
                     }
                 }
             }
@@ -216,7 +238,7 @@ fun AnalyticsScreen(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "Avg 78%",
+                                text = "Avg $avgCompletionPct%",
                                 color = OnLimeContainer,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
@@ -263,7 +285,7 @@ fun AnalyticsScreen(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "92 High Peak",
+                                text = "$peakDayPct High Peak",
                                 color = DarkCharcoal,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )

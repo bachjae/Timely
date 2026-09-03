@@ -45,8 +45,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.TaskBlockEntity
-import com.example.ui.mascot.HamsterIcon
-import com.example.ui.mascot.HamsterIconType
+import com.example.domain.gamification.HamsterMood
+import com.example.ui.mascot.TimmyArt
+import com.example.ui.mascot.TimmyPortrait
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -102,7 +103,7 @@ fun EveningWrapupDialog(
                                 .background(SoftLavender),
                             contentAlignment = Alignment.Center
                         ) {
-                            HamsterIcon(icon = HamsterIconType.ClockNight, size = 34.dp)
+                            TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.RESTING), size = 34.dp)
                         }
                         Column {
                             Text(
@@ -152,11 +153,11 @@ fun EveningWrapupDialog(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 val rolledOverCount = (totalCount - completedCount).coerceAtLeast(0)
-                val wrapupMascotState = when {
-                    totalCount == 0 -> com.example.ui.mascot.MascotState.RESTING
-                    completedCount == totalCount -> com.example.ui.mascot.MascotState.CELEBRATION
-                    rolledOverCount > 0 -> com.example.ui.mascot.MascotState.TASK_MISSED
-                    else -> com.example.ui.mascot.MascotState.RESTING
+                val wrapupMood = when {
+                    totalCount == 0 -> HamsterMood.RESTING
+                    completedCount == totalCount -> HamsterMood.FLOW_HAPPY
+                    rolledOverCount > 0 -> HamsterMood.ANGRY_OVERDUE
+                    else -> HamsterMood.RESTING
                 }
                 Row(
                     modifier = Modifier
@@ -167,7 +168,7 @@ fun EveningWrapupDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    com.example.ui.mascot.HamsterMascot(state = wrapupMascotState, size = 40.dp)
+                    TimmyPortrait(drawableRes = TimmyArt.forMood(wrapupMood), size = 40.dp)
                     Text(
                         text = if (rolledOverCount > 0) {
                             "$rolledOverCount task${if (rolledOverCount == 1) "" else "s"} rolling over to tomorrow — no worries, rest up."

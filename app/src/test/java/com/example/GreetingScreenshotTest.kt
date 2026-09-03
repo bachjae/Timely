@@ -24,7 +24,7 @@ class GreetingScreenshotTest {
     @Test
     fun captureAllScreens() {
         composeTestRule.waitForIdle()
-        
+
         // 1. Today Screen
         composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/1_today_screen.png")
 
@@ -33,10 +33,10 @@ class GreetingScreenshotTest {
         composeTestRule.waitForIdle()
         composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/2_calendar_screen.png")
 
-        // 3. Focus Screen
-        composeTestRule.onNodeWithTag("nav_tab_focus").performClick()
+        // 3. Timmy Screen (center nav tab -- mood, energy, seed dock)
+        composeTestRule.onNodeWithTag("nav_tab_timmy").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/3_focus_screen.png")
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/3_timmy_screen.png")
 
         // 4. Analytics Screen
         composeTestRule.onNodeWithTag("nav_tab_stats").performClick()
@@ -49,4 +49,3 @@ class GreetingScreenshotTest {
         composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/5_settings_screen.png")
     }
 }
-

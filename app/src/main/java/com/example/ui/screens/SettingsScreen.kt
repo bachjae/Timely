@@ -126,6 +126,44 @@ fun SettingsScreen(
             }
         }
 
+        // Timmy rank & wardrobe entry
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.setActiveTab(com.example.ui.viewmodel.NavigationTab.TIMMY) }
+                    .testTag("settings_timmy_row"),
+                colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
+                shape = RoundedCornerShape(20.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    com.example.ui.mascot.TimmyPortrait(
+                        drawableRes = com.example.ui.mascot.TimmyArt.poseFront,
+                        size = 44.dp,
+                        breathing = false
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${uiState.mascotProfile.name} — Rank ${uiState.mascotProfile.level}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DarkCharcoal
+                        )
+                        Text(
+                            text = "🌻 ${uiState.mascotProfile.seedsAvailable} seeds · ${(uiState.currentEnergy * 100).toInt()}% energy",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnLightNeutral
+                        )
+                    }
+                }
+            }
+        }
+
         // Circadian Engine Tuning Card
         item {
             Card(

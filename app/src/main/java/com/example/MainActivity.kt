@@ -1,9 +1,12 @@
 package com.example
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
@@ -23,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import com.example.data.local.AppDatabase
 import com.example.data.repository.PlannerRepository
+import com.example.domain.notifications.TimmyMoodWorker
 import com.example.ui.components.AddEditTaskDialog
 import com.example.ui.components.AddHabitDialog
 import com.example.ui.components.CsvExportDialog
@@ -35,6 +39,7 @@ import com.example.ui.screens.ExploreCategoriesScreen
 import com.example.ui.screens.FocusPomodoroScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TimeBlockedCalendarScreen
+import com.example.ui.screens.TimmyScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.AutoPlanTheme
 import com.example.ui.viewmodel.NavigationTab
@@ -50,9 +55,21 @@ class MainActivity : ComponentActivity() {
         PlannerViewModelFactory(application, repository)
     }
 
+    private val requestNotificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* No-op either way -- TimmyMoodWorker checks the permission itself before posting. */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Timmy's periodic mood check-in (overdue/collision/hunger nudges). Fully local --
+        // WorkManager just schedules a recurring job, no server or push service involved.
+        TimmyMoodWorker.schedule(applicationContext)
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
         setContent {
             AutoPlanTheme {
                 AutoPlanApp(viewModel = viewModel)
@@ -104,11 +121,11 @@ fun AutoPlanApp(viewModel: PlannerViewModel) {
                             uiState = uiState,
                             viewModel = viewModel
                         )
-                        NavigationTab.EXPLORE -> ExploreCategoriesScreen(
+                        NavigationTab.TIMMY -> TimmyScreen(
                             uiState = uiState,
                             viewModel = viewModel
                         )
-                        NavigationTab.FOCUS -> FocusPomodoroScreen(
+                        NavigationTab.EXPLORE -> ExploreCategoriesScreen(
                             uiState = uiState,
                             viewModel = viewModel
                         )
@@ -122,6 +139,21 @@ fun AutoPlanApp(viewModel: PlannerViewModel) {
                         )
                     }
                 }
+            }
+        }
+
+        // Focus session: contextual full-screen overlay, launched from a task's play button --
+        // not a bottom-nav destination (Focus/Pomodoro is a secondary feature, not core nav).
+        if (uiState.isFocusSessionVisible) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                FocusPomodoroScreen(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onClose = { viewModel.closeFocusSession() }
+                )
             }
         }
 
@@ -174,6 +206,8 @@ fun AutoPlanApp(viewModel: PlannerViewModel) {
                 onTriggerSync = { viewModel.triggerContinuousSync() },
                 onTogglePrivacyMasking = { viewModel.togglePrivacyMasking() },
                 onImportInbox = { viewModel.importTasksFromInbox() },
+                onImportIcs = { url -> viewModel.importFromIcsUrl(url) },
+                isIcsImporting = uiState.isIcsImporting,
                 onDismiss = { viewModel.setSyncHubVisible(false) }
             )
         }
