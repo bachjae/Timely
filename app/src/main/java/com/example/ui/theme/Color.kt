@@ -54,9 +54,9 @@ val AccentRose = Color(0xFFE11D48)
 val AccentRoseBg = Color(0xFFFFF1F2)
 val AccentRoseBorder = Color(0xFFFECDD3)
 
-// 3. Canvas Foundation Tokens
-val BackgroundLight = Slate50
-val SurfaceLight = Color(0xFFFFFFFF)
+// 3. Canvas Foundation Tokens -- warm, tactile paper (never clinical cool-gray)
+val BackgroundLight = Color(0xFFFBF9F5) // Warm cream page canvas
+val SurfaceLight = Color(0xFFFDFBF7)    // Warm paper card surface (replaces stark white)
 val SurfaceVariantLight = Slate100
 val TextPrimaryLight = Slate900
 val TextSecondaryLight = Slate500
@@ -64,14 +64,14 @@ val TextMutedLight = Slate400
 val OutlineLight = Slate200
 val DividerSubtle = Slate200
 
-// 4. Dark Mode Foundation Tokens (#0F172A base)
-val BackgroundDark = Color(0xFF0F172A)
-val SurfaceDark = Color(0xFF1E293B)
-val SurfaceVariantDark = Color(0xFF334155)
-val TextPrimaryDark = Color(0xFFF8FAFC)
-val TextSecondaryDark = Color(0xFF94A3B8)
-val TextMutedDark = Color(0xFF64748B)
-val OutlineDark = Color(0xFF334155)
+// 4. Dark Mode Foundation Tokens -- deep espresso, matching the warm light canvas
+val BackgroundDark = Color(0xFF1C1917)     // Deep espresso page canvas
+val SurfaceDark = Color(0xFF26221F)        // Warm espresso card surface
+val SurfaceVariantDark = Color(0xFF332E2A)
+val TextPrimaryDark = Color(0xFFF5F0EA)    // Warm off-white ink
+val TextSecondaryDark = Color(0xFFA39C93)
+val TextMutedDark = Color(0xFF716A62)
+val OutlineDark = Color(0xFF3D3733)
 
 // 5. Semantic Color Lookups
 fun getCategoryAccentColor(category: String): Color {
@@ -103,7 +103,7 @@ val AccentSlateBg = Slate100
 val DarkCharcoal = Slate900
 val DarkCardSurface = Slate800
 val OnDarkCharcoal = Color.White
-val LightNeutralCard = Slate100
+val LightNeutralCard = Color(0xFFF4EFE6) // Warm oat card surface (replaces cool slate)
 val OnLightNeutral = Slate700
 
 // Replace neon lime & purple with refined M3 semantic tokens

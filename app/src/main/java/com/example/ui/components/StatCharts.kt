@@ -218,7 +218,7 @@ fun PlannedVsActualGauge(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(LightNeutralCard)
             .padding(16.dp)
     ) {

@@ -75,7 +75,7 @@ fun WeekCalendarStrip(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
             .testTag("week_calendar_strip"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, BorderCrisp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
