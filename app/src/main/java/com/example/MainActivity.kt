@@ -1,0 +1,194 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import com.example.data.local.AppDatabase
+import com.example.data.repository.PlannerRepository
+import com.example.ui.components.AddEditTaskDialog
+import com.example.ui.components.AddHabitDialog
+import com.example.ui.components.CsvExportDialog
+import com.example.ui.components.CustomBottomNavDock
+import com.example.ui.components.EveningWrapupDialog
+import com.example.ui.components.MorningKickoffDialog
+import com.example.ui.components.SyncHubDialog
+import com.example.ui.screens.AnalyticsScreen
+import com.example.ui.screens.ExploreCategoriesScreen
+import com.example.ui.screens.FocusPomodoroScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TimeBlockedCalendarScreen
+import com.example.ui.screens.TodayScreen
+import com.example.ui.theme.AutoPlanTheme
+import com.example.ui.viewmodel.NavigationTab
+import com.example.ui.viewmodel.PlannerViewModel
+import com.example.ui.viewmodel.PlannerViewModelFactory
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: PlannerViewModel by viewModels {
+        val database = AppDatabase.getDatabase(applicationContext)
+        val repository = PlannerRepository(database)
+        PlannerViewModelFactory(application, repository)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AutoPlanTheme {
+                AutoPlanApp(viewModel = viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+fun AutoPlanApp(viewModel: PlannerViewModel) {
+    val uiState by viewModel.uiState.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    // Observe snackbar messages
+    LaunchedEffect(uiState.userMessage) {
+        uiState.userMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearUserMessage()
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                CustomBottomNavDock(
+                    currentTab = uiState.activeTab,
+                    onTabSelected = { viewModel.setActiveTab(it) }
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = innerPadding.calculateBottomPadding())
+            ) {
+                Crossfade(targetState = uiState.activeTab, label = "tab_crossfade") { tab ->
+                    when (tab) {
+                        NavigationTab.TODAY -> TodayScreen(
+                            uiState = uiState,
+                            viewModel = viewModel
+                        )
+                        NavigationTab.CALENDAR -> TimeBlockedCalendarScreen(
+                            uiState = uiState,
+                            viewModel = viewModel
+                        )
+                        NavigationTab.EXPLORE -> ExploreCategoriesScreen(
+                            uiState = uiState,
+                            viewModel = viewModel
+                        )
+                        NavigationTab.FOCUS -> FocusPomodoroScreen(
+                            uiState = uiState,
+                            viewModel = viewModel
+                        )
+                        NavigationTab.ANALYTICS -> AnalyticsScreen(
+                            uiState = uiState,
+                            viewModel = viewModel
+                        )
+                        NavigationTab.SETTINGS -> SettingsScreen(
+                            uiState = uiState,
+                            viewModel = viewModel
+                        )
+                    }
+                }
+            }
+        }
+
+        // Modals & Dialogs
+        if (uiState.isAddTaskDialogOpen) {
+            AddEditTaskDialog(
+                taskToEdit = uiState.taskToEdit,
+                currentDateString = uiState.selectedDate,
+                onDismiss = { viewModel.closeAddTaskDialog() },
+                onSave = { task -> viewModel.saveTask(task) }
+            )
+        }
+
+        if (uiState.isAddHabitDialogOpen) {
+            AddHabitDialog(
+                onDismiss = { viewModel.setAddHabitVisible(false) },
+                onSaveHabit = { habit -> viewModel.saveHabit(habit) }
+            )
+        }
+
+        if (uiState.isMorningKickoffOpen) {
+            MorningKickoffDialog(
+                tasks = uiState.scheduledTasks,
+                onDismiss = { viewModel.setMorningKickoffVisible(false) },
+                onApproveSchedule = { intention ->
+                    viewModel.approveMorningKickoff(intention)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Morning plan locked in! Let's conquer the day. ⚡")
+                    }
+                }
+            )
+        }
+
+        if (uiState.isEveningWrapupOpen) {
+            EveningWrapupDialog(
+                tasks = uiState.scheduledTasks,
+                onDismiss = { viewModel.setEveningWrapupVisible(false) },
+                onCompleteWrapup = { notes ->
+                    viewModel.completeEveningWrapup(notes)
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Evening wrap-up complete! Rest well. 🌙")
+                    }
+                }
+            )
+        }
+
+        if (uiState.isSyncHubOpen) {
+            SyncHubDialog(
+                syncStatus = uiState.syncStatus,
+                onTriggerSync = { viewModel.triggerContinuousSync() },
+                onTogglePrivacyMasking = { viewModel.togglePrivacyMasking() },
+                onImportInbox = { viewModel.importTasksFromInbox() },
+                onDismiss = { viewModel.setSyncHubVisible(false) }
+            )
+        }
+
+        if (uiState.isCsvExportOpen) {
+            CsvExportDialog(
+                csvContent = uiState.generatedCsvContent,
+                onDismiss = { viewModel.setCsvExportVisible(false) },
+                onShowSnackbar = { msg ->
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                }
+            )
+        }
+    }
+}
+

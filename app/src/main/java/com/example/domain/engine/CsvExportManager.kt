@@ -1,0 +1,70 @@
+package com.example.domain.engine
+
+import com.example.data.local.HabitEntity
+import com.example.data.local.TaskBlockEntity
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+object CsvExportManager {
+
+    fun generateProductivityCsv(
+        tasks: List<TaskBlockEntity>,
+        habits: List<HabitEntity>
+    ): String {
+        val sb = StringBuilder()
+        sb.append("=== TIMELY PRODUCTIVITY & TIME AUDIT LOG ===\n")
+        sb.append("Generated on: ").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())).append("\n\n")
+
+        sb.append("--- SCHEDULED TIME BLOCKS & TASKS (WITH COMMUTE ALLOCATION) ---\n")
+        sb.append("ID,Title,Category,Date,Start Time,Duration (Min),Location,Origin,Travel Time (Min),Travel Mode,Departure Time,Actual Logged (Min),Status,Energy Level,Source,Pinned,Defensive Locked\n")
+
+        for (task in tasks) {
+            val startHours = task.startTimeMinutes / 60
+            val startMins = task.startTimeMinutes % 60
+            val formattedTime = String.format(Locale.getDefault(), "%02d:%02d", startHours, startMins)
+            val departureMins = (task.startTimeMinutes - task.travelTimeMinutes).coerceAtLeast(0)
+            val departureFormatted = String.format(Locale.getDefault(), "%02d:%02d", departureMins / 60, departureMins % 60)
+            val status = if (task.isCompleted) "Completed" else if (task.isBacklog) "Backlog" else "Scheduled"
+            
+            sb.append("${task.id},")
+                .append("\"${escapeCsv(task.title)}\",")
+                .append("\"${task.category}\",")
+                .append("${task.dateString},")
+                .append("$formattedTime,")
+                .append("${task.durationMinutes},")
+                .append("\"${escapeCsv(task.location)}\",")
+                .append("\"${escapeCsv(task.originLocation)}\",")
+                .append("${task.travelTimeMinutes},")
+                .append("\"${task.travelMode}\",")
+                .append(if (task.travelTimeMinutes > 0) "$departureFormatted," else "N/A,")
+                .append("${task.actualMinutesSpent},")
+                .append("$status,")
+                .append("${task.energyLevel},")
+                .append("${task.calendarSource},")
+                .append("${task.isPinned},")
+                .append("${task.isDefensiveLocked}\n")
+        }
+
+        sb.append("\n--- HABIT TRACKING & STREAKS ---\n")
+        sb.append("ID,Habit Name,Category,Target Duration (Min),Frequency/Wk,Current Streak,Best Streak,Completed Days Total\n")
+
+        for (habit in habits) {
+            val completedCount = if (habit.completedDatesCsv.isBlank()) 0 else habit.completedDatesCsv.split(",").size
+            sb.append("${habit.id},")
+                .append("\"${escapeCsv(habit.title)}\",")
+                .append("\"${habit.category}\",")
+                .append("${habit.targetDurationMinutes},")
+                .append("${habit.frequencyPerWeek},")
+                .append("${habit.currentStreak},")
+                .append("${habit.bestStreak},")
+                .append("$completedCount\n")
+        }
+
+        return sb.toString()
+    }
+
+    private fun escapeCsv(value: String): String {
+        return value.replace("\"", "\"\"")
+    }
+}
