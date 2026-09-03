@@ -94,7 +94,7 @@ fun BacklogDockDrawer(
                     }
                 }
 
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Filled.Close, contentDescription = "Close", tint = DarkCharcoal)
                 }
             }
@@ -143,7 +143,7 @@ fun BacklogDockDrawer(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(20.dp))
                     .clickable(onClick = onAddNewBacklogTask)
                     .testTag("btn_add_backlog_task"),
                 color = DarkCharcoal
@@ -179,7 +179,7 @@ private fun BacklogItemCard(
             .fillMaxWidth()
             .testTag("backlog_card_${task.id}"),
         colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(20.dp)
     ) {
         Row(
             modifier = Modifier
@@ -242,7 +242,7 @@ private fun BacklogItemCard(
                     }
                 }
 
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Outlined.Delete,
                         contentDescription = "Delete",

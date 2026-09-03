@@ -135,7 +135,7 @@ fun TaskBlockCard(
         colors = CardDefaults.cardColors(
             containerColor = if (task.isCompleted) Color(0xFFFAFAFA) else Color.White
         ),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, if (task.isCompleted) Color(0xFFF1F5F9) else Slate200),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {

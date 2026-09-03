@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lock
@@ -46,7 +45,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.heightIn
 import com.example.domain.engine.CalendarSyncManager
+import com.example.ui.mascot.HamsterIcon
+import com.example.ui.mascot.HamsterIconType
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -105,7 +107,7 @@ fun SyncHubDialog(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
@@ -114,17 +116,18 @@ fun SyncHubDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
+                                modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(44.dp)
                                         .clip(CircleShape)
                                         .background(LimeChartreuse),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Filled.CloudDone, contentDescription = null, tint = OnLimeContainer)
+                                    HamsterIcon(icon = HamsterIconType.SyncPhone, size = 32.dp)
                                 }
                                 Column {
                                     Text("Google Calendar", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = DarkCharcoal)
@@ -138,8 +141,10 @@ fun SyncHubDialog(
                                 Button(
                                     onClick = onTriggerSync,
                                     colors = ButtonDefaults.buttonColors(containerColor = DarkCharcoal, contentColor = Color.White),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("btn_trigger_gcal_sync")
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_trigger_gcal_sync")
                                 ) {
                                     Text("Sync Now", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -154,7 +159,7 @@ fun SyncHubDialog(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -194,7 +199,7 @@ fun SyncHubDialog(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
@@ -202,7 +207,7 @@ fun SyncHubDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text("Task Inbox Connectors", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp), color = DarkCharcoal)
                                 Text("Import from Linear, Todoist, Notion, Jira", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -210,8 +215,10 @@ fun SyncHubDialog(
                             Button(
                                 onClick = onImportInbox,
                                 colors = ButtonDefaults.buttonColors(containerColor = LimeChartreuse, contentColor = OnLimeContainer),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("btn_import_inbox_tasks")
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_import_inbox_tasks")
                             ) {
                                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))

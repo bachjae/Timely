@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,11 +44,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.TaskBlockEntity
+import com.example.ui.mascot.HamsterIcon
+import com.example.ui.mascot.HamsterIconType
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
 import com.example.ui.theme.OnLightNeutral
-import com.example.ui.theme.OnLimeContainer
 import com.example.ui.theme.SoftLavender
 
 @Composable
@@ -79,7 +80,7 @@ fun MorningKickoffDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(DarkCharcoal)
                         .padding(16.dp)
                 ) {
@@ -89,12 +90,12 @@ fun MorningKickoffDialog(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(LimeChartreuse),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Filled.WbSunny, contentDescription = "Morning", tint = OnLimeContainer)
+                            HamsterIcon(icon = HamsterIconType.ClockMorning, size = 34.dp)
                         }
                         Column {
                             Text(
@@ -175,9 +176,10 @@ fun MorningKickoffDialog(
                     onClick = { onApproveSchedule(morningIntention) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("btn_approve_morning_kickoff"),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkCharcoal, contentColor = Color.White),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Icon(Icons.Filled.Check, contentDescription = "Approve", tint = LimeChartreuse)
                     Spacer(modifier = Modifier.width(8.dp))

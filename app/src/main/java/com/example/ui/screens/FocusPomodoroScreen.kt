@@ -97,7 +97,8 @@ fun FocusPomodoroScreen(
     val mascotState = when {
         remainingSecs == 0 -> MascotState.CELEBRATION
         uiState.focusTimerRunning -> MascotState.RUNNING_WHEEL
-        else -> MascotState.WORKING
+        remainingSecs < totalSecs -> MascotState.FOCUS_TIMER // started, then paused mid-session
+        else -> MascotState.WORKING // not started yet
     }
 
     LazyColumn(
@@ -155,7 +156,7 @@ fun FocusPomodoroScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(1.dp, BorderCrisp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -212,7 +213,8 @@ fun FocusPomodoroScreen(
                     HamsterMascot(
                         state = mascotState,
                         size = 56.dp,
-                        progressPercent = elapsedPercent
+                        progressPercent = elapsedPercent,
+                        isPaused = mascotState == MascotState.FOCUS_TIMER
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -329,7 +331,7 @@ fun FocusPomodoroScreen(
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(20.dp),
                 border = BorderStroke(1.dp, BorderCrisp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {

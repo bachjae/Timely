@@ -39,11 +39,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
 import com.example.domain.engine.TravelTimeManager
 import com.example.ui.components.BarChartItem
 import com.example.ui.components.PillBarChart
 import com.example.ui.components.PlannedVsActualGauge
 import com.example.ui.components.SmoothWaveLineChart
+import com.example.ui.mascot.HamsterIcon
+import com.example.ui.mascot.HamsterIconType
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -97,24 +100,33 @@ fun AnalyticsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Analytics & Trends",
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold),
-                        color = DarkCharcoal
-                    )
-                    Text(
-                        text = "Time expenditure, focus scores & weekly audits",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = OnLightNeutral
-                    )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HamsterIcon(icon = HamsterIconType.Analytics, size = 36.dp)
+                    Column {
+                        Text(
+                            text = "Analytics & Trends",
+                            style = MaterialTheme.typography.displayLarge.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold),
+                            color = DarkCharcoal
+                        )
+                        Text(
+                            text = "Time expenditure, focus scores & weekly audits",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = OnLightNeutral
+                        )
+                    }
                 }
 
                 Button(
                     onClick = { viewModel.triggerExportCsv() },
                     colors = ButtonDefaults.buttonColors(containerColor = DarkCharcoal, contentColor = Color.White),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.testTag("btn_export_csv_modal")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_export_csv_modal")
                 ) {
                     Icon(Icons.Filled.FileDownload, contentDescription = "CSV", modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))

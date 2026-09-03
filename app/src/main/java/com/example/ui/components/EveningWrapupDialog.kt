@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +45,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.TaskBlockEntity
+import com.example.ui.mascot.HamsterIcon
+import com.example.ui.mascot.HamsterIconType
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -84,7 +87,7 @@ fun EveningWrapupDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(DarkCharcoal)
                         .padding(16.dp)
                 ) {
@@ -94,12 +97,12 @@ fun EveningWrapupDialog(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .background(SoftLavender),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Filled.NightsStay, contentDescription = "Night", tint = DarkCharcoal)
+                            HamsterIcon(icon = HamsterIconType.ClockNight, size = 34.dp)
                         }
                         Column {
                             Text(
@@ -148,6 +151,37 @@ fun EveningWrapupDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                val rolledOverCount = (totalCount - completedCount).coerceAtLeast(0)
+                val wrapupMascotState = when {
+                    totalCount == 0 -> com.example.ui.mascot.MascotState.RESTING
+                    completedCount == totalCount -> com.example.ui.mascot.MascotState.CELEBRATION
+                    rolledOverCount > 0 -> com.example.ui.mascot.MascotState.TASK_MISSED
+                    else -> com.example.ui.mascot.MascotState.RESTING
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SoftLavender)
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    com.example.ui.mascot.HamsterMascot(state = wrapupMascotState, size = 40.dp)
+                    Text(
+                        text = if (rolledOverCount > 0) {
+                            "$rolledOverCount task${if (rolledOverCount == 1) "" else "s"} rolling over to tomorrow — no worries, rest up."
+                        } else {
+                            "Every block wrapped up today. Sweet dreams! 🌙"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = DarkCharcoal,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
                 OutlinedTextField(
                     value = reflection,
                     onValueChange = { reflection = it },
@@ -171,9 +205,10 @@ fun EveningWrapupDialog(
                     onClick = { onCompleteWrapup(reflection) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("btn_complete_evening_wrapup"),
                     colors = ButtonDefaults.buttonColors(containerColor = DarkCharcoal, contentColor = Color.White),
-                    shape = RoundedCornerShape(16.dp)
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Icon(Icons.Filled.CheckCircle, contentDescription = "Finish", tint = LimeChartreuse)
                     Spacer(modifier = Modifier.width(8.dp))

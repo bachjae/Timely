@@ -333,7 +333,7 @@ fun TimeBlockedCalendarScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, BorderCrisp)
             ) {
                 Row(

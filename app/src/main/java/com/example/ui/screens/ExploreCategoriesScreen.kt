@@ -49,7 +49,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
 import com.example.data.repository.SampleDataProvider
+import com.example.ui.mascot.HamsterMascot
+import com.example.ui.mascot.MascotState
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -116,7 +119,9 @@ fun ExploreCategoriesScreen(
                     onClick = { viewModel.setAddHabitVisible(true) },
                     colors = ButtonDefaults.buttonColors(containerColor = LimeChartreuse, contentColor = OnLimeContainer),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.testTag("btn_new_habit")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_new_habit")
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -218,6 +223,30 @@ fun ExploreCategoriesScreen(
             }
         }
 
+        if (uiState.habits.isEmpty()) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HamsterMascot(state = MascotState.IDLE, size = 64.dp)
+                    Text(
+                        text = "No recurring habits yet",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = DarkCharcoal
+                    )
+                    Text(
+                        text = "Tap \"New Routine\" to auto-slot your first habit.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OnLightNeutral
+                    )
+                }
+            }
+        }
+
         items(uiState.habits, key = { it.id }) { habit ->
             val isCompletedToday = habit.completedDatesCsv.split(",").contains(todayDate)
 
@@ -302,10 +331,10 @@ fun ExploreCategoriesScreen(
                             )
                         }
 
-                        // Check-in Button
+                        // Check-in Button (48.dp minimum touch target)
                         Surface(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .clickable { viewModel.toggleHabitToday(habit) }
                                 .testTag("btn_check_habit_${habit.id}"),
@@ -313,9 +342,9 @@ fun ExploreCategoriesScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (isCompletedToday) {
-                                    Icon(Icons.Outlined.Check, contentDescription = "Done", tint = OnLimeContainer, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Outlined.Check, contentDescription = "Done", tint = OnLimeContainer, modifier = Modifier.size(20.dp))
                                 } else {
-                                    Icon(Icons.Filled.Add, contentDescription = "Check-in", tint = DarkCharcoal, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Add, contentDescription = "Check-in", tint = DarkCharcoal, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
