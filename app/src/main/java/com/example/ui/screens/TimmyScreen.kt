@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.gamification.AccessoryCatalog
 import com.example.domain.gamification.AccessorySlot
+import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.dialogueFor
 import com.example.ui.mascot.AccessoryArt
 import com.example.ui.mascot.TimmyArt
@@ -270,6 +271,8 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                         color = Slate400
                     )
                 }
+
+                ButlerLedgerCard(uiState)
             }
         }
     }
@@ -322,6 +325,90 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                 modifier = Modifier.size(26.dp)
             )
         }
+    }
+}
+
+/**
+ * Timmy's standing, drawn from the same persisted profile the rest of the app writes to -- rank
+ * progress, lifetime seeds, and how today's schedule is actually holding together.
+ */
+@Composable
+private fun ButlerLedgerCard(uiState: PlannerUiState) {
+    val profile = uiState.mascotProfile
+    val xpProgress = if (profile.xpToNextLevel > 0) {
+        (profile.currentXp.toFloat() / profile.xpToNextLevel).coerceIn(0f, 1f)
+    } else 0f
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp)
+            .testTag("butler_ledger"),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(20.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = GamificationEngine.rankTitleForLevel(profile.level),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = Slate900
+                )
+                Text(
+                    text = "${profile.currentXp} / ${profile.xpToNextLevel} XP",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Slate500
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { xpProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(6.dp)),
+                color = AccentIndigo,
+                trackColor = Slate200
+            )
+            Text(
+                text = "Rank ${profile.level} → ${profile.level + 1}",
+                style = MaterialTheme.typography.labelSmall,
+                color = Slate400,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                LedgerStat("Harmony", "${uiState.harmony.total}%")
+                LedgerStat("Contract", "${uiState.contractProgress.completedCount}/3")
+                LedgerStat("Seeds earned", "${profile.totalSeedsHarvested}")
+            }
+        }
+    }
+}
+
+@Composable
+private fun LedgerStat(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+            color = Slate900
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Slate500
+        )
     }
 }
 

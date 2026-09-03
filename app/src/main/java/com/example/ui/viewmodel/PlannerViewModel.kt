@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppDatabase
+import com.example.data.local.AppSettingsEntity
+import com.example.data.local.CalendarSubscriptionEntity
 import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
@@ -14,7 +16,7 @@ import com.example.data.local.TaskBlockEntity
 import com.example.data.repository.PlannerRepository
 import com.example.data.repository.SampleDataProvider
 import com.example.domain.engine.AutoSchedulerEngine
-import com.example.domain.engine.CalendarSyncManager
+import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.CsvExportManager
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.AccessoryCatalog
@@ -35,6 +37,12 @@ private data class CoreSnapshot(
     val rituals: List<DailyRitualEntity>,
     val mascotProfile: MascotProfileEntity,
     val todaysContractRow: DailyContractEntity?
+)
+
+/** Persisted preferences and connected calendar feeds, observed alongside [CoreSnapshot]. */
+private data class ConfigSnapshot(
+    val settings: AppSettingsEntity,
+    val subscriptions: List<CalendarSubscriptionEntity>
 )
 
 class PlannerViewModel(
@@ -70,9 +78,15 @@ class PlannerViewModel(
                 repository.observeContract(todayDateForContract)
             ) { allTasks, habits, rituals, mascotProfile, contractRow ->
                 CoreSnapshot(allTasks, habits, rituals, mascotProfile ?: MascotProfileEntity(id = 0), contractRow)
-            }.combine(_uiState) { core, state -> core to state }
-                .combine(_nowTick) { pair, now -> Triple(pair.first, pair.second, now) }
-                .collect { (core, state, now) ->
+            }.combine(
+                combine(repository.observeSettings(), repository.observeCalendarSubscriptions()) {
+                    settings, subscriptions -> ConfigSnapshot(settings, subscriptions)
+                }
+            ) { core, config -> core to config }
+                .combine(_uiState) { (core, config), state -> Triple(core, config, state) }
+                .combine(_nowTick) { triple, now -> triple to now }
+                .collect { (triple, now) ->
+                    val (core, config, state) = triple
                     val dateFiltered = core.allTasks.filter { it.dateString == state.selectedDate && !it.isBacklog }
                     val backlog = core.allTasks.filter { it.isBacklog }
                     val currentRitual = core.rituals.find { it.dateString == state.selectedDate }
@@ -107,7 +121,9 @@ class PlannerViewModel(
                         currentEnergy = energy,
                         harmony = harmony,
                         contractProgress = contract,
-                        todaysContractRow = core.todaysContractRow
+                        todaysContractRow = core.todaysContractRow,
+                        settings = config.settings,
+                        calendarSubscriptions = config.subscriptions
                     )
                 }
         }
@@ -337,9 +353,9 @@ class PlannerViewModel(
 
     // --- Focus / Pomodoro Mode (contextual: launched from a task, not a nav tab) ---
 
-    fun startFocusSession(task: TaskBlockEntity? = null, durationMinutes: Int = 25) {
+    fun startFocusSession(task: TaskBlockEntity? = null, durationMinutes: Int? = null) {
         timerJob?.cancel()
-        val totalSecs = durationMinutes * 60
+        val totalSecs = (durationMinutes ?: _uiState.value.settings.defaultFocusMinutes) * 60
         _uiState.update {
             it.copy(
                 activeFocusTask = task,
@@ -387,9 +403,9 @@ class PlannerViewModel(
         }
     }
 
-    fun resetFocusTimer(minutes: Int = 25) {
+    fun resetFocusTimer(minutes: Int? = null) {
         timerJob?.cancel()
-        val totalSecs = minutes * 60
+        val totalSecs = (minutes ?: _uiState.value.settings.defaultFocusMinutes) * 60
         _uiState.update {
             it.copy(
                 focusTotalSeconds = totalSecs,
@@ -429,74 +445,117 @@ class PlannerViewModel(
         _uiState.update { it.copy(isFocusSessionVisible = false) }
     }
 
-    // --- Google Calendar & Ecosystem Sync ---
-
-    fun triggerContinuousSync() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(syncStatus = it.syncStatus.copy(isSyncing = true)) }
-            delay(1200) // Simulate fast real-time 2-way sync
-            _uiState.update {
-                it.copy(
-                    syncStatus = it.syncStatus.copy(
-                        isSyncing = false,
-                        lastSyncTimestamp = System.currentTimeMillis()
-                    )
-                )
-            }
-            showSnackbar("Synced 2-way with Google Calendar & Outlook! 🔄")
-        }
-    }
-
-    fun togglePrivacyMasking() {
-        _uiState.update {
-            val newMask = !it.syncStatus.isPrivacyMaskingEnabled
-            it.copy(syncStatus = it.syncStatus.copy(isPrivacyMaskingEnabled = newMask))
-        }
-        showSnackbar(
-            if (_uiState.value.syncStatus.isPrivacyMaskingEnabled)
-                "Privacy Masking active: Personal blocks masked as 'Busy' 🔒"
-            else "Privacy Masking disabled: Titles shared openly 🔓"
-        )
-    }
+    // --- Connected calendars ---
 
     /**
-     * Universal calendar import: fetches a plain .ics feed URL (Google/Outlook/Apple/any app's
-     * public "secret address in iCal format" link) and imports its events for the next 30 days.
-     * No auth, no per-provider integration -- see [com.example.domain.engine.IcsCalendarImporter].
+     * Subscribes to a calendar by its published .ics feed URL -- the one export format Google,
+     * Outlook, Apple Calendar, Notion, Fastmail and the rest all offer, so any calendar app works
+     * with no OAuth and no account to sign into. The feed is stored, so it keeps re-syncing.
      */
-    fun importFromIcsUrl(url: String) {
+    fun connectCalendar(url: String, label: String? = null) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isIcsImporting = true) }
-            val result = com.example.domain.engine.IcsCalendarImporter.fetchAndParse(url)
-            when (result) {
-                is com.example.domain.engine.IcsCalendarImporter.ImportResult.Success -> {
-                    val now = System.currentTimeMillis()
-                    val thirtyDaysOut = now + 30L * 24 * 60 * 60 * 1000
-                    val blocks = com.example.domain.engine.IcsCalendarImporter.toTaskBlocks(result.events, now - 86_400_000L, thirtyDaysOut)
-                    if (blocks.isEmpty()) {
-                        showSnackbar("Connected, but no events in the next 30 days to import.")
-                    } else {
-                        repository.insertTasks(blocks)
-                        showSnackbar("📅 Imported ${blocks.size} event${if (blocks.size == 1) "" else "s"} from your calendar!")
-                    }
+            _uiState.update { it.copy(isSyncing = true) }
+            val outcome = repository.connectCalendar(url, label)
+            _uiState.update { it.copy(isSyncing = false, lastSyncSummary = describe(listOf(outcome))) }
+            showSnackbar(
+                if (outcome.isSuccess) {
+                    "📅 Connected ${outcome.label} — ${outcome.added} event${plural(outcome.added)} imported."
+                } else {
+                    outcome.errorMessage ?: "Couldn't reach that calendar."
                 }
-                is com.example.domain.engine.IcsCalendarImporter.ImportResult.Failure -> {
-                    showSnackbar(result.message)
-                }
-            }
-            _uiState.update { it.copy(isIcsImporting = false) }
+            )
         }
     }
 
-    fun importTasksFromInbox() {
+    /** Re-fetches every connected feed and reconciles it against what's already on the schedule. */
+    fun syncAllCalendars() {
         viewModelScope.launch {
-            val inboxItems = CalendarSyncManager.getSampleExternalInboxTasks()
-            val entities = inboxItems.map {
-                CalendarSyncManager.convertInboxTaskToEntity(it, _uiState.value.selectedDate)
+            if (_uiState.value.calendarSubscriptions.isEmpty()) {
+                showSnackbar("No calendars connected yet — paste an .ics link to add one.")
+                return@launch
             }
-            repository.insertTasks(entities)
-            showSnackbar("Imported ${entities.size} tasks from Linear, Todoist, Notion, Jira 📥")
+            _uiState.update { it.copy(isSyncing = true) }
+            val outcomes = repository.syncAllCalendars()
+            val summary = describe(outcomes)
+            _uiState.update { it.copy(isSyncing = false, lastSyncSummary = summary) }
+            showSnackbar(summary)
         }
+    }
+
+    fun disconnectCalendar(subscriptionId: Long) {
+        viewModelScope.launch {
+            repository.disconnectCalendar(subscriptionId)
+            showSnackbar("Calendar disconnected — its imported events were removed.")
+        }
+    }
+
+    fun setCalendarEnabled(subscription: CalendarSubscriptionEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true) }
+            repository.setCalendarEnabled(subscription, enabled)
+            _uiState.update { it.copy(isSyncing = false) }
+        }
+    }
+
+    private fun plural(n: Int) = if (n == 1) "" else "s"
+
+    private fun describe(outcomes: List<CalendarSyncService.SyncOutcome>): String {
+        val failed = outcomes.filter { !it.isSuccess }
+        if (failed.isNotEmpty() && failed.size == outcomes.size) {
+            return failed.first().errorMessage ?: "Calendar sync failed."
+        }
+        val added = outcomes.sumOf { it.added }
+        val updated = outcomes.sumOf { it.updated }
+        val removed = outcomes.sumOf { it.removed }
+        val parts = buildList {
+            if (added > 0) add("$added new")
+            if (updated > 0) add("$updated updated")
+            if (removed > 0) add("$removed removed")
+        }
+        val base = if (parts.isEmpty()) "Calendars up to date ✅" else "Synced: ${parts.joinToString(", ")}"
+        return if (failed.isEmpty()) base else "$base · ${failed.size} feed${plural(failed.size)} failed"
+    }
+
+    // --- Preferences (all persisted to the database, all change real behaviour) ---
+
+    fun setWorkdayWindow(startMinutes: Int, endMinutes: Int) {
+        viewModelScope.launch {
+            repository.updateSettings {
+                it.copy(
+                    dayStartMinutes = startMinutes.coerceIn(0, 1380),
+                    dayEndMinutes = endMinutes.coerceIn(startMinutes + 60, 1440)
+                )
+            }
+        }
+    }
+
+    fun setDefaultFocusMinutes(minutes: Int) {
+        viewModelScope.launch { repository.updateSettings { it.copy(defaultFocusMinutes = minutes) } }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(notificationsEnabled = enabled) } }
+    }
+
+    fun setMoodNudgesEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(moodNudgesEnabled = enabled) } }
+    }
+
+    fun setTaskRemindersEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(taskRemindersEnabled = enabled) } }
+    }
+
+    fun setReminderLeadMinutes(minutes: Int) {
+        viewModelScope.launch { repository.updateSettings { it.copy(reminderLeadMinutes = minutes) } }
+    }
+
+    fun setAutoSyncCalendarsEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(autoSyncCalendarsEnabled = enabled) } }
+    }
+
+    /** Masks imported event titles on the schedule so private details aren't on show. */
+    fun setPrivacyMaskingEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.updateSettings { it.copy(privacyMaskingEnabled = enabled) } }
     }
 
     // --- Export CSV & Encryption ---
@@ -511,20 +570,6 @@ class PlannerViewModel(
 
     fun setCsvExportVisible(visible: Boolean) {
         _uiState.update { it.copy(isCsvExportOpen = visible) }
-    }
-
-    fun toggleEncryption() {
-        _uiState.update { it.copy(isEncryptionEnabled = !it.isEncryptionEnabled) }
-        showSnackbar(if (_uiState.value.isEncryptionEnabled) "AES-256 local database encryption active 🔐" else "Standard storage")
-    }
-
-    fun toggleBiometricLock() {
-        _uiState.update { it.copy(isBiometricLockEnabled = !it.isBiometricLockEnabled) }
-        showSnackbar(if (_uiState.value.isBiometricLockEnabled) "Biometric App Lock enabled 🛡️" else "Biometric Lock disabled")
-    }
-
-    fun toggleDarkMode() {
-        _uiState.update { it.copy(isDarkMode = !it.isDarkMode) }
     }
 
     fun openAddTaskDialog(task: TaskBlockEntity? = null) {

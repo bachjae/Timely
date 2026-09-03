@@ -206,6 +206,7 @@ object IcsCalendarImporter {
                     durationMinutes = durationMinutes,
                     location = event.location,
                     calendarSource = "ICS_IMPORT",
+                    externalUid = event.uid,
                     isMeeting = true,
                     energyLevel = "MEDIUM_COLLAB"
                 )

@@ -18,7 +18,7 @@ fun HamsterMood.dialogueFor(context: MoodContext): String = when (this) {
     HamsterMood.HUNGRY -> "My tummy is rumbling... we knocked out ${context.completedCount} block${if (context.completedCount == 1) "" else "s"} today, can your butler get a sunflower seed?"
     HamsterMood.ANGRY_OVERDUE -> {
         val title = context.overdueTaskTitle ?: "that block"
-        "$title is ${context.overdueMinutes}m overdue! Are we doing it, or should I reshuffle the afternoon?"
+        "$title is ${humanizeMinutes(context.overdueMinutes)} overdue! Are we doing it, or should I reshuffle the rest of the day?"
     }
     HamsterMood.ANXIOUS_OVERLAP -> "Did we sprout wings? A couple of blocks are overlapping with zero travel room. Tap Auto-Schedule before we crash."
     HamsterMood.FLOW_HAPPY -> if (context.totalCount == 0) {
@@ -28,6 +28,14 @@ fun HamsterMood.dialogueFor(context: MoodContext): String = when (this) {
     }
     HamsterMood.WORKING -> "Locked in on ${context.activeTaskTitle ?: "this block"}. I'm deflecting distractions."
     HamsterMood.RESTING -> "Runway closed for the night. Great work today. Let's bank rest so we're sharp tomorrow."
+}
+
+/** "45m", "2h", "11h 11m" -- a raw minute count past an hour or so stops reading as a duration. */
+internal fun humanizeMinutes(minutes: Int): String {
+    if (minutes < 60) return "${minutes}m"
+    val hours = minutes / 60
+    val remainder = minutes % 60
+    return if (remainder == 0) "${hours}h" else "${hours}h ${remainder}m"
 }
 
 data class MoodContext(

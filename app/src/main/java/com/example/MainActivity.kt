@@ -26,7 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import com.example.data.local.AppDatabase
 import com.example.data.repository.PlannerRepository
-import com.example.domain.notifications.TimmyMoodWorker
+import com.example.domain.notifications.BackgroundWork
 import com.example.ui.components.AddEditTaskDialog
 import com.example.ui.components.AddHabitDialog
 import com.example.ui.components.CsvExportDialog
@@ -63,9 +63,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Timmy's periodic mood check-in (overdue/collision/hunger nudges). Fully local --
-        // WorkManager just schedules a recurring job, no server or push service involved.
-        TimmyMoodWorker.schedule(applicationContext)
+        // Mood nudges, schedule reminders and calendar refresh. All fully local -- WorkManager
+        // just wakes the app on a cadence; no server or push service is involved.
+        BackgroundWork.schedule(applicationContext)
         if (Build.VERSION.SDK_INT >= 33) {
             requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -202,12 +202,16 @@ fun AutoPlanApp(viewModel: PlannerViewModel) {
 
         if (uiState.isSyncHubOpen) {
             SyncHubDialog(
-                syncStatus = uiState.syncStatus,
-                onTriggerSync = { viewModel.triggerContinuousSync() },
-                onTogglePrivacyMasking = { viewModel.togglePrivacyMasking() },
-                onImportInbox = { viewModel.importTasksFromInbox() },
-                onImportIcs = { url -> viewModel.importFromIcsUrl(url) },
-                isIcsImporting = uiState.isIcsImporting,
+                subscriptions = uiState.calendarSubscriptions,
+                isSyncing = uiState.isSyncing,
+                privacyMaskingEnabled = uiState.settings.privacyMaskingEnabled,
+                autoSyncEnabled = uiState.settings.autoSyncCalendarsEnabled,
+                onConnectCalendar = { url -> viewModel.connectCalendar(url) },
+                onSyncAll = { viewModel.syncAllCalendars() },
+                onDisconnect = { id -> viewModel.disconnectCalendar(id) },
+                onToggleCalendar = { sub, enabled -> viewModel.setCalendarEnabled(sub, enabled) },
+                onTogglePrivacyMasking = { viewModel.setPrivacyMaskingEnabled(it) },
+                onToggleAutoSync = { viewModel.setAutoSyncCalendarsEnabled(it) },
                 onDismiss = { viewModel.setSyncHubVisible(false) }
             )
         }

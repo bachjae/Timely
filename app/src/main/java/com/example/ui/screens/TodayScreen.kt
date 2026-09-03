@@ -596,7 +596,8 @@ fun TodayScreen(
                                             onMoveToBacklog = { viewModel.moveTaskToBacklog(task) },
                                             onEdit = { viewModel.openAddTaskDialog(task) },
                                             onDelete = { viewModel.deleteTask(task) },
-                                            modifier = Modifier.padding(vertical = 4.dp)
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                            maskTitle = uiState.settings.privacyMaskingEnabled
                                         )
                                     }
                                 }
@@ -703,7 +704,8 @@ fun TodayScreen(
                             onDeferToTomorrow = { viewModel.snoozeTaskToTomorrow(task) },
                             onMoveToBacklog = { viewModel.moveTaskToBacklog(task) },
                             onEdit = { viewModel.openAddTaskDialog(task) },
-                            onDelete = { viewModel.deleteTask(task) }
+                            onDelete = { viewModel.deleteTask(task) },
+                            maskTitle = uiState.settings.privacyMaskingEnabled
                         )
                     }
                 }

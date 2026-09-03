@@ -1,16 +1,20 @@
 package com.example.data.repository
 
 import com.example.data.local.AppDatabase
+import com.example.data.local.AppSettingsEntity
+import com.example.data.local.CalendarSubscriptionEntity
 import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.AutoSchedulerEngine
+import com.example.domain.engine.CalendarSyncService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class PlannerRepository(private val database: AppDatabase) {
@@ -20,6 +24,10 @@ class PlannerRepository(private val database: AppDatabase) {
     private val ritualDao = database.dailyRitualDao()
     private val mascotDao = database.mascotProfileDao()
     private val contractDao = database.dailyContractDao()
+    private val subscriptionDao = database.calendarSubscriptionDao()
+    private val settingsDao = database.appSettingsDao()
+
+    private val calendarSync = CalendarSyncService(taskDao, subscriptionDao)
 
     init {
         // Initialize default sample data if database is empty
@@ -34,6 +42,9 @@ class PlannerRepository(private val database: AppDatabase) {
             }
             if (mascotDao.getProfile() == null) {
                 mascotDao.upsert(MascotProfileEntity(id = 0))
+            }
+            if (settingsDao.getSettings() == null) {
+                settingsDao.upsert(AppSettingsEntity(id = 0))
             }
         }
     }
@@ -87,13 +98,16 @@ class PlannerRepository(private val database: AppDatabase) {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
         val backlogTasks = taskDao.getBacklogTasks().firstOrNull() ?: emptyList()
         val habits = habitDao.getAllHabits().firstOrNull() ?: emptyList()
+        val settings = settingsDao.getSettings() ?: AppSettingsEntity()
 
         val autoScheduled = AutoSchedulerEngine.autoScheduleDay(
             dateString = dateString,
             currentScheduled = currentTasks,
             backlogTasks = backlogTasks,
             habits = habits,
-            allowSplitting = true
+            allowSplitting = true,
+            dayStartMinutes = settings.dayStartMinutes,
+            dayEndMinutes = settings.dayEndMinutes
         )
 
         // Delete old schedule for this date and re-insert updated items
@@ -125,4 +139,33 @@ class PlannerRepository(private val database: AppDatabase) {
     suspend fun getContractOnce(dateString: String): DailyContractEntity? = contractDao.getContract(dateString)
 
     suspend fun saveContract(contract: DailyContractEntity) = contractDao.upsert(contract)
+
+    // --- Connected calendars ---
+
+    fun observeCalendarSubscriptions(): Flow<List<CalendarSubscriptionEntity>> = subscriptionDao.observeAll()
+
+    suspend fun connectCalendar(url: String, label: String? = null): CalendarSyncService.SyncOutcome =
+        calendarSync.subscribeAndSync(url, label)
+
+    suspend fun syncAllCalendars(): List<CalendarSyncService.SyncOutcome> = calendarSync.syncAll()
+
+    suspend fun disconnectCalendar(subscriptionId: Long) = calendarSync.unsubscribe(subscriptionId)
+
+    suspend fun setCalendarEnabled(subscription: CalendarSubscriptionEntity, enabled: Boolean) =
+        calendarSync.setEnabled(subscription, enabled)
+
+    // --- Settings ---
+
+    fun observeSettings(): Flow<AppSettingsEntity> =
+        settingsDao.observeSettings().map { it ?: AppSettingsEntity() }
+
+    suspend fun getSettingsOnce(): AppSettingsEntity = settingsDao.getSettings() ?: AppSettingsEntity()
+
+    suspend fun saveSettings(settings: AppSettingsEntity) = settingsDao.upsert(settings)
+
+    /** Read-modify-write against the persisted row so concurrent toggles can't clobber each other. */
+    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+        val current = settingsDao.getSettings() ?: AppSettingsEntity()
+        settingsDao.upsert(transform(current))
+    }
 }

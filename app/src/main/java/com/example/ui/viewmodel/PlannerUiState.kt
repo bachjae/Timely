@@ -1,11 +1,12 @@
 package com.example.ui.viewmodel
 
+import com.example.data.local.AppSettingsEntity
+import com.example.data.local.CalendarSubscriptionEntity
 import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
-import com.example.domain.engine.CalendarSyncManager
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.HamsterMood
@@ -34,16 +35,11 @@ data class PlannerUiState(
     val focusNotes: String = "",
     val isFocusSessionVisible: Boolean = false,
 
-    // Sync & Security
-    val syncStatus: CalendarSyncManager.SyncStatus = CalendarSyncManager.SyncStatus(),
-    val isEncryptionEnabled: Boolean = true,
-    val isBiometricLockEnabled: Boolean = false,
-    val isCollaborativeWorkspace: Boolean = false,
-    val isDarkMode: Boolean = false,
-    val isAutoBufferEnabled: Boolean = true,
-    val defaultBufferMinutes: Int = 10,
-    val peakEnergyMorningStart: Int = 510, // 8:30 AM
-    val peakEnergyMorningEnd: Int = 720,   // 12:00 PM
+    // Connected calendars & persisted preferences
+    val calendarSubscriptions: List<CalendarSubscriptionEntity> = emptyList(),
+    val settings: AppSettingsEntity = AppSettingsEntity(),
+    val isSyncing: Boolean = false,
+    val lastSyncSummary: String = "",
 
     // Timmy the Butler -- gamification state, all derived from real calendar data
     val todayDateString: String = "",
@@ -65,7 +61,6 @@ data class PlannerUiState(
     val isAddTaskDialogOpen: Boolean = false,
     val isAddHabitDialogOpen: Boolean = false,
     val isSyncHubOpen: Boolean = false,
-    val isIcsImporting: Boolean = false,
     val isCsvExportOpen: Boolean = false,
     val generatedCsvContent: String = "",
     val taskToEdit: TaskBlockEntity? = null,

@@ -39,6 +39,42 @@ interface TaskBlockDao {
 
     @Query("DELETE FROM task_blocks WHERE dateString = :dateString")
     suspend fun deleteTasksForDate(dateString: String)
+
+    @Query("SELECT * FROM task_blocks WHERE calendarSubscriptionId = :subscriptionId")
+    suspend fun getTasksForSubscription(subscriptionId: Long): List<TaskBlockEntity>
+
+    @Query("DELETE FROM task_blocks WHERE calendarSubscriptionId = :subscriptionId")
+    suspend fun deleteTasksForSubscription(subscriptionId: Long)
+}
+
+@Dao
+interface CalendarSubscriptionDao {
+    @Query("SELECT * FROM calendar_subscriptions ORDER BY id ASC")
+    fun observeAll(): Flow<List<CalendarSubscriptionEntity>>
+
+    @Query("SELECT * FROM calendar_subscriptions ORDER BY id ASC")
+    suspend fun getAll(): List<CalendarSubscriptionEntity>
+
+    @Query("SELECT * FROM calendar_subscriptions WHERE url = :url LIMIT 1")
+    suspend fun findByUrl(url: String): CalendarSubscriptionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(subscription: CalendarSubscriptionEntity): Long
+
+    @Query("DELETE FROM calendar_subscriptions WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface AppSettingsDao {
+    @Query("SELECT * FROM app_settings WHERE id = 0 LIMIT 1")
+    fun observeSettings(): Flow<AppSettingsEntity?>
+
+    @Query("SELECT * FROM app_settings WHERE id = 0 LIMIT 1")
+    suspend fun getSettings(): AppSettingsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(settings: AppSettingsEntity)
 }
 
 @Dao

@@ -12,16 +12,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -30,10 +29,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,12 +37,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.mascot.TimmyArt
+import com.example.ui.mascot.TimmyPortrait
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
 import com.example.ui.theme.OnLightNeutral
-import com.example.ui.theme.OnLimeContainer
-import com.example.ui.theme.SoftLavender
+import com.example.ui.viewmodel.NavigationTab
 import com.example.ui.viewmodel.PlannerUiState
 import com.example.ui.viewmodel.PlannerViewModel
 
@@ -57,10 +53,7 @@ fun SettingsScreen(
     viewModel: PlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    var notificationsEnabled by remember { mutableStateOf(true) }
-    var biometricLockEnabled by remember { mutableStateOf(true) }
-    var teamWorkspaceMode by remember { mutableStateOf(false) }
-    var bufferPrefMinutes by remember { mutableStateOf(10) }
+    val settings = uiState.settings
 
     LazyColumn(
         modifier = modifier
@@ -70,59 +63,18 @@ fun SettingsScreen(
         contentPadding = PaddingValues(bottom = 120.dp, start = 20.dp, end = 20.dp, top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Title Header
         item {
             Column {
                 Text(
-                    text = "Settings & Security",
+                    text = "Settings",
                     style = MaterialTheme.typography.displayLarge.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold),
                     color = DarkCharcoal
                 )
                 Text(
-                    text = "Preferences, encryption & circadian configuration",
+                    text = "Your day's shape, reminders & connected calendars",
                     style = MaterialTheme.typography.bodyMedium,
                     color = OnLightNeutral
                 )
-            }
-        }
-
-        // User Profile Card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(LimeChartreuse),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("✨", fontSize = 28.sp)
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Alex Sterling",
-                            style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                            color = DarkCharcoal
-                        )
-                        Text(
-                            text = "alex.sterling@autoplan.studio • Pro Architect",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OnLightNeutral
-                        )
-                    }
-                }
             }
         }
 
@@ -131,7 +83,7 @@ fun SettingsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { viewModel.setActiveTab(com.example.ui.viewmodel.NavigationTab.TIMMY) }
+                    .clickable { viewModel.setActiveTab(NavigationTab.TIMMY) }
                     .testTag("settings_timmy_row"),
                 colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
                 shape = RoundedCornerShape(20.dp)
@@ -143,11 +95,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    com.example.ui.mascot.TimmyPortrait(
-                        drawableRes = com.example.ui.mascot.TimmyArt.poseFront,
-                        size = 44.dp,
-                        breathing = false
-                    )
+                    TimmyPortrait(drawableRes = TimmyArt.poseFront, size = 44.dp, breathing = false)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "${uiState.mascotProfile.name} — Rank ${uiState.mascotProfile.level}",
@@ -164,64 +112,115 @@ fun SettingsScreen(
             }
         }
 
-        // Circadian Engine Tuning Card
+        // Working hours -- the window the auto-scheduler is allowed to place blocks in.
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = DarkCharcoal)
-                        Text("Circadian Energy Schedule", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = DarkCharcoal)
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
+            SettingsCard(icon = Icons.Filled.Schedule, title = "Working hours") {
+                Text(
+                    "Auto-Schedule only places blocks inside this window.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnLightNeutral
+                )
+                Spacer(modifier = Modifier.height(12.dp))
 
-                    CircadianSettingRow("Peak Deep Work", "09:00 - 11:30 AM", DarkCharcoal)
-                    CircadianSettingRow("Mid-day Collab", "01:00 - 03:00 PM", SoftLavender)
-                    CircadianSettingRow("Low Energy Admin", "03:00 - 05:00 PM", LimeChartreuse)
-                    CircadianSettingRow("Evening Wind-down", "07:00 - 09:30 PM", DarkCharcoal)
+                Text(
+                    "Day starts · ${formatMinutes(settings.dayStartMinutes)}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = DarkCharcoal
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                ChoiceChipRow(
+                    options = listOf(360, 420, 480, 540),
+                    selected = settings.dayStartMinutes,
+                    label = { formatMinutes(it) },
+                    testTagPrefix = "chip_day_start",
+                    onSelect = { viewModel.setWorkdayWindow(it, settings.dayEndMinutes) }
+                )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                    Text("Smart Transition Buffer: $bufferPrefMinutes min", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = DarkCharcoal)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(5, 10, 15, 20).forEach { mins ->
-                            val isSelected = bufferPrefMinutes == mins
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isSelected) DarkCharcoal else Color.White)
-                                    .clickable { bufferPrefMinutes = mins }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "${mins}m",
-                                    color = if (isSelected) Color.White else DarkCharcoal,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
-                }
+                Text(
+                    "Day ends · ${formatMinutes(settings.dayEndMinutes)}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = DarkCharcoal
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                ChoiceChipRow(
+                    options = listOf(1080, 1200, 1290, 1380),
+                    selected = settings.dayEndMinutes,
+                    label = { formatMinutes(it) },
+                    testTagPrefix = "chip_day_end",
+                    onSelect = { viewModel.setWorkdayWindow(settings.dayStartMinutes, it) }
+                )
             }
         }
 
-        // Travel Time & Commute Allocation Settings
+        // Focus sprint length
+        item {
+            SettingsCard(icon = Icons.Filled.Timer, title = "Focus sprint length") {
+                Text(
+                    "The default length of a focus session started from a task.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnLightNeutral
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                ChoiceChipRow(
+                    options = listOf(15, 25, 45, 50),
+                    selected = settings.defaultFocusMinutes,
+                    label = { "${it}m" },
+                    testTagPrefix = "chip_focus_len",
+                    onSelect = { viewModel.setDefaultFocusMinutes(it) }
+                )
+            }
+        }
+
+        // Notifications -- every switch here gates a real local notification.
+        item {
+            SettingsCard(icon = Icons.Filled.NotificationsActive, title = "Notifications") {
+                SettingsSwitchRow(
+                    title = "Allow notifications",
+                    subtitle = "Master switch for everything Timely posts. All on-device — nothing is sent anywhere.",
+                    checked = settings.notificationsEnabled,
+                    onCheckedChange = { viewModel.setNotificationsEnabled(it) },
+                    testTag = "switch_notifications"
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                SettingsSwitchRow(
+                    title = "Block reminders",
+                    subtitle = "A heads-up ${settings.reminderLeadMinutes} min before a block, and when it's time to leave for one.",
+                    checked = settings.taskRemindersEnabled,
+                    enabled = settings.notificationsEnabled,
+                    onCheckedChange = { viewModel.setTaskRemindersEnabled(it) },
+                    testTag = "switch_task_reminders"
+                )
+                if (settings.taskRemindersEnabled && settings.notificationsEnabled) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    ChoiceChipRow(
+                        options = listOf(5, 10, 15, 30),
+                        selected = settings.reminderLeadMinutes,
+                        label = { "${it}m" },
+                        testTagPrefix = "chip_reminder_lead",
+                        onSelect = { viewModel.setReminderLeadMinutes(it) }
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                SettingsSwitchRow(
+                    title = "${uiState.mascotProfile.name}'s nudges",
+                    subtitle = "Let Timmy speak up about an overdue block or a schedule collision.",
+                    checked = settings.moodNudgesEnabled,
+                    enabled = settings.notificationsEnabled,
+                    onCheckedChange = { viewModel.setMoodNudgesEnabled(it) },
+                    testTag = "switch_mood_nudges"
+                )
+            }
+        }
+
+        // Connected calendars -- real count, opens the hub.
         item {
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.setSyncHubVisible(true) }
+                    .testTag("settings_calendars_row"),
                 colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
                 shape = RoundedCornerShape(20.dp)
             ) {
@@ -230,161 +229,191 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = DarkCharcoal)
-                        Text("Commute & Travel Allocation", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = DarkCharcoal)
+                        Icon(Icons.Filled.CalendarMonth, contentDescription = null, tint = DarkCharcoal)
+                        Text(
+                            "Connected calendars",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = DarkCharcoal
+                        )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Auto-calculate travel lead times between origin & target locations using OpenStreetMap",
+                        text = calendarSummary(uiState.calendarSubscriptions.size),
                         style = MaterialTheme.typography.bodySmall,
                         color = OnLightNeutral
                     )
-
                     Spacer(modifier = Modifier.height(12.dp))
-
-                    CircadianSettingRow("Home ↔ Work Office", "🚗 ~25 min (Drive)", DarkCharcoal)
-                    CircadianSettingRow("Home ↔ Fitness / Gym", "🚗 ~15 min (Drive)", LimeChartreuse)
-                    CircadianSettingRow("Work Office ↔ Coffee / Meeting", "🚶 ~10 min (Walk)", DarkCharcoal)
-                    CircadianSettingRow("Home ↔ Airport / Client", "🚆 ~45 min (Transit)", SoftLavender)
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Auto Leave Alert: 10m before departure", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = DarkCharcoal)
+                    SettingsSwitchRow(
+                        title = "Background sync",
+                        subtitle = "Re-check connected feeds every few hours.",
+                        checked = settings.autoSyncCalendarsEnabled,
+                        onCheckedChange = { viewModel.setAutoSyncCalendarsEnabled(it) },
+                        testTag = "switch_auto_sync_settings"
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    SettingsSwitchRow(
+                        title = "Privacy masking",
+                        subtitle = "Show imported events as \"Busy\" instead of their real titles.",
+                        checked = settings.privacyMaskingEnabled,
+                        onCheckedChange = { viewModel.setPrivacyMaskingEnabled(it) },
+                        testTag = "switch_privacy_masking_settings"
+                    )
                 }
             }
         }
 
-        // Privacy & Local Encryption Vault
+        // Where the data lives. Stated plainly, because it's a real property of the app.
         item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Filled.Security, contentDescription = null, tint = DarkCharcoal)
-                        Text("Security & Encryption", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = DarkCharcoal)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("AES-256 On-Device Vault", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = DarkCharcoal)
-                            Text("All calendar events & habit logs encrypted locally", style = MaterialTheme.typography.labelSmall, color = OnLightNeutral)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(LimeChartreuse)
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text("ACTIVE", color = OnLimeContainer, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Biometric App Lock", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = DarkCharcoal)
-                            Text("Require Fingerprint / Face ID upon launch", style = MaterialTheme.typography.labelSmall, color = OnLightNeutral)
-                        }
-                        Switch(
-                            checked = biometricLockEnabled,
-                            onCheckedChange = { biometricLockEnabled = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = DarkCharcoal, checkedTrackColor = LimeChartreuse),
-                            modifier = Modifier.testTag("switch_biometric_lock")
+            SettingsCard(icon = Icons.Filled.Shield, title = "Your data") {
+                Text(
+                    "Every task, habit and reflection lives in a database on this device. Timely has no " +
+                        "account, no server and no analytics. The only time it reaches the network is to " +
+                        "fetch a calendar feed you connected, or to look up a location for travel times.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OnLightNeutral
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.triggerExportCsv() }
+                        .testTag("settings_export_row")
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            "Export as CSV",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = DarkCharcoal
                         )
+                        Text(
+                            "Take your planned-vs-actual history with you.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OnLightNeutral
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LimeChartreuse)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Export", color = DarkCharcoal, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
+    }
+}
 
-        // Toggles: Notifications, Collaborative Workspace
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
-                shape = RoundedCornerShape(20.dp)
+private fun calendarSummary(count: Int): String = when (count) {
+    0 -> "None yet — connect one with its .ics link. Works with any calendar app."
+    1 -> "1 calendar connected."
+    else -> "$count calendars connected."
+}
+
+private fun formatMinutes(minutes: Int): String {
+    val hours24 = (minutes / 60) % 24
+    val mins = minutes % 60
+    val amPm = if (hours24 >= 12) "PM" else "AM"
+    val hours12 = if (hours24 % 12 == 0) 12 else hours24 % 12
+    return if (mins == 0) "$hours12 $amPm" else String.format("%d:%02d %s", hours12, mins, amPm)
+}
+
+@Composable
+private fun SettingsCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    // Mobile Push Notifications
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Mobile Push Notifications", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = DarkCharcoal)
-                            Text("Timely reminders before deep work blocks", style = MaterialTheme.typography.labelSmall, color = OnLightNeutral)
-                        }
-                        Switch(
-                            checked = notificationsEnabled,
-                            onCheckedChange = { notificationsEnabled = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = DarkCharcoal, checkedTrackColor = LimeChartreuse),
-                            modifier = Modifier.testTag("switch_notifications")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Collaborative Workspace Mode
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text("Collaborative Workspace Mode", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = DarkCharcoal)
-                            Text("Share availability with teammates securely", style = MaterialTheme.typography.labelSmall, color = OnLightNeutral)
-                        }
-                        Switch(
-                            checked = teamWorkspaceMode,
-                            onCheckedChange = { teamWorkspaceMode = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = DarkCharcoal, checkedTrackColor = LimeChartreuse),
-                            modifier = Modifier.testTag("switch_workspace_mode")
-                        )
-                    }
-                }
+                Icon(icon, contentDescription = null, tint = DarkCharcoal)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = DarkCharcoal
+                )
             }
+            Spacer(modifier = Modifier.height(8.dp))
+            content()
         }
     }
 }
 
 @Composable
-private fun CircadianSettingRow(
-    label: String,
-    timeRange: String,
-    accentColor: Color
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+    enabled: Boolean = true
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(accentColor)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (enabled) DarkCharcoal else OnLightNeutral
             )
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = DarkCharcoal)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = OnLightNeutral)
         }
-        Text(timeRange, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = OnLightNeutral)
+        Switch(
+            checked = checked && enabled,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = DarkCharcoal, checkedTrackColor = LimeChartreuse),
+            modifier = Modifier.testTag(testTag)
+        )
     }
 }
 
+@Composable
+private fun <T> ChoiceChipRow(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    testTagPrefix: String,
+    onSelect: (T) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { option ->
+            val isSelected = option == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isSelected) DarkCharcoal else Color.White)
+                    .clickable { onSelect(option) }
+                    .testTag("${testTagPrefix}_$option")
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label(option),
+                    color = if (isSelected) Color.White else DarkCharcoal,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+}

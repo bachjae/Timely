@@ -19,7 +19,11 @@ data class TaskBlockEntity(
     val energyLevel: String = "HIGH_DEEP", // "HIGH_DEEP", "MEDIUM_COLLAB", "LOW_SHALLOW", "EVENING_ROUTINE"
     val timeOfDayPreference: String = "ANY", // "MORNING", "MID_DAY", "AFTERNOON", "EVENING", "ANY"
     val bufferMinutes: Int = 10, // 5, 10, 15 min buffer
-    val calendarSource: String = "LOCAL", // "LOCAL", "GOOGLE_CALENDAR", "OUTLOOK", "TODOIST", "NOTION", "LINEAR"
+    val calendarSource: String = "LOCAL", // "LOCAL" or "ICS_IMPORT" (any subscribed .ics feed)
+    /** Stable RFC 5545 UID of the source event, for re-sync matching. Empty for locally-created blocks. */
+    val externalUid: String = "",
+    /** Which [CalendarSubscriptionEntity] this block came from. 0 for locally-created blocks. */
+    val calendarSubscriptionId: Long = 0,
     val isBacklog: Boolean = false, // in backlog drawer vs placed on schedule
     val actualMinutesSpent: Int = 0, // Planned vs Actual tracking
     val notes: String = "",
@@ -86,6 +90,51 @@ data class MascotProfileEntity(
     val lastFedTimestamp: Long = 0L,
     val equippedAccessoriesCsv: String = "acc_glasses_default",
     val unlockedAccessoriesCsv: String = "acc_glasses_default"
+)
+
+/**
+ * A subscribed calendar feed. Timely connects to any calendar app through the one format they
+ * all publish -- a plain iCalendar (.ics) subscription URL -- so there is no per-provider
+ * integration, no OAuth, and no account to sign into.
+ */
+@Entity(tableName = "calendar_subscriptions")
+data class CalendarSubscriptionEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val url: String,
+    val label: String,
+    val isEnabled: Boolean = true,
+    val lastSyncedAtMillis: Long = 0L,
+    val lastEventCount: Int = 0,
+    /** Last failure message, or empty when the most recent sync succeeded. */
+    val lastErrorMessage: String = ""
+)
+
+/**
+ * Singleton row (id is always 0) of real, persisted user preferences. Everything here changes
+ * actual app behaviour -- there are no decorative toggles.
+ */
+@Entity(tableName = "app_settings")
+data class AppSettingsEntity(
+    @PrimaryKey
+    val id: Int = 0,
+    /** Earliest minute-of-day the auto-scheduler may place a block. */
+    val dayStartMinutes: Int = 480, // 8:00 AM
+    /** Latest minute-of-day the auto-scheduler may place a block. */
+    val dayEndMinutes: Int = 1290, // 9:30 PM
+    val defaultFocusMinutes: Int = 25,
+    /** Master switch for every local notification Timely posts. */
+    val notificationsEnabled: Boolean = true,
+    /** Timmy's overdue / collision / hunger nudges. */
+    val moodNudgesEnabled: Boolean = true,
+    /** "Starting in N minutes" and "leave now" alerts for upcoming blocks. */
+    val taskRemindersEnabled: Boolean = true,
+    val reminderLeadMinutes: Int = 10,
+    /** Re-fetch subscribed calendar feeds in the background. */
+    val autoSyncCalendarsEnabled: Boolean = true,
+    /** Replace imported event titles with "Busy" so private details stay off the schedule view. */
+    val privacyMaskingEnabled: Boolean = false,
+    val onboardingCompleted: Boolean = false
 )
 
 /** Today's 3-objective "Daily Schedule Contract" ("The Heist"), one row per date. */
