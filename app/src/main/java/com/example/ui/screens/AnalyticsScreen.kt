@@ -69,7 +69,7 @@ fun AnalyticsScreen(
     val dayLabels = remember(last7Days) {
         last7Days.map { dateStr ->
             try {
-                val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+                val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                 val date = sdf.parse(dateStr) ?: java.util.Date()
                 java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault()).format(date).take(3)
             } catch (e: Exception) { "?" }

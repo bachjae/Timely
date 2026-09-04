@@ -75,6 +75,7 @@ import com.example.ui.components.WeekCalendarStrip
 import com.example.ui.components.TimmyQuickStatsRow
 import com.example.ui.components.TimmyStatusHero
 import com.example.ui.mascot.TimmyMoodPortrait
+import com.example.ui.schedule.VisibleHourRange
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.BorderCrisp
@@ -84,6 +85,7 @@ import com.example.ui.theme.OnLightNeutral
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
@@ -142,6 +144,10 @@ fun TodayScreen(
             .toSet()
     }
 
+    val timelineHours = remember(uiState.scheduledTasks, uiState.settings) {
+        VisibleHourRange.forDay(uiState.scheduledTasks, uiState.settings).toList()
+    }
+
     val totalCount = uiState.scheduledTasks.size
     val completedCount = uiState.scheduledTasks.count { it.isCompleted }
     val inProgressCount = uiState.scheduledTasks.count { !it.isCompleted }
@@ -156,7 +162,7 @@ fun TodayScreen(
     // Friendly date display
     val formattedDateHeader = remember(uiState.selectedDate) {
         try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val date = sdf.parse(uiState.selectedDate) ?: Date()
             val outSdf = SimpleDateFormat("EEE, MMM d", Locale.getDefault())
             outSdf.format(date)
@@ -543,13 +549,21 @@ fun TodayScreen(
                     }
                 }
             } else if (viewMode == "TIMELINE") {
-                // Vertical Timeline View
-                val hours = (8..19).toList() // 8 AM to 7 PM
+                // Vertical timeline. The range is derived from the working window and every block
+                // on the day, so it always agrees with the calendar grid -- these two views used
+                // to hardcode different windows (08:00-19:00 here, 07:00-22:00 there), which meant
+                // the same block could appear on one and be invisible on the other.
+                val hours = timelineHours
 
                 items(hours) { hour ->
                     val hourStartMins = hour * 60
                     val hourEndMins = (hour + 1) * 60
-                    val hourLabel = String.format("%02d:00 %s", if (hour > 12) hour - 12 else hour, if (hour >= 12) "PM" else "AM")
+                    val hourLabel = String.format(
+                        Locale.getDefault(),
+                        "%02d:00 %s",
+                        if (hour % 12 == 0) 12 else hour % 12,
+                        if (hour >= 12) "PM" else "AM"
+                    )
 
                     val tasksInHour = filteredTasks.filter { task ->
                         task.startTimeMinutes in hourStartMins until hourEndMins
@@ -571,7 +585,7 @@ fun TodayScreen(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
                                 ),
-                                color = Slate400,
+                                color = Slate450,
                                 modifier = Modifier.width(60.dp)
                             )
 

@@ -71,6 +71,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import com.example.domain.engine.DeviceCalendarReader
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 
 /**
  * Connected-calendars hub. Timely talks to other calendar apps through their published iCalendar
@@ -334,7 +335,7 @@ private fun DeviceCalendarSection(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 1.4.sp
         ),
-        color = Slate400,
+        color = Slate450,
         modifier = Modifier.padding(bottom = 12.dp)
     )
 

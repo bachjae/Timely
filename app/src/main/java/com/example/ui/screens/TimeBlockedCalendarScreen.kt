@@ -58,9 +58,11 @@ import com.example.ui.theme.BorderCrisp
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
+import com.example.ui.schedule.VisibleHourRange
 import com.example.ui.viewmodel.NavigationTab
 import com.example.ui.viewmodel.PlannerUiState
 import com.example.ui.viewmodel.PlannerViewModel
@@ -77,17 +79,23 @@ fun TimeBlockedCalendarScreen(
 ) {
     val listState = rememberLazyListState()
 
-    // Hourly range: 07:00 to 22:00 (7 AM to 10 PM)
-    val startHour = 7
-    val endHour = 22
-    val hoursRange = remember { (startHour..endHour).toList() }
+    // Derived from the working window and widened to cover every block on the day, so nothing
+    // scheduled can fall outside the grid. This was hardcoded 07:00-22:00, which silently hid
+    // early-morning and late-night blocks with no indication they existed.
+    val visibleHours = remember(uiState.scheduledTasks, uiState.settings) {
+        VisibleHourRange.forDay(uiState.scheduledTasks, uiState.settings)
+    }
+    val startHour = visibleHours.first
+    val hoursRange = remember(visibleHours) { visibleHours.toList() }
 
-    // Current hour & minute for auto-scroll and current-time line
-    val currentCalendar = remember { Calendar.getInstance() }
-    val currentHourNow = currentCalendar.get(Calendar.HOUR_OF_DAY)
-    val currentMinuteNow = currentCalendar.get(Calendar.MINUTE)
-    val todayString = remember { SampleDataProvider.getTodayDateString() }
-    val isTodaySelected = uiState.selectedDate == todayString
+    // The clock is read from the ViewModel's minute tick rather than captured once at composition.
+    // A remembered Calendar froze "now" at whatever time the screen first opened, so the
+    // current-time line and today's highlight stopped moving -- and stayed on yesterday's date
+    // after midnight.
+    val nowMinutes = uiState.currentMinuteOfDay
+    val currentHourNow = nowMinutes / 60
+    val currentMinuteNow = nowMinutes % 60
+    val isTodaySelected = uiState.selectedDate == uiState.todayDateString
 
     // Filter mode: ALL, PENDING, COMPLETED
     var statusFilter by remember { mutableStateOf("ALL") }
@@ -110,16 +118,17 @@ fun TimeBlockedCalendarScreen(
     }
 
     // Auto-scroll to current hour slot on launch or date change
-    LaunchedEffect(uiState.selectedDate) {
+    LaunchedEffect(uiState.selectedDate, hoursRange.size) {
+        if (hoursRange.isEmpty()) return@LaunchedEffect
         val targetSlotIndex = (currentHourNow - startHour).coerceIn(0, hoursRange.size - 1)
-        // Add 3 to offset the header items (top bar, week strip, metrics)
-        listState.animateScrollToItem((targetSlotIndex + 3).coerceAtLeast(0))
+        // Offset past the header items (top bar, week strip, metrics) that precede the hour rows.
+        listState.animateScrollToItem((targetSlotIndex + HEADER_ITEM_COUNT).coerceAtLeast(0))
     }
 
     // Date formatting helpers
     val displayMonthYear = remember(uiState.selectedDate) {
         try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val date = sdf.parse(uiState.selectedDate) ?: Date()
             val monthSdf = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
             monthSdf.format(date)
@@ -199,7 +208,7 @@ fun TimeBlockedCalendarScreen(
                             color = if (isTodaySelected) Slate900 else Slate100,
                             border = BorderStroke(1.dp, if (isTodaySelected) Slate900 else BorderCrisp),
                             modifier = Modifier
-                                .clickable { viewModel.setSelectedDate(todayString) }
+                                .clickable { viewModel.setSelectedDate(uiState.todayDateString) }
                                 .testTag("btn_jump_today")
                         ) {
                             Text(
@@ -268,7 +277,7 @@ fun TimeBlockedCalendarScreen(
             ) {
                 items(weekDays) { day ->
                     val isSelected = day.dateString == uiState.selectedDate
-                    val isDayToday = day.dateString == todayString
+                    val isDayToday = day.dateString == uiState.todayDateString
                     val hasTasks = uiState.allTasks.any { it.dateString == day.dateString }
 
                     Column(
@@ -422,7 +431,7 @@ fun TimeBlockedCalendarScreen(
             }
         }
 
-        // 4. Hourly Timeline Partition (07:00 to 22:00)
+        // 4. Hourly timeline, over the derived visible range
         items(hoursRange, key = { "hour_slot_$it" }) { hour ->
             val slotStartMinutes = hour * 60
             val slotEndMinutes = (hour + 1) * 60
@@ -484,7 +493,7 @@ private fun HourlySlotRow(
             else -> hour
         }
         val amPm = if (hour >= 12) "PM" else "AM"
-        String.format("%02d:00 %s", displayHour, amPm)
+        String.format(Locale.getDefault(), "%02d:00 %s", displayHour, amPm)
     }
 
     Row(
@@ -590,7 +599,7 @@ private fun HourlySlotRow(
                         Text(
                             text = "Add block at $displayTimeLabel",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = Slate400
+                            color = Slate450
                         )
                     }
                 }
@@ -606,7 +615,7 @@ private data class DayInfo(
 )
 
 private fun generateWeekDays(centerDate: String): List<DayInfo> {
-    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val cal = Calendar.getInstance()
     try {
         cal.time = sdf.parse(centerDate) ?: Date()
@@ -635,3 +644,9 @@ private fun generateWeekDays(centerDate: String): List<DayInfo> {
     }
     return days
 }
+
+/**
+ * Header rows that precede the hour grid in the calendar's LazyColumn (top bar, week strip,
+ * metrics). Auto-scroll skips past them to land on the current hour.
+ */
+private const val HEADER_ITEM_COUNT = 3

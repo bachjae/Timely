@@ -74,10 +74,14 @@ import com.example.ui.theme.AccentAmberBg
 import com.example.ui.theme.AccentAmberBorder
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate200
+import com.example.ui.theme.OnIndigoTint
+import com.example.ui.theme.OnNeutralTint
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
+import java.util.Locale
 
 @Composable
 fun TaskBlockCard(
@@ -96,14 +100,23 @@ fun TaskBlockCard(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
-    // Category Semantic Accent Configuration
-    val (accentColor, badgeBg, badgeBorder) = when (task.category.lowercase()) {
-        "deep work", "deep" -> Triple(AccentIndigo, AccentIndigoBg, AccentIndigoBorder)
-        "health", "exercise", "wellness" -> Triple(AccentEmerald, AccentEmeraldBg, AccentEmeraldBorder)
-        "essential", "urgent", "deadline" -> Triple(AccentAmber, AccentAmberBg, AccentAmberBorder)
-        "work", "collab", "meeting" -> Triple(AccentSky, AccentSkyBg, AccentSkyBorder)
-        "personal", "routine", "home", "relationship" -> Triple(AccentViolet, AccentVioletBg, AccentVioletBorder)
-        else -> Triple(Slate500, Slate100, Slate200)
+    // Category accent: the fill/rail colour, its pale badge background, its border, and the text
+    // colour that is legible *on* that background. Indigo and the neutral fallback need a darker
+    // text variant than their rail colour -- AccentIndigo on AccentIndigoBg measured 3.55:1,
+    // under the 4.5:1 AA floor for the 10sp label drawn on it.
+    val (accentColor, badgeBg, badgeBorder, badgeText) = when (task.category.lowercase()) {
+        "deep work", "deep" ->
+            CategoryPalette(AccentIndigo, AccentIndigoBg, AccentIndigoBorder, OnIndigoTint)
+        "health", "exercise", "wellness" ->
+            CategoryPalette(AccentEmerald, AccentEmeraldBg, AccentEmeraldBorder, AccentEmerald)
+        "essential", "urgent", "deadline" ->
+            CategoryPalette(AccentAmber, AccentAmberBg, AccentAmberBorder, AccentAmber)
+        "work", "collab", "meeting" ->
+            CategoryPalette(AccentSky, AccentSkyBg, AccentSkyBorder, AccentSky)
+        "personal", "routine", "home", "relationship" ->
+            CategoryPalette(AccentViolet, AccentVioletBg, AccentVioletBorder, AccentViolet)
+        else ->
+            CategoryPalette(Slate500, Slate100, Slate200, OnNeutralTint)
     }
 
     val startHours = (task.startTimeMinutes / 60) % 24
@@ -112,8 +125,7 @@ fun TaskBlockCard(
     val endHours = (endMinutesTotal / 60) % 24
     val endMins = endMinutesTotal % 60
 
-    val timeString = String.format(
-        "%02d:%02d %s – %02d:%02d %s",
+    val timeString = String.format(Locale.getDefault(), "%02d:%02d %s – %02d:%02d %s",
         if (startHours == 0) 12 else if (startHours > 12) startHours - 12 else startHours,
         startMins,
         if (startHours >= 12) "PM" else "AM",
@@ -208,7 +220,7 @@ fun TaskBlockCard(
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 10.sp
                                 ),
-                                color = if (task.isCompleted) Slate400 else accentColor
+                                color = if (task.isCompleted) Slate450 else badgeText
                             )
                         }
                     }
@@ -451,3 +463,15 @@ fun TaskBlockCard(
 }
 
 val Slate300 = Color(0xFFCBD5E1)
+
+/**
+ * A category's four related colours: the rail/icon fill, its pale badge background, the badge
+ * border, and the text colour that clears WCAG AA against that background. The last of these is
+ * not always the same as the fill -- indigo and the neutral fallback need a darker text variant.
+ */
+private data class CategoryPalette(
+    val accent: Color,
+    val badgeBackground: Color,
+    val badgeBorder: Color,
+    val badgeText: Color
+)

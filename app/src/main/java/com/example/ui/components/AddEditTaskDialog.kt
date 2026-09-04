@@ -68,10 +68,13 @@ import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelEstimate
 import com.example.domain.engine.TravelTimeManager
 import com.example.ui.theme.AccentIndigo
+import com.example.ui.theme.AccentIndigoDeep
 import com.example.ui.theme.AccentIndigoBg
+import com.example.ui.theme.OnIndigoTint
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate900
@@ -535,7 +538,7 @@ private fun DetailRow(
                 Text(
                     text = supporting,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Slate400
+                    color = Slate450
                 )
             }
         }
@@ -679,7 +682,7 @@ private fun <T> ChipStrip(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (isSelected) AccentIndigo else Slate100)
+                    .background(if (isSelected) AccentIndigoDeep else Slate100)
                     .border(
                         width = 1.dp,
                         color = if (isSelected) AccentIndigo else Slate200,
@@ -765,7 +768,8 @@ private fun TravelSummary(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (routed != null) AccentIndigo else Slate600,
+                // On the pale indigo tint, the accent itself only reaches 3.55:1 at this size.
+                color = if (routed != null) OnIndigoTint else Slate600,
                 textAlign = TextAlign.Start,
                 modifier = Modifier.testTag("text_travel_summary")
             )
@@ -776,7 +780,7 @@ private fun TravelSummary(
             Text(
                 text = routed.destinationAddress,
                 style = MaterialTheme.typography.labelSmall,
-                color = Slate400,
+                color = Slate450,
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
         }

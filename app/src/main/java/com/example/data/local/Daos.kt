@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -39,6 +40,19 @@ interface TaskBlockDao {
 
     @Query("DELETE FROM task_blocks WHERE dateString = :dateString")
     suspend fun deleteTasksForDate(dateString: String)
+
+    /**
+     * Replaces a day's schedule in one atomic step.
+     *
+     * Auto-Schedule used to delete the day and then insert the new plan as two separate
+     * statements. A failure between them -- or the process being killed -- left the day wiped,
+     * and observers of the flow briefly saw an empty schedule mid-rewrite.
+     */
+    @Transaction
+    suspend fun replaceScheduleForDate(dateString: String, tasks: List<TaskBlockEntity>) {
+        deleteTasksForDate(dateString)
+        insertTasks(tasks)
+    }
 
     @Query("SELECT * FROM task_blocks WHERE calendarSubscriptionId = :subscriptionId")
     suspend fun getTasksForSubscription(subscriptionId: Long): List<TaskBlockEntity>

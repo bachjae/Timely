@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -118,7 +119,11 @@ private fun NavIconItem(
         modifier = Modifier
             .testTag(testTag)
             .clip(RoundedCornerShape(100.dp))
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .then(
                 if (isSelected) Modifier.background(AccentIndigo, RoundedCornerShape(100.dp)) else Modifier
             )
@@ -154,7 +159,11 @@ private fun NavTimmyItem(
         modifier = Modifier
             .testTag("nav_tab_timmy")
             .clip(RoundedCornerShape(100.dp))
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .then(
                 if (isSelected) Modifier.background(AccentIndigo, RoundedCornerShape(100.dp)) else Modifier
             )

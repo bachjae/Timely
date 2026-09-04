@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.autoplan.kpqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0-demo"
+    versionCode = 2
+    versionName = "0.2.0-demo"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -84,6 +84,16 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  // play-services-basement drags in androidx.fragment 1.1.0, which predates the Activity Result
+  // API. registerForActivityResult -- used for the notification and calendar permission prompts --
+  // is not safe against that version, and lint fails the build on it. This raises the transitive
+  // version without adding Fragment as a direct dependency; the app itself uses no Fragments.
+  constraints {
+    implementation(libs.androidx.fragment) {
+      because("registerForActivityResult requires Fragment 1.3.0+; a transitive dep pins 1.1.0")
+    }
+  }
+
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)

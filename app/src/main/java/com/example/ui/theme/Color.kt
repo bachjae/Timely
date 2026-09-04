@@ -117,6 +117,39 @@ val LimeChartreuse = AccentIndigo
 val LimeContainer = AccentIndigoBg
 val OnLimeContainer = AccentIndigo
 val OnAccentSolid = Color.White
+
+// --- Accessible text tokens -------------------------------------------------------------------
+//
+// The accent colours were designed as fills and read well as such, but several were also being
+// used as *text* on their own pale tint, where they did not clear WCAG AA (4.5:1 for text below
+// 18pt / 14pt-bold). Measured against their actual backgrounds:
+//
+//   AccentIndigo on AccentIndigoBg   3.55  (the Deep Work chip, at 10sp -- the most common chip)
+//   AccentRose   on AccentRoseBg     3.95
+//   Slate500     on Slate100         4.40  (the fallback category chip)
+//   Slate400     on white            2.56  (supporting lines, timestamps, disabled labels)
+//   white        on AccentIndigo     4.43  (every selected chip label)
+//
+// These are hue-preserving darkenings of the same colours -- the palette reads identically, the
+// text is legible. Each clears 4.7:1, a little above the bar so rounding cannot tip it under.
+
+/** Indigo text on [AccentIndigoBg]. 4.73:1. */
+val OnIndigoTint = Color(0xFF5549ED)
+
+/** Rose text on [AccentRoseBg]. 4.71:1. */
+val OnRoseTint = Color(0xFFC02551)
+
+/** Neutral text on [Slate100]. 4.74:1. */
+val OnNeutralTint = Color(0xFF666A80)
+
+/** Indigo fill dark enough to carry white text at any size. 4.72:1. */
+val AccentIndigoDeep = Color(0xFF695EEF)
+
+/**
+ * Secondary text that is genuinely read, on white or [Slate50]. 5.08:1 and 4.70:1.
+ * [Slate400] stays for hairlines, dividers and true placeholders, where AA does not apply.
+ */
+val Slate450 = Color(0xFF686D89)
 val SoftLavender = AccentIndigoBg
 val LavenderAccent = AccentIndigo
 val LavenderContainer = AccentIndigoBg

@@ -65,11 +65,13 @@ import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.BorderCrisp
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
 import com.example.ui.viewmodel.PlannerUiState
 import com.example.ui.viewmodel.PlannerViewModel
+import java.util.Locale
 
 @Composable
 fun FocusPomodoroScreen(
@@ -92,7 +94,7 @@ fun FocusPomodoroScreen(
 
     val minutes = remainingSecs / 60
     val seconds = remainingSecs % 60
-    val formattedTime = String.format("%02d:%02d", minutes, seconds)
+    val formattedTime = String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
 
     // Timmy's expression during a session -- not the live calendar mood, since Focus is a
     // deliberate distraction-free bubble. Done/running/paused/idle map to distinct art.
@@ -153,7 +155,7 @@ fun FocusPomodoroScreen(
                     Text(
                         text = "CURRENT FOCUS BLOCK",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
-                        color = Slate400
+                        color = Slate450
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(

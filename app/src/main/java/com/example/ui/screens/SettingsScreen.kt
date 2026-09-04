@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import com.example.ui.components.TimeWheelDialog
 import com.example.ui.components.formatClockTime
 import com.example.ui.theme.Slate50
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -332,7 +333,7 @@ private fun formatMinutes(minutes: Int): String {
     val mins = minutes % 60
     val amPm = if (hours24 >= 12) "PM" else "AM"
     val hours12 = if (hours24 % 12 == 0) 12 else hours24 % 12
-    return if (mins == 0) "$hours12 $amPm" else String.format("%d:%02d %s", hours12, mins, amPm)
+    return if (mins == 0) "$hours12 $amPm" else String.format(Locale.getDefault(), "%d:%02d %s", hours12, mins, amPm)
 }
 
 /**

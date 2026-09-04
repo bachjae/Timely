@@ -54,7 +54,7 @@ fun WeekCalendarStrip(
     calendar.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
 
     val todayCalendar = Calendar.getInstance()
-    val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val todayString = sdfDate.format(todayCalendar.time)
 
     val daysOfWeek = mutableListOf<DayInfo>()

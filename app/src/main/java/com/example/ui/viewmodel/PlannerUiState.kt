@@ -55,6 +55,12 @@ data class PlannerUiState(
 
     // Timmy -- gamification state, all derived from real calendar data
     val todayDateString: String = "",
+    /**
+     * Minutes since local midnight, refreshed by the ViewModel's minute tick. Screens read the
+     * clock from here rather than capturing a Calendar at composition, which froze "now" at
+     * whatever time the screen first opened.
+     */
+    val currentMinuteOfDay: Int = 0,
     val mascotProfile: MascotProfileEntity = MascotProfileEntity(id = 0),
     val mascotMood: HamsterMood = HamsterMood.FLOW_HAPPY,
     val moodContext: MoodContext = MoodContext(),

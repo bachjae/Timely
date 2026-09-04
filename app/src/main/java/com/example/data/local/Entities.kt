@@ -162,3 +162,50 @@ data class DailyContractEntity(
     val afternoonTriageDone: Boolean = false,
     val rewardClaimed: Boolean = false
 )
+
+/**
+ * Brings a task row inside the bounds the rest of the app assumes.
+ *
+ * Every write path funnels through here, because a single out-of-range row poisons more than its
+ * own display: a negative duration makes the slot finder treat a block as occupying time
+ * backwards, a start beyond midnight has nowhere to render on the hour grid, and an unbounded
+ * title stretches a card until its controls leave the screen.
+ *
+ * This normalises rather than rejects. A user who types a duration of 0 means "as short as
+ * possible", not "fail my save".
+ */
+fun TaskBlockEntity.sanitized(): TaskBlockEntity {
+    val safeStart = startTimeMinutes.coerceIn(0, MINUTES_PER_DAY - 1)
+    val safeDuration = durationMinutes.coerceIn(MIN_BLOCK_MINUTES, MINUTES_PER_DAY)
+    return copy(
+        title = title.trim().take(MAX_TITLE_LENGTH).ifBlank { "Untitled block" },
+        description = description.trim().take(MAX_NOTES_LENGTH),
+        notes = notes.trim().take(MAX_NOTES_LENGTH),
+        location = location.trim().take(MAX_LOCATION_LENGTH),
+        originLocation = originLocation.trim().take(MAX_LOCATION_LENGTH),
+        startTimeMinutes = safeStart,
+        durationMinutes = safeDuration,
+        travelTimeMinutes = travelTimeMinutes.coerceIn(0, MINUTES_PER_DAY),
+        bufferMinutes = bufferMinutes.coerceIn(0, MAX_BUFFER_MINUTES),
+        actualMinutesSpent = actualMinutesSpent.coerceAtLeast(0),
+        leaveAlertMinutes = leaveAlertMinutes.coerceIn(0, MAX_BUFFER_MINUTES)
+    )
+}
+
+/** Same treatment for habits, which feed the scheduler through the same slot finder. */
+fun HabitEntity.sanitized(): HabitEntity = copy(
+    title = title.trim().take(MAX_TITLE_LENGTH).ifBlank { "Untitled habit" },
+    targetDurationMinutes = targetDurationMinutes.coerceIn(MIN_BLOCK_MINUTES, MINUTES_PER_DAY),
+    frequencyPerWeek = frequencyPerWeek.coerceIn(1, 7),
+    preferredWindowStart = preferredWindowStart.coerceIn(0, MINUTES_PER_DAY),
+    preferredWindowEnd = preferredWindowEnd.coerceIn(0, MINUTES_PER_DAY),
+    currentStreak = currentStreak.coerceAtLeast(0),
+    bestStreak = bestStreak.coerceAtLeast(0)
+)
+
+private const val MINUTES_PER_DAY = 1440
+private const val MIN_BLOCK_MINUTES = 5
+private const val MAX_BUFFER_MINUTES = 240
+private const val MAX_TITLE_LENGTH = 200
+private const val MAX_NOTES_LENGTH = 5000
+private const val MAX_LOCATION_LENGTH = 300

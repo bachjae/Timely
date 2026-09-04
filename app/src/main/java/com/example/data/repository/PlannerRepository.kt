@@ -8,6 +8,7 @@ import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.MascotProfileEntity
+import com.example.data.local.sanitized
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
@@ -76,14 +77,17 @@ class PlannerRepository(
     fun getAllRituals(): Flow<List<DailyRitualEntity>> =
         ritualDao.getAllRituals()
 
+    // Every write is normalised on the way in, so no out-of-range row can reach the scheduler or
+    // the hour grid regardless of which screen produced it. See [sanitized].
+
     suspend fun insertTask(task: TaskBlockEntity): Long =
-        taskDao.insertTask(task)
+        taskDao.insertTask(task.sanitized())
 
     suspend fun insertTasks(tasks: List<TaskBlockEntity>) =
-        taskDao.insertTasks(tasks)
+        taskDao.insertTasks(tasks.map { it.sanitized() })
 
     suspend fun updateTask(task: TaskBlockEntity) =
-        taskDao.updateTask(task)
+        taskDao.updateTask(task.sanitized())
 
     suspend fun deleteTask(task: TaskBlockEntity) =
         taskDao.deleteTask(task)
@@ -92,10 +96,10 @@ class PlannerRepository(
         taskDao.deleteTaskById(id)
 
     suspend fun insertHabit(habit: HabitEntity): Long =
-        habitDao.insertHabit(habit)
+        habitDao.insertHabit(habit.sanitized())
 
     suspend fun updateHabit(habit: HabitEntity) =
-        habitDao.updateHabit(habit)
+        habitDao.updateHabit(habit.sanitized())
 
     suspend fun deleteHabit(habit: HabitEntity) =
         habitDao.deleteHabit(habit)
@@ -119,22 +123,22 @@ class PlannerRepository(
             dayEndMinutes = settings.dayEndMinutes
         )
 
-        // Delete old schedule for this date and re-insert updated items
-        taskDao.deleteTasksForDate(dateString)
-        taskDao.insertTasks(autoScheduled)
+        // One transaction: the day is never observed empty part-way through the rewrite, and a
+        // failure leaves the previous schedule intact rather than deleting it.
+        taskDao.replaceScheduleForDate(dateString, autoScheduled.map { it.sanitized() })
     }
 
     suspend fun recalculateTravelBuffersForDate(dateString: String) {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
         val adjusted = AutoSchedulerEngine.insertTravelBuffers(currentTasks)
-        taskDao.insertTasks(adjusted)
+        taskDao.insertTasks(adjusted.map { it.sanitized() })
     }
 
     suspend fun shiftDelayedEvent(delayedTaskId: Long, extendedMinutes: Int, dateString: String) {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
         val shifted = AutoSchedulerEngine.shiftScheduleForDelayedEvent(delayedTaskId, extendedMinutes, currentTasks)
         val withBuffers = AutoSchedulerEngine.insertTravelBuffers(shifted)
-        taskDao.insertTasks(withBuffers)
+        taskDao.insertTasks(withBuffers.map { it.sanitized() })
     }
 
     // --- Gamification: Timmy ---

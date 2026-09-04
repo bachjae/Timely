@@ -69,10 +69,12 @@ import com.example.ui.mascot.TimmyArt
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.AccentIndigoBg
 import com.example.ui.theme.AccentIndigoBorder
+import com.example.ui.theme.OnIndigoTint
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate300
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate900
@@ -91,6 +93,7 @@ import androidx.compose.runtime.setValue
 import com.example.domain.engine.DeviceCalendarReader
 import com.example.ui.components.TimeWheelDialog
 import com.example.ui.components.formatClockTime
+import java.util.Locale
 
 /**
  * First-run setup. Only the working-hours step is compulsory -- everything else can be skipped,
@@ -206,7 +209,7 @@ private fun OnboardingHeader(step: OnboardingStep, onBack: () -> Unit) {
         Text(
             text = if (step.isLast) "Done" else "${step.ordinal + 1} of ${OnboardingStep.workingStepCount}",
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = Slate400,
+            color = Slate450,
             modifier = Modifier.width(52.dp),
             textAlign = TextAlign.End
         )
@@ -247,7 +250,7 @@ private fun OnboardingFooter(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = Slate400,
+                    color = Slate450,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(enabled = !draft.isWorking, onClick = onSkip)
@@ -324,7 +327,7 @@ private fun WelcomeStep() {
             Text(
                 text = "Everything stays on this device",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = AccentIndigo
+                color = OnIndigoTint
             )
         }
     }
@@ -457,7 +460,7 @@ private fun CalendarStep(
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.5.sp
                 ),
-                color = Slate400,
+                color = Slate450,
                 modifier = Modifier.padding(top = 22.dp, bottom = 6.dp)
             )
             listOf(
@@ -909,7 +912,7 @@ private fun SummaryStep(draft: OnboardingDraft) {
             Text(
                 text = "+${PlannerViewModel.ONBOARDING_SEED_REWARD} seeds for setting me up",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = AccentIndigo,
+                color = OnIndigoTint,
                 modifier = Modifier.testTag("onboarding_seed_reward")
             )
         }
@@ -1013,7 +1016,7 @@ private fun SectionLabel(text: String, topPadding: androidx.compose.ui.unit.Dp) 
     Text(
         text = text,
         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.4.sp),
-        color = Slate400,
+        color = Slate450,
         modifier = Modifier.padding(top = topPadding, bottom = 8.dp)
     )
 }
@@ -1104,5 +1107,5 @@ private fun formatMinutes(minutes: Int): String {
     val mins = minutes % 60
     val amPm = if (hours24 >= 12) "PM" else "AM"
     val hours12 = if (hours24 % 12 == 0) 12 else hours24 % 12
-    return if (mins == 0) "$hours12 $amPm" else String.format("%d:%02d %s", hours12, mins, amPm)
+    return if (mins == 0) "$hours12 $amPm" else String.format(Locale.getDefault(), "%d:%02d %s", hours12, mins, amPm)
 }

@@ -69,6 +69,7 @@ import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.AccentIndigoBg
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate900
 import com.example.ui.viewmodel.PlannerUiState
@@ -229,7 +230,7 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                     Text(
                         text = if (uiState.currentEnergy >= 0.5f) "Charged enough for a 1-tap reshuffle." else "Feed Timmy to recharge Autopilot.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Slate400,
+                        color = Slate450,
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
@@ -254,7 +255,7 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                     Text(
                         text = "Drag a seed up to Timmy",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Slate400
+                        color = Slate450
                     )
                 }
 
@@ -414,7 +415,7 @@ private fun CompanionLedgerCard(uiState: PlannerUiState) {
             Text(
                 text = "Rank ${profile.level} → ${profile.level + 1}",
                 style = MaterialTheme.typography.labelSmall,
-                color = Slate400,
+                color = Slate450,
                 modifier = Modifier.padding(top = 6.dp)
             )
 

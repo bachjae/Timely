@@ -29,14 +29,14 @@ object CsvExportManager {
             
             sb.append("${task.id},")
                 .append("\"${escapeCsv(task.title)}\",")
-                .append("\"${task.category}\",")
+                .append("\"${escapeCsv(task.category)}\",")
                 .append("${task.dateString},")
                 .append("$formattedTime,")
                 .append("${task.durationMinutes},")
                 .append("\"${escapeCsv(task.location)}\",")
                 .append("\"${escapeCsv(task.originLocation)}\",")
                 .append("${task.travelTimeMinutes},")
-                .append("\"${task.travelMode}\",")
+                .append("\"${escapeCsv(task.travelMode)}\",")
                 .append(if (task.travelTimeMinutes > 0) "$departureFormatted," else "N/A,")
                 .append("${task.actualMinutesSpent},")
                 .append("$status,")
@@ -53,7 +53,7 @@ object CsvExportManager {
             val completedCount = if (habit.completedDatesCsv.isBlank()) 0 else habit.completedDatesCsv.split(",").size
             sb.append("${habit.id},")
                 .append("\"${escapeCsv(habit.title)}\",")
-                .append("\"${habit.category}\",")
+                .append("\"${escapeCsv(habit.category)}\",")
                 .append("${habit.targetDurationMinutes},")
                 .append("${habit.frequencyPerWeek},")
                 .append("${habit.currentStreak},")
@@ -64,7 +64,27 @@ object CsvExportManager {
         return sb.toString()
     }
 
+    /**
+     * Makes a value safe to sit inside a quoted CSV field.
+     *
+     * Two problems, both reachable from a task title the user typed:
+     *
+     * - A newline or a stray quote broke the row structure, so one multi-line title shifted every
+     *   subsequent column and silently corrupted the rest of the export.
+     * - A value beginning `=`, `+`, `-` or `@` is interpreted as a *formula* when the file is
+     *   opened in Excel, Sheets or Numbers. A title like `=HYPERLINK(...)` therefore executed on
+     *   open. Prefixing a single quote neutralises it; spreadsheets strip the marker on display.
+     */
     private fun escapeCsv(value: String): String {
-        return value.replace("\"", "\"\"")
+        val flattened = value
+            .replace("\r\n", " ")
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace("\"", "\"\"")
+            .trim()
+        return if (flattened.firstOrNull() in FORMULA_TRIGGERS) "'$flattened" else flattened
     }
+
+    /** Leading characters a spreadsheet treats as the start of a formula. */
+    private val FORMULA_TRIGGERS = setOf('=', '+', '-', '@', '\t')
 }
