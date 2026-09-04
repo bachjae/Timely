@@ -1,9 +1,11 @@
 package com.example
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
@@ -13,6 +15,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/**
+ * Walks the real first-run path: a fresh install now starts empty and lands in onboarding, so the
+ * app screens are only reachable by actually completing setup. That makes this a smoke test of the
+ * whole flow as well as a screenshot baseline.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = RobolectricDeviceQualifiers.Pixel8, sdk = [34])
@@ -21,32 +28,84 @@ class GreetingScreenshotTest {
     @get:Rule
     val composeTestRule = createAndroidComposeRule<MainActivity>()
 
+    private fun capture(name: String) {
+        composeTestRule.waitForIdle()
+        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/$name.png")
+    }
+
+    private fun tap(testTag: String) {
+        composeTestRule.onNodeWithTag(testTag).performClick()
+        composeTestRule.waitForIdle()
+    }
+
+    private fun type(testTag: String, text: String) {
+        composeTestRule.onNodeWithTag(testTag).performTextInput(text)
+        composeTestRule.waitForIdle()
+    }
+
     @Test
     fun captureAllScreens() {
-        composeTestRule.waitForIdle()
-        
-        // 1. Today Screen
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/1_today_screen.png")
+        // --- First-run setup ---
+        capture("0a_onboarding_welcome")
 
-        // 2. Time-Blocked Calendar Screen
-        composeTestRule.onNodeWithTag("nav_tab_calendar").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/2_calendar_screen.png")
+        tap("onboarding_primary")
+        capture("0b_onboarding_calendar")
 
-        // 3. Focus Screen
-        composeTestRule.onNodeWithTag("nav_tab_focus").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/3_focus_screen.png")
+        // Skip the feed: the test has no network, and skipping is the path most first runs take.
+        tap("onboarding_skip")
+        capture("0c_onboarding_hours")
 
-        // 4. Analytics Screen
-        composeTestRule.onNodeWithTag("nav_tab_stats").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/4_analytics_screen.png")
+        tap("onboarding_primary")
+        capture("0d_onboarding_notifications")
 
-        // 5. Settings Screen
-        composeTestRule.onNodeWithTag("nav_tab_settings").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/5_settings_screen.png")
+        tap("onboarding_primary")
+        type("onboarding_task_title", "Draft the Q3 planning doc")
+        capture("0e_onboarding_first_task")
+
+        tap("onboarding_primary")
+        tap("onboarding_habit_walk")
+        tap("onboarding_habit_read")
+        capture("0f_onboarding_habits")
+
+        tap("onboarding_primary")
+        capture("0g_onboarding_summary")
+
+        // --- The app proper, entered by finishing setup ---
+        // Finishing writes to the database and the gate only flips once that comes back through
+        // the flow, which waitForIdle does not cover -- so wait for the app's nav to actually exist.
+        tap("onboarding_primary")
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
+            composeTestRule.onAllNodesWithTag("nav_tab_today").fetchSemanticsNodes().isNotEmpty()
+        }
+        capture("1_today_screen")
+
+        tap("nav_tab_calendar")
+        capture("2_calendar_screen")
+
+        tap("nav_tab_timmy")
+        capture("3_timmy_screen")
+
+        tap("timmy_tab_wardrobe")
+        capture("3b_timmy_wardrobe")
+
+        tap("timmy_tab_contract")
+        capture("3c_timmy_contract")
+
+        tap("nav_tab_stats")
+        capture("4_analytics_screen")
+
+        tap("nav_tab_settings")
+        capture("5_settings_screen")
+
+        // Connected-calendars hub, opened from Today's header (the settings entry point sits
+        // below the fold in a lazy list, so it isn't composed for the test to reach).
+        tap("nav_tab_today")
+        tap("btn_top_sync_hub")
+        capture("6_sync_hub")
+        tap("btn_close_sync_hub")
+
+        // Habits: routed off Today rather than the nav, so it needs its own path here.
+        tap("btn_open_habits")
+        capture("7_habits_screen")
     }
 }
-

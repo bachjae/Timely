@@ -1,10 +1,15 @@
 package com.example.data.repository
 
 import com.example.data.local.AppDatabase
+import com.example.data.local.AppSettingsEntity
+import com.example.data.local.CalendarSubscriptionEntity
+import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
+import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.AutoSchedulerEngine
+import com.example.domain.engine.CalendarSyncService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -16,17 +21,23 @@ class PlannerRepository(private val database: AppDatabase) {
     private val taskDao = database.taskBlockDao()
     private val habitDao = database.habitDao()
     private val ritualDao = database.dailyRitualDao()
+    private val mascotDao = database.mascotProfileDao()
+    private val contractDao = database.dailyContractDao()
+    private val subscriptionDao = database.calendarSubscriptionDao()
+    private val settingsDao = database.appSettingsDao()
+
+    private val calendarSync = CalendarSyncService(taskDao, subscriptionDao)
 
     init {
-        // Initialize default sample data if database is empty
+        // A new install starts genuinely empty -- onboarding and the user's own calendar
+        // provide the first content, so nothing on the schedule is ever something they
+        // didn't put there. Only the two singleton rows the app needs to run are created.
         CoroutineScope(Dispatchers.IO).launch {
-            val existing = taskDao.getAllTasks().firstOrNull()
-            if (existing.isNullOrEmpty()) {
-                taskDao.insertTasks(SampleDataProvider.getInitialTasks())
-                habitDao.insertHabits(SampleDataProvider.getInitialHabits())
-                for (ritual in SampleDataProvider.getInitialRituals()) {
-                    ritualDao.insertOrUpdate(ritual)
-                }
+            if (mascotDao.getProfile() == null) {
+                mascotDao.upsert(MascotProfileEntity(id = 0))
+            }
+            if (settingsDao.getSettings() == null) {
+                settingsDao.upsert(AppSettingsEntity(id = 0))
             }
         }
     }
@@ -80,13 +91,16 @@ class PlannerRepository(private val database: AppDatabase) {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
         val backlogTasks = taskDao.getBacklogTasks().firstOrNull() ?: emptyList()
         val habits = habitDao.getAllHabits().firstOrNull() ?: emptyList()
+        val settings = settingsDao.getSettings() ?: AppSettingsEntity()
 
         val autoScheduled = AutoSchedulerEngine.autoScheduleDay(
             dateString = dateString,
             currentScheduled = currentTasks,
             backlogTasks = backlogTasks,
             habits = habits,
-            allowSplitting = true
+            allowSplitting = true,
+            dayStartMinutes = settings.dayStartMinutes,
+            dayEndMinutes = settings.dayEndMinutes
         )
 
         // Delete old schedule for this date and re-insert updated items
@@ -105,5 +119,46 @@ class PlannerRepository(private val database: AppDatabase) {
         val shifted = AutoSchedulerEngine.shiftScheduleForDelayedEvent(delayedTaskId, extendedMinutes, currentTasks)
         val withBuffers = AutoSchedulerEngine.calculateAndInsertTravelBuffersWithGeocoding(shifted)
         taskDao.insertTasks(withBuffers)
+    }
+
+    // --- Gamification: Timmy the Butler ---
+
+    fun observeMascotProfile(): Flow<MascotProfileEntity?> = mascotDao.observeProfile()
+
+    suspend fun saveMascotProfile(profile: MascotProfileEntity) = mascotDao.upsert(profile)
+
+    fun observeContract(dateString: String): Flow<DailyContractEntity?> = contractDao.observeContract(dateString)
+
+    suspend fun getContractOnce(dateString: String): DailyContractEntity? = contractDao.getContract(dateString)
+
+    suspend fun saveContract(contract: DailyContractEntity) = contractDao.upsert(contract)
+
+    // --- Connected calendars ---
+
+    fun observeCalendarSubscriptions(): Flow<List<CalendarSubscriptionEntity>> = subscriptionDao.observeAll()
+
+    suspend fun connectCalendar(url: String, label: String? = null): CalendarSyncService.SyncOutcome =
+        calendarSync.subscribeAndSync(url, label)
+
+    suspend fun syncAllCalendars(): List<CalendarSyncService.SyncOutcome> = calendarSync.syncAll()
+
+    suspend fun disconnectCalendar(subscriptionId: Long) = calendarSync.unsubscribe(subscriptionId)
+
+    suspend fun setCalendarEnabled(subscription: CalendarSubscriptionEntity, enabled: Boolean) =
+        calendarSync.setEnabled(subscription, enabled)
+
+    // --- Settings ---
+
+    /** Emits null until the settings row exists, so callers can wait rather than assume defaults. */
+    fun observeSettings(): Flow<AppSettingsEntity?> = settingsDao.observeSettings()
+
+    suspend fun getSettingsOnce(): AppSettingsEntity = settingsDao.getSettings() ?: AppSettingsEntity()
+
+    suspend fun saveSettings(settings: AppSettingsEntity) = settingsDao.upsert(settings)
+
+    /** Read-modify-write against the persisted row so concurrent toggles can't clobber each other. */
+    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+        val current = settingsDao.getSettings() ?: AppSettingsEntity()
+        settingsDao.upsert(transform(current))
     }
 }

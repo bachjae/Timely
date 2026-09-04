@@ -50,6 +50,7 @@ import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
 import com.example.ui.theme.OnLightNeutral
+import com.example.ui.theme.OnAccentSolid
 import com.example.ui.theme.OnLimeContainer
 import com.example.ui.theme.SoftLavender
 
@@ -178,7 +179,7 @@ fun AddHabitDialog(
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("${freq}x", color = if (selected) OnLimeContainer else DarkCharcoal, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("${freq}x", color = if (selected) OnAccentSolid else DarkCharcoal, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

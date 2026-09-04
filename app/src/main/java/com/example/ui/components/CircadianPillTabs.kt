@@ -15,6 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,15 +47,19 @@ fun CircadianPillTabs(
     inReviewCount: Int = 0,
     completedCount: Int = 0,
     allCount: Int = 0,
+    backlogCount: Int = 0,
+    habitCount: Int = 0,
+    onBacklogClick: () -> Unit = {},
+    onHabitsClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    // Three status chips, sized to fit without scrolling. The old row also carried
+    // Morning/Afternoon/Evening, which say little on a single day the list already
+    // shows in time order -- the Calendar tab is where the day is read by hour.
     val filters = listOf(
         "ALL" to "All ($allCount)",
-        "IN_PROGRESS" to "In Progress ($inProgressCount)",
-        "COMPLETED" to "Completed ($completedCount)",
-        "MORNING" to "Morning",
-        "AFTERNOON" to "Afternoon",
-        "EVENING" to "Evening"
+        "IN_PROGRESS" to "To do ($inProgressCount)",
+        "COMPLETED" to "Done ($completedCount)"
     )
 
     Row(
@@ -64,26 +70,6 @@ fun CircadianPillTabs(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Filter Icon Chip
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = Slate100,
-            border = BorderStroke(1.dp, BorderCrisp),
-            modifier = Modifier
-                .size(36.dp)
-                .clickable { /* Toggle filter options */ }
-                .testTag("btn_filter_settings")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Tune,
-                    contentDescription = "Filter",
-                    tint = Slate700,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
         filters.forEach { (key, label) ->
             val isSelected = selectedFilter == key
 
@@ -106,6 +92,63 @@ fun CircadianPillTabs(
                     )
                 )
             }
+        }
+
+        Box(
+            modifier = Modifier
+                .padding(horizontal = 2.dp)
+                .size(width = 1.dp, height = 22.dp)
+                .background(Slate200)
+        )
+
+        UtilityChip(
+            label = "$backlogCount",
+            contentDescription = "Backlog, $backlogCount items",
+            icon = Icons.AutoMirrored.Filled.FormatListBulleted,
+            onClick = onBacklogClick,
+            testTag = "btn_toggle_backlog_dock"
+        )
+
+        // The bottom nav is full at five tabs, so habits hangs off Today.
+        UtilityChip(
+            label = "$habitCount",
+            contentDescription = "Habits, $habitCount",
+            icon = Icons.Filled.Repeat,
+            onClick = onHabitsClick,
+            testTag = "btn_open_habits"
+        )
+    }
+}
+
+@Composable
+private fun UtilityChip(
+    label: String,
+    contentDescription: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        shape = RoundedCornerShape(10.dp),
+        color = Slate100,
+        border = BorderStroke(1.dp, BorderCrisp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(icon, contentDescription = contentDescription, tint = Slate700, modifier = Modifier.size(15.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+                color = Slate900,
+                maxLines = 1
+            )
         }
     }
 }

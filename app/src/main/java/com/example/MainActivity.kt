@@ -1,9 +1,12 @@
 package com.example
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Box
@@ -23,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import com.example.data.local.AppDatabase
 import com.example.data.repository.PlannerRepository
+import com.example.domain.notifications.BackgroundWork
 import com.example.ui.components.AddEditTaskDialog
 import com.example.ui.components.AddHabitDialog
 import com.example.ui.components.CsvExportDialog
@@ -32,9 +36,11 @@ import com.example.ui.components.MorningKickoffDialog
 import com.example.ui.components.SyncHubDialog
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.ExploreCategoriesScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.FocusPomodoroScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TimeBlockedCalendarScreen
+import com.example.ui.screens.TimmyScreen
 import com.example.ui.screens.TodayScreen
 import com.example.ui.theme.AutoPlanTheme
 import com.example.ui.viewmodel.NavigationTab
@@ -50,13 +56,60 @@ class MainActivity : ComponentActivity() {
         PlannerViewModelFactory(application, repository)
     }
 
+    private val requestNotificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* No-op either way -- TimmyMoodWorker checks the permission itself before posting. */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Mood nudges, schedule reminders and calendar refresh. All fully local -- WorkManager
+        // just wakes the app on a cadence; no server or push service is involved.
+        BackgroundWork.schedule(applicationContext)
+
         setContent {
             AutoPlanTheme {
-                AutoPlanApp(viewModel = viewModel)
+                // The permission prompt is no longer fired on launch: onboarding asks in the
+                // app's own words first, and only then hands over to the OS dialog.
+                AutoPlanRoot(
+                    viewModel = viewModel,
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                )
             }
+        }
+    }
+}
+
+/**
+ * Chooses between first-run setup and the app proper.
+ *
+ * Nothing is shown until the settings row has actually been read: assuming defaults would flash
+ * onboarding at someone who finished it months ago, because the default for the flag is false.
+ */
+@Composable
+fun AutoPlanRoot(
+    viewModel: PlannerViewModel,
+    onRequestNotificationPermission: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        when {
+            !uiState.settingsLoaded -> Box(modifier = Modifier.fillMaxSize())
+            !uiState.settings.onboardingCompleted -> OnboardingScreen(
+                uiState = uiState,
+                viewModel = viewModel,
+                onRequestNotificationPermission = onRequestNotificationPermission
+            )
+            else -> AutoPlanApp(viewModel = viewModel)
         }
     }
 }
@@ -104,11 +157,11 @@ fun AutoPlanApp(viewModel: PlannerViewModel) {
                             uiState = uiState,
                             viewModel = viewModel
                         )
-                        NavigationTab.EXPLORE -> ExploreCategoriesScreen(
+                        NavigationTab.TIMMY -> TimmyScreen(
                             uiState = uiState,
                             viewModel = viewModel
                         )
-                        NavigationTab.FOCUS -> FocusPomodoroScreen(
+                        NavigationTab.EXPLORE -> ExploreCategoriesScreen(
                             uiState = uiState,
                             viewModel = viewModel
                         )
@@ -122,6 +175,21 @@ fun AutoPlanApp(viewModel: PlannerViewModel) {
                         )
                     }
                 }
+            }
+        }
+
+        // Focus session: contextual full-screen overlay, launched from a task's play button --
+        // not a bottom-nav destination (Focus/Pomodoro is a secondary feature, not core nav).
+        if (uiState.isFocusSessionVisible) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                FocusPomodoroScreen(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onClose = { viewModel.closeFocusSession() }
+                )
             }
         }
 
@@ -170,10 +238,16 @@ fun AutoPlanApp(viewModel: PlannerViewModel) {
 
         if (uiState.isSyncHubOpen) {
             SyncHubDialog(
-                syncStatus = uiState.syncStatus,
-                onTriggerSync = { viewModel.triggerContinuousSync() },
-                onTogglePrivacyMasking = { viewModel.togglePrivacyMasking() },
-                onImportInbox = { viewModel.importTasksFromInbox() },
+                subscriptions = uiState.calendarSubscriptions,
+                isSyncing = uiState.isSyncing,
+                privacyMaskingEnabled = uiState.settings.privacyMaskingEnabled,
+                autoSyncEnabled = uiState.settings.autoSyncCalendarsEnabled,
+                onConnectCalendar = { url -> viewModel.connectCalendar(url) },
+                onSyncAll = { viewModel.syncAllCalendars() },
+                onDisconnect = { id -> viewModel.disconnectCalendar(id) },
+                onToggleCalendar = { sub, enabled -> viewModel.setCalendarEnabled(sub, enabled) },
+                onTogglePrivacyMasking = { viewModel.setPrivacyMaskingEnabled(it) },
+                onToggleAutoSync = { viewModel.setAutoSyncCalendarsEnabled(it) },
                 onDismiss = { viewModel.setSyncHubVisible(false) }
             )
         }

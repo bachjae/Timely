@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.displayTitle
 import com.example.domain.engine.TravelTimeManager
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.AccentEmeraldBg
@@ -90,7 +91,8 @@ fun TaskBlockCard(
     onMoveToBacklog: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maskTitle: Boolean = false
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -282,7 +284,7 @@ fun TaskBlockCard(
 
                         // Task Title
                         Text(
-                            text = task.title,
+                            text = task.displayTitle(maskTitle),
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 15.sp,

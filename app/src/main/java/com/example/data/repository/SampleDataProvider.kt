@@ -15,6 +15,12 @@ object SampleDataProvider {
         return sdf.format(Date())
     }
 
+    /** Minutes since local midnight, e.g. 9:30 AM -> 570. Used by the gamification engine's live mood/contract checks. */
+    fun getNowMinutesOfDay(): Int {
+        val cal = Calendar.getInstance()
+        return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    }
+
     fun getDateOffset(daysOffset: Int, fromDate: String? = null): String {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
         val calendar = Calendar.getInstance()

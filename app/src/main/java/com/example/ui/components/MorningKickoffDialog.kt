@@ -44,8 +44,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.TaskBlockEntity
-import com.example.ui.mascot.HamsterIcon
-import com.example.ui.mascot.HamsterIconType
+import com.example.domain.gamification.HamsterMood
+import com.example.ui.mascot.TimmyArt
+import com.example.ui.mascot.TimmyPortrait
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
@@ -88,15 +89,7 @@ fun MorningKickoffDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(LimeChartreuse),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            HamsterIcon(icon = HamsterIconType.ClockMorning, size = 34.dp)
-                        }
+                        TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.FLOW_HAPPY), size = 44.dp)
                         Column {
                             Text(
                                 text = "Morning Kick-Off Ritual",

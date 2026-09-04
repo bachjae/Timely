@@ -447,13 +447,13 @@ fun TimeBlockedCalendarScreen(
                 onToggleDefensiveLock = { task -> viewModel.toggleDefensiveLock(task) },
                 onStartFocus = { task ->
                     viewModel.startFocusSession(task, task.durationMinutes)
-                    viewModel.setActiveTab(NavigationTab.FOCUS)
                 },
                 onMeetingRanLong = { task, extra -> viewModel.handleMeetingRanLong(task, extra) },
                 onDeferToTomorrow = { task -> viewModel.snoozeTaskToTomorrow(task) },
                 onMoveToBacklog = { task -> viewModel.moveTaskToBacklog(task) },
                 onEdit = { task -> viewModel.openAddTaskDialog(task) },
-                onDelete = { task -> viewModel.deleteTask(task) }
+                onDelete = { task -> viewModel.deleteTask(task) },
+                maskTitles = uiState.settings.privacyMaskingEnabled
             )
         }
     }
@@ -474,7 +474,8 @@ private fun HourlySlotRow(
     onDeferToTomorrow: (TaskBlockEntity) -> Unit,
     onMoveToBacklog: (TaskBlockEntity) -> Unit,
     onEdit: (TaskBlockEntity) -> Unit,
-    onDelete: (TaskBlockEntity) -> Unit
+    onDelete: (TaskBlockEntity) -> Unit,
+    maskTitles: Boolean
 ) {
     val displayTimeLabel = remember(hour) {
         val displayHour = when {
@@ -554,7 +555,8 @@ private fun HourlySlotRow(
                             onDeferToTomorrow = { onDeferToTomorrow(task) },
                             onMoveToBacklog = { onMoveToBacklog(task) },
                             onEdit = { onEdit(task) },
-                            onDelete = { onDelete(task) }
+                            onDelete = { onDelete(task) },
+                            maskTitle = maskTitles
                         )
                     }
                 }

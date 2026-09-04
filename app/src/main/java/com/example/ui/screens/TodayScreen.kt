@@ -29,7 +29,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -60,17 +62,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelTimeManager
+import com.example.domain.gamification.dialogueFor
 import com.example.ui.components.BacklogDockDrawer
 import com.example.ui.components.CircadianPillTabs
 import com.example.ui.components.TaskBlockCard
 import com.example.ui.components.WeekCalendarStrip
-import com.example.ui.mascot.HamsterMascot
-import com.example.ui.mascot.MascotCompanionCard
-import com.example.ui.mascot.MascotState
+import com.example.ui.components.TimmyQuickStatsRow
+import com.example.ui.components.TimmyStatusHero
+import com.example.ui.mascot.TimmyMoodPortrait
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.BorderCrisp
@@ -102,6 +106,13 @@ fun TodayScreen(
     var viewMode by remember { mutableStateOf("LIST") } // "LIST" or "TIMELINE"
     val coroutineScope = rememberCoroutineScope()
     var celebrationActive by remember { mutableStateOf(false) }
+
+    val autoScheduleSubtitle = when {
+        uiState.backlogTasks.isNotEmpty() ->
+            "Place ${uiState.backlogTasks.size} backlog item${if (uiState.backlogTasks.size == 1) "" else "s"} around your energy"
+        uiState.scheduledTasks.isEmpty() -> "Lay out your day around your energy and travel"
+        else -> "Re-flow today around your energy and travel"
+    }
 
     val filteredTasks = remember(uiState.scheduledTasks, uiState.selectedTimeFilter, uiState.searchQuery) {
         uiState.scheduledTasks.filter { task ->
@@ -188,17 +199,19 @@ fun TodayScreen(
                                 ),
                                 color = Slate900
                             )
-                            // Mini Mascot indicator
+                            // Timmy avatar -- tap to jump to his tab
                             Box(
                                 modifier = Modifier
-                                    .size(24.dp)
+                                    .size(26.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFEF3C7)),
+                                    .background(Color.White)
+                                    .clickable { viewModel.setActiveTab(NavigationTab.TIMMY) }
+                                    .testTag("btn_timmy_avatar"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                HamsterMascot(
-                                    state = if (celebrationActive) MascotState.CELEBRATION else MascotState.IDLE,
-                                    size = 20.dp
+                                TimmyMoodPortrait(
+                                    mood = uiState.mascotMood,
+                                    size = 22.dp
                                 )
                             }
                         }
@@ -322,12 +335,19 @@ fun TodayScreen(
                 }
             }
 
-            // 2. Mascot Companion Banner (Solves clutter & adds delightful momentum)
+            // 2. Timmy's status hero -- Harmony Score + Daily Contract, both computed live
             item {
-                MascotCompanionCard(
-                    completedCount = completedCount,
-                    totalCount = totalCount,
-                    currentFocusTask = uiState.activeFocusTask?.title
+                TimmyStatusHero(
+                    greeting = "Good ${timeOfDayGreeting()}, Jae",
+                    subtitle = uiState.mascotMood.dialogueFor(uiState.moodContext),
+                    harmony = uiState.harmony,
+                    contractProgress = uiState.contractProgress
+                )
+            }
+            item {
+                TimmyQuickStatsRow(
+                    seedsAvailable = uiState.mascotProfile.seedsAvailable,
+                    energy = uiState.currentEnergy
                 )
             }
 
@@ -340,7 +360,61 @@ fun TodayScreen(
                 )
             }
 
-            // 4. Circadian & Status Filter Tabs (Consistent spacing, no empty buttons)
+            // 4. The day's primary action. Auto-Schedule is what the app is FOR, so it gets
+            //    its own full-width surface rather than competing as one button among several.
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { viewModel.runAutoSchedule() }
+                        .testTag("btn_auto_schedule_day"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = Slate900
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(AccentIndigo),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Auto-Schedule Day",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = autoScheduleSubtitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.7f)
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.55f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // 5. One row: status filters plus the two side drawers they used to sit above.
             item {
                 CircadianPillTabs(
                     selectedFilter = uiState.selectedTimeFilter,
@@ -348,68 +422,12 @@ fun TodayScreen(
                     inProgressCount = inProgressCount,
                     inReviewCount = completedCount,
                     completedCount = completedCount,
-                    allCount = totalCount
+                    allCount = totalCount,
+                    backlogCount = uiState.backlogTasks.size,
+                    habitCount = uiState.habits.size,
+                    onBacklogClick = { viewModel.toggleBacklogDrawer() },
+                    onHabitsClick = { viewModel.setActiveTab(NavigationTab.EXPLORE) }
                 )
-            }
-
-            // 5. Action Row: Backlog Drawer & Auto-Schedule (Clean layout & high contrast)
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Backlog Dock Toggle
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { viewModel.toggleBacklogDrawer() }
-                            .testTag("btn_toggle_backlog_dock"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = Slate100,
-                        border = BorderStroke(1.dp, BorderCrisp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Filled.FormatListBulleted, contentDescription = null, tint = Slate700, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = "Backlog (${uiState.backlogTasks.size})",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp
-                                ),
-                                color = Slate900
-                            )
-                        }
-                    }
-
-                    // Auto-Schedule Day Button (Slate 900 with clear icon & high contrast)
-                    Button(
-                        onClick = { viewModel.runAutoSchedule() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Slate900,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("btn_auto_schedule_day")
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Auto-Schedule Day",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
             }
 
             // 6. OpenStreetMap Commute & Travel Allocation Overview Banner
@@ -499,8 +517,8 @@ fun TodayScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            HamsterMascot(
-                                state = MascotState.IDLE,
+                            TimmyMoodPortrait(
+                                mood = uiState.mascotMood,
                                 size = 64.dp
                             )
                             Text(
@@ -512,9 +530,12 @@ fun TodayScreen(
                                 color = Slate900
                             )
                             Text(
-                                text = "Tap 'Auto-Schedule Day' or '+' to plan your next block.",
+                                text = "Tap Auto-Schedule Day above, or + to add one yourself.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate500
+                                color = Slate500,
+                                textAlign = TextAlign.Center,
+                                // Kept clear of the floating add button, which was clipping it.
+                                modifier = Modifier.padding(horizontal = 40.dp)
                             )
                         }
                     }
@@ -580,14 +601,14 @@ fun TodayScreen(
                                             onToggleDefensiveLock = { viewModel.toggleDefensiveLock(task) },
                                             onStartFocus = {
                                                 viewModel.startFocusSession(task, task.durationMinutes)
-                                                viewModel.setActiveTab(NavigationTab.FOCUS)
                                             },
                                             onMeetingRanLong = { extra -> viewModel.handleMeetingRanLong(task, extra) },
                                             onDeferToTomorrow = { viewModel.snoozeTaskToTomorrow(task) },
                                             onMoveToBacklog = { viewModel.moveTaskToBacklog(task) },
                                             onEdit = { viewModel.openAddTaskDialog(task) },
                                             onDelete = { viewModel.deleteTask(task) },
-                                            modifier = Modifier.padding(vertical = 4.dp)
+                                            modifier = Modifier.padding(vertical = 4.dp),
+                                            maskTitle = uiState.settings.privacyMaskingEnabled
                                         )
                                     }
                                 }
@@ -689,13 +710,13 @@ fun TodayScreen(
                             onToggleDefensiveLock = { viewModel.toggleDefensiveLock(task) },
                             onStartFocus = {
                                 viewModel.startFocusSession(task, task.durationMinutes)
-                                viewModel.setActiveTab(NavigationTab.FOCUS)
                             },
                             onMeetingRanLong = { extra -> viewModel.handleMeetingRanLong(task, extra) },
                             onDeferToTomorrow = { viewModel.snoozeTaskToTomorrow(task) },
                             onMoveToBacklog = { viewModel.moveTaskToBacklog(task) },
                             onEdit = { viewModel.openAddTaskDialog(task) },
-                            onDelete = { viewModel.deleteTask(task) }
+                            onDelete = { viewModel.deleteTask(task) },
+                            maskTitle = uiState.settings.privacyMaskingEnabled
                         )
                     }
                 }
@@ -736,5 +757,14 @@ fun TodayScreen(
                 onClose = { viewModel.toggleBacklogDrawer() }
             )
         }
+    }
+}
+
+private fun timeOfDayGreeting(): String {
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    return when {
+        hour < 12 -> "morning"
+        hour < 17 -> "afternoon"
+        else -> "evening"
     }
 }

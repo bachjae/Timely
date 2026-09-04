@@ -61,7 +61,9 @@ object AutoSchedulerEngine {
         currentScheduled: List<TaskBlockEntity>,
         backlogTasks: List<TaskBlockEntity>,
         habits: List<HabitEntity> = emptyList(),
-        allowSplitting: Boolean = true
+        allowSplitting: Boolean = true,
+        dayStartMinutes: Int = 480,
+        dayEndMinutes: Int = 1290
     ): List<TaskBlockEntity> {
         // Keep pinned and hard-locked meetings as anchors
         val fixedTasks = currentScheduled.filter { it.isPinned || it.isMeeting }
@@ -75,7 +77,7 @@ object AutoSchedulerEngine {
         val scheduledResult = fixedTasks.toMutableList()
 
         for (task in flexibleTasks) {
-            val openSlots = findAvailableSlots(scheduledResult)
+            val openSlots = findAvailableSlots(scheduledResult, dayStartMinutes, dayEndMinutes)
             
             // Check if task needs splitting
             if (allowSplitting && task.durationMinutes > 120) {
@@ -98,20 +100,20 @@ object AutoSchedulerEngine {
                         isBacklog = false
                     )
 
-                    scheduleSingleTask(part1, scheduledResult)
-                    scheduleSingleTask(part2, scheduledResult)
+                    scheduleSingleTask(part1, scheduledResult, dayStartMinutes, dayEndMinutes)
+                    scheduleSingleTask(part2, scheduledResult, dayStartMinutes, dayEndMinutes)
                     continue
                 }
             }
 
-            scheduleSingleTask(task.copy(isBacklog = false), scheduledResult)
+            scheduleSingleTask(task.copy(isBacklog = false), scheduledResult, dayStartMinutes, dayEndMinutes)
         }
 
         // Auto-schedule habits if not already placed
         for (habit in habits) {
             val alreadyScheduled = scheduledResult.any { it.title.contains(habit.title, ignoreCase = true) }
             if (!alreadyScheduled) {
-                val habitSlot = findSlotForHabit(habit, scheduledResult)
+                val habitSlot = findSlotForHabit(habit, scheduledResult, dayStartMinutes, dayEndMinutes)
                 if (habitSlot != null) {
                     scheduledResult.add(
                         TaskBlockEntity(
@@ -306,16 +308,18 @@ object AutoSchedulerEngine {
 
     private fun scheduleSingleTask(
         task: TaskBlockEntity,
-        scheduledList: MutableList<TaskBlockEntity>
+        scheduledList: MutableList<TaskBlockEntity>,
+        dayStartMinutes: Int,
+        dayEndMinutes: Int
     ) {
-        val openSlots = findAvailableSlots(scheduledList)
+        val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes)
         val preferredTargetTime = when (task.energyLevel) {
             "HIGH_DEEP" -> 540 // 9:00 AM (Morning deep focus window)
             "MEDIUM_COLLAB" -> 780 // 1:00 PM (Mid-day collaborative)
             "LOW_SHALLOW" -> 960 // 4:00 PM (Afternoon admin)
             "EVENING_ROUTINE" -> 1080 // 6:00 PM
             else -> 600
-        }
+        }.coerceIn(dayStartMinutes, dayEndMinutes)
 
         val requiredSlotDuration = task.durationMinutes + (if (task.travelTimeMinutes > 0) task.travelTimeMinutes else 0)
         // Find slot that can fit the task and travel lead time, and is closest to preferred time
@@ -340,9 +344,11 @@ object AutoSchedulerEngine {
 
     private fun findSlotForHabit(
         habit: HabitEntity,
-        scheduledList: List<TaskBlockEntity>
+        scheduledList: List<TaskBlockEntity>,
+        dayStartMinutes: Int,
+        dayEndMinutes: Int
     ): TimeSlot? {
-        val openSlots = findAvailableSlots(scheduledList)
+        val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes)
         for (slot in openSlots) {
             val overlapStart = max(slot.start, habit.preferredWindowStart)
             val overlapEnd = kotlin.math.min(slot.end, habit.preferredWindowEnd)

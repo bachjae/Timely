@@ -51,8 +51,10 @@ private val LightColorScheme = lightColorScheme(
 
 @Composable
 fun AutoPlanTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false, // Keep intentional curated peach/lavender design
+    // Light-only for this redesign pass -- dark mode is a deliberate, separate follow-up.
+    // (isSystemInDarkTheme() is intentionally not wired up yet; pass darkTheme=true to preview it.)
+    darkTheme: Boolean = false,
+    dynamicColor: Boolean = false, // Keep the intentional curated periwinkle/pastel design
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {

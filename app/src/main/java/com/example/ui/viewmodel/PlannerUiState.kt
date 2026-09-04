@@ -1,10 +1,17 @@
 package com.example.ui.viewmodel
 
+import com.example.data.local.AppSettingsEntity
+import com.example.data.local.CalendarSubscriptionEntity
+import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
+import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
-import com.example.domain.engine.CalendarSyncManager
 import com.example.domain.engine.FocusAudioSynthesizer
+import com.example.domain.gamification.GamificationEngine
+import com.example.domain.gamification.HamsterMood
+import com.example.domain.gamification.MoodContext
+import com.example.domain.onboarding.OnboardingDraft
 
 data class PlannerUiState(
     val selectedDate: String = "",
@@ -17,8 +24,8 @@ data class PlannerUiState(
     val allRituals: List<DailyRitualEntity> = emptyList(),
     val isBacklogDrawerOpen: Boolean = false,
     val activeTab: NavigationTab = NavigationTab.TODAY,
-    
-    // Focus Mode
+
+    // Focus Mode (contextual -- launched from a task, not a nav tab)
     val activeFocusTask: TaskBlockEntity? = null,
     val focusTimerRunning: Boolean = false,
     val focusRemainingSeconds: Int = 25 * 60,
@@ -27,17 +34,33 @@ data class PlannerUiState(
     val isFocusSoundPlaying: Boolean = false,
     val dndEnabled: Boolean = true,
     val focusNotes: String = "",
-    
-    // Sync & Security
-    val syncStatus: CalendarSyncManager.SyncStatus = CalendarSyncManager.SyncStatus(),
-    val isEncryptionEnabled: Boolean = true,
-    val isBiometricLockEnabled: Boolean = false,
-    val isCollaborativeWorkspace: Boolean = false,
-    val isDarkMode: Boolean = false,
-    val isAutoBufferEnabled: Boolean = true,
-    val defaultBufferMinutes: Int = 10,
-    val peakEnergyMorningStart: Int = 510, // 8:30 AM
-    val peakEnergyMorningEnd: Int = 720,   // 12:00 PM
+    val isFocusSessionVisible: Boolean = false,
+
+    // Connected calendars & persisted preferences
+    val calendarSubscriptions: List<CalendarSubscriptionEntity> = emptyList(),
+    val settings: AppSettingsEntity = AppSettingsEntity(),
+    /** False until the settings row has actually been read, so the app can wait rather than
+     *  assume defaults and flash onboarding at someone who already finished it. */
+    val settingsLoaded: Boolean = false,
+    val isSyncing: Boolean = false,
+    val lastSyncSummary: String = "",
+
+    // First-run setup
+    val onboarding: OnboardingDraft = OnboardingDraft(),
+
+    // Timmy the Butler -- gamification state, all derived from real calendar data
+    val todayDateString: String = "",
+    val mascotProfile: MascotProfileEntity = MascotProfileEntity(id = 0),
+    val mascotMood: HamsterMood = HamsterMood.FLOW_HAPPY,
+    val moodContext: MoodContext = MoodContext(),
+    val currentEnergy: Float = 0.5f,
+    val harmony: GamificationEngine.HarmonyBreakdown = GamificationEngine.HarmonyBreakdown(0, 0, 0, 0),
+    val contractProgress: GamificationEngine.ContractProgress = GamificationEngine.ContractProgress(
+        morningAnchorDone = false, zeroOverlapsDone = false, afternoonTriageDone = false
+    ),
+    val todaysContractRow: DailyContractEntity? = null,
+    val timmyPageTab: TimmyPageTab = TimmyPageTab.MOOD,
+    val recentSeedGain: Int? = null, // transient -- one-shot toast/animation trigger, cleared after consumption
 
     // Dialogs & Modals
     val isMorningKickoffOpen: Boolean = false,
@@ -55,8 +78,10 @@ data class PlannerUiState(
 enum class NavigationTab {
     TODAY,
     CALENDAR,
+    TIMMY,
     EXPLORE,
-    FOCUS,
     ANALYTICS,
     SETTINGS
 }
+
+enum class TimmyPageTab { MOOD, WARDROBE, CONTRACT }

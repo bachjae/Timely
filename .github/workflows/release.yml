@@ -1,0 +1,68 @@
+name: Release APK
+
+# Two ways in: push a v* tag, or run it by hand from the Actions tab and give it a tag.
+# Either way it builds the APK and publishes a GitHub release with it attached.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to create the release at (e.g. v0.1.0-demo)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as a pre-release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          # AGP 9 needs a modern JDK even though the app targets Java 11 bytecode.
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Run tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      # Debug-signed on purpose: a demo build anyone can sideload without us shipping a
+      # release keystore. It is NOT for the Play Store.
+      - name: Build APK
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Name the artifact after the tag
+        id: naming
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          cp app/build/outputs/apk/debug/app-debug.apk "timely-$TAG.apk"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.naming.outputs.tag }}"
+          FLAGS=""
+          if [ "${{ github.event.inputs.prerelease }}" != "false" ]; then
+            FLAGS="--prerelease"
+          fi
+          gh release create "$TAG" "timely-$TAG.apk" \
+            --title "Timely $TAG" \
+            --generate-notes \
+            --target "${{ github.sha }}" \
+            $FLAGS

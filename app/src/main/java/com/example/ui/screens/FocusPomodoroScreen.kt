@@ -25,8 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -57,13 +57,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.engine.FocusAudioSynthesizer
-import com.example.ui.mascot.HamsterMascot
-import com.example.ui.mascot.MascotState
+import com.example.domain.gamification.HamsterMood
+import com.example.ui.mascot.TimmyArt
+import com.example.ui.mascot.TimmyPortrait
 import com.example.ui.theme.AccentEmerald
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.BorderCrisp
 import com.example.ui.theme.Slate100
-import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate700
@@ -75,6 +75,7 @@ import com.example.ui.viewmodel.PlannerViewModel
 fun FocusPomodoroScreen(
     uiState: PlannerUiState,
     viewModel: PlannerViewModel,
+    onClose: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var notesText by remember { mutableStateOf("") }
@@ -82,7 +83,6 @@ fun FocusPomodoroScreen(
     val remainingSecs = uiState.focusRemainingSeconds
     val totalSecs = uiState.focusTotalSeconds.coerceAtLeast(1)
     val progress = (remainingSecs.toFloat() / totalSecs.toFloat()).coerceIn(0f, 1f)
-    val elapsedPercent = 1f - progress
 
     val animatedProgress by animateFloatAsState(
         targetValue = progress,
@@ -94,11 +94,13 @@ fun FocusPomodoroScreen(
     val seconds = remainingSecs % 60
     val formattedTime = String.format("%02d:%02d", minutes, seconds)
 
-    val mascotState = when {
-        remainingSecs == 0 -> MascotState.CELEBRATION
-        uiState.focusTimerRunning -> MascotState.RUNNING_WHEEL
-        remainingSecs < totalSecs -> MascotState.FOCUS_TIMER // started, then paused mid-session
-        else -> MascotState.WORKING // not started yet
+    // Timmy's expression during a session -- not the live calendar mood, since Focus is a
+    // deliberate distraction-free bubble. Done/running/paused/idle map to distinct art.
+    val focusArt = when {
+        remainingSecs == 0 -> TimmyArt.levelUp
+        uiState.focusTimerRunning -> TimmyArt.forMood(HamsterMood.WORKING)
+        remainingSecs < totalSecs -> TimmyArt.forMood(HamsterMood.RESTING) // started, then paused mid-session
+        else -> TimmyArt.forMood(HamsterMood.FLOW_HAPPY) // not started yet
     }
 
     LazyColumn(
@@ -106,48 +108,36 @@ fun FocusPomodoroScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(bottom = 120.dp, start = 16.dp, end = 16.dp, top = 12.dp),
+        contentPadding = PaddingValues(bottom = 40.dp, start = 16.dp, end = 16.dp, top = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Title Header
+        // Back header -- Focus is contextual (launched from a task), not a nav tab
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Focus & Pomodoro Hub",
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = Slate900
-                    )
-                    Text(
-                        text = "Distraction-free deep work session",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Slate500
-                    )
-                }
-
-                // DND Status Indicator
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable { onClose() }
+                        .testTag("btn_close_focus_session"),
                     color = Slate100,
-                    border = BorderStroke(1.dp, BorderCrisp)
+                    shape = CircleShape
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(Icons.Filled.DoNotDisturbOn, contentDescription = "DND", tint = AccentIndigo, modifier = Modifier.size(15.dp))
-                        Text("DND Active", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Slate900)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Slate700, modifier = Modifier.size(18.dp))
                     }
                 }
+                Text(
+                    text = "Back to Today",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = Slate500,
+                    modifier = Modifier.padding(start = 12.dp)
+                )
             }
         }
 
@@ -197,7 +187,7 @@ fun FocusPomodoroScreen(
                     )
                     // Animated Arc
                     drawArc(
-                        color = Slate900,
+                        color = AccentIndigo,
                         startAngle = -90f,
                         sweepAngle = animatedProgress * 360f,
                         useCenter = false,
@@ -209,12 +199,10 @@ fun FocusPomodoroScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    // Animated Mascot Companion
-                    HamsterMascot(
-                        state = mascotState,
-                        size = 56.dp,
-                        progressPercent = elapsedPercent,
-                        isPaused = mascotState == MascotState.FOCUS_TIMER
+                    // Timmy Companion
+                    TimmyPortrait(
+                        drawableRes = focusArt,
+                        size = 60.dp
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
