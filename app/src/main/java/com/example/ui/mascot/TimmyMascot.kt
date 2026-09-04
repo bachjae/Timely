@@ -38,6 +38,8 @@ object TimmyArt {
     val chewing = R.drawable.timmy_mood_chewing
 
     val poseFront = R.drawable.timmy_pose_front
+    /** Thumbs-up with sparkles -- the warmest greeting pose, used for the welcome screen. */
+    val poseFlowHappy = R.drawable.timmy_mood_flow
     val poseThreeQuarter = R.drawable.timmy_pose_34
     val poseSide = R.drawable.timmy_pose_side
     val poseSitting = R.drawable.timmy_pose_sitting

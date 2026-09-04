@@ -11,6 +11,7 @@ import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.HamsterMood
 import com.example.domain.gamification.MoodContext
+import com.example.domain.onboarding.OnboardingDraft
 
 data class PlannerUiState(
     val selectedDate: String = "",
@@ -38,8 +39,14 @@ data class PlannerUiState(
     // Connected calendars & persisted preferences
     val calendarSubscriptions: List<CalendarSubscriptionEntity> = emptyList(),
     val settings: AppSettingsEntity = AppSettingsEntity(),
+    /** False until the settings row has actually been read, so the app can wait rather than
+     *  assume defaults and flash onboarding at someone who already finished it. */
+    val settingsLoaded: Boolean = false,
     val isSyncing: Boolean = false,
     val lastSyncSummary: String = "",
+
+    // First-run setup
+    val onboarding: OnboardingDraft = OnboardingDraft(),
 
     // Timmy the Butler -- gamification state, all derived from real calendar data
     val todayDateString: String = "",

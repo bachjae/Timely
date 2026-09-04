@@ -14,7 +14,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class PlannerRepository(private val database: AppDatabase) {
@@ -30,16 +29,10 @@ class PlannerRepository(private val database: AppDatabase) {
     private val calendarSync = CalendarSyncService(taskDao, subscriptionDao)
 
     init {
-        // Initialize default sample data if database is empty
+        // A new install starts genuinely empty -- onboarding and the user's own calendar
+        // provide the first content, so nothing on the schedule is ever something they
+        // didn't put there. Only the two singleton rows the app needs to run are created.
         CoroutineScope(Dispatchers.IO).launch {
-            val existing = taskDao.getAllTasks().firstOrNull()
-            if (existing.isNullOrEmpty()) {
-                taskDao.insertTasks(SampleDataProvider.getInitialTasks())
-                habitDao.insertHabits(SampleDataProvider.getInitialHabits())
-                for (ritual in SampleDataProvider.getInitialRituals()) {
-                    ritualDao.insertOrUpdate(ritual)
-                }
-            }
             if (mascotDao.getProfile() == null) {
                 mascotDao.upsert(MascotProfileEntity(id = 0))
             }
@@ -156,8 +149,8 @@ class PlannerRepository(private val database: AppDatabase) {
 
     // --- Settings ---
 
-    fun observeSettings(): Flow<AppSettingsEntity> =
-        settingsDao.observeSettings().map { it ?: AppSettingsEntity() }
+    /** Emits null until the settings row exists, so callers can wait rather than assume defaults. */
+    fun observeSettings(): Flow<AppSettingsEntity?> = settingsDao.observeSettings()
 
     suspend fun getSettingsOnce(): AppSettingsEntity = settingsDao.getSettings() ?: AppSettingsEntity()
 

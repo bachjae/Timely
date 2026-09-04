@@ -1,9 +1,11 @@
 package com.example
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
@@ -13,6 +15,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/**
+ * Walks the real first-run path: a fresh install now starts empty and lands in onboarding, so the
+ * app screens are only reachable by actually completing setup. That makes this a smoke test of the
+ * whole flow as well as a screenshot baseline.
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = RobolectricDeviceQualifiers.Pixel8, sdk = [34])
@@ -31,8 +38,45 @@ class GreetingScreenshotTest {
         composeTestRule.waitForIdle()
     }
 
+    private fun type(testTag: String, text: String) {
+        composeTestRule.onNodeWithTag(testTag).performTextInput(text)
+        composeTestRule.waitForIdle()
+    }
+
     @Test
     fun captureAllScreens() {
+        // --- First-run setup ---
+        capture("0a_onboarding_welcome")
+
+        tap("onboarding_primary")
+        capture("0b_onboarding_calendar")
+
+        // Skip the feed: the test has no network, and skipping is the path most first runs take.
+        tap("onboarding_skip")
+        capture("0c_onboarding_hours")
+
+        tap("onboarding_primary")
+        capture("0d_onboarding_notifications")
+
+        tap("onboarding_primary")
+        type("onboarding_task_title", "Draft the Q3 planning doc")
+        capture("0e_onboarding_first_task")
+
+        tap("onboarding_primary")
+        tap("onboarding_habit_walk")
+        tap("onboarding_habit_read")
+        capture("0f_onboarding_habits")
+
+        tap("onboarding_primary")
+        capture("0g_onboarding_summary")
+
+        // --- The app proper, entered by finishing setup ---
+        // Finishing writes to the database and the gate only flips once that comes back through
+        // the flow, which waitForIdle does not cover -- so wait for the app's nav to actually exist.
+        tap("onboarding_primary")
+        composeTestRule.waitUntil(timeoutMillis = 10_000) {
+            composeTestRule.onAllNodesWithTag("nav_tab_today").fetchSemanticsNodes().isNotEmpty()
+        }
         capture("1_today_screen")
 
         tap("nav_tab_calendar")
@@ -41,7 +85,6 @@ class GreetingScreenshotTest {
         tap("nav_tab_timmy")
         capture("3_timmy_screen")
 
-        // Timmy's other two tabs -- wardrobe economy and the daily contract.
         tap("timmy_tab_wardrobe")
         capture("3b_timmy_wardrobe")
 

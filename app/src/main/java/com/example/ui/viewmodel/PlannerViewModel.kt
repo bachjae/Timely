@@ -21,6 +21,10 @@ import com.example.domain.engine.CsvExportManager
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.AccessoryCatalog
 import com.example.domain.gamification.GamificationEngine
+import com.example.domain.onboarding.HabitChoice
+import com.example.domain.onboarding.HabitPresets
+import com.example.domain.onboarding.OnboardingDraft
+import com.example.domain.onboarding.OnboardingStep
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,9 +43,10 @@ private data class CoreSnapshot(
     val todaysContractRow: DailyContractEntity?
 )
 
-/** Persisted preferences and connected calendar feeds, observed alongside [CoreSnapshot]. */
+/** Persisted preferences and connected calendar feeds, observed alongside [CoreSnapshot].
+ *  [settings] is null until the row exists -- see [PlannerUiState.settingsLoaded]. */
 private data class ConfigSnapshot(
-    val settings: AppSettingsEntity,
+    val settings: AppSettingsEntity?,
     val subscriptions: List<CalendarSubscriptionEntity>
 )
 
@@ -122,7 +127,8 @@ class PlannerViewModel(
                         harmony = harmony,
                         contractProgress = contract,
                         todaysContractRow = core.todaysContractRow,
-                        settings = config.settings,
+                        settings = config.settings ?: state.settings,
+                        settingsLoaded = state.settingsLoaded || config.settings != null,
                         calendarSubscriptions = config.subscriptions
                     )
                 }
@@ -514,6 +520,142 @@ class PlannerViewModel(
         }
         val base = if (parts.isEmpty()) "Calendars up to date ✅" else "Synced: ${parts.joinToString(", ")}"
         return if (failed.isEmpty()) base else "$base · ${failed.size} feed${plural(failed.size)} failed"
+    }
+
+    // --- First-run setup ---
+    //
+    // The draft is held in memory and written once, at the end. Nothing is persisted mid-flow, so
+    // abandoning setup leaves no half-configured state behind -- the only exception is the calendar,
+    // which has to be fetched to be validated and so is connected at the moment it is entered.
+
+    private fun updateDraft(transform: (OnboardingDraft) -> OnboardingDraft) {
+        _uiState.update { it.copy(onboarding = transform(it.onboarding)) }
+    }
+
+    fun onboardingNext() {
+        val draft = _uiState.value.onboarding
+        when (draft.step) {
+            OnboardingStep.CALENDAR -> if (draft.hasCalendarUrl) return connectOnboardingCalendar()
+            OnboardingStep.SUMMARY -> return finishOnboarding()
+            else -> Unit
+        }
+        updateDraft { it.copy(step = it.step.next(), calendarError = "") }
+    }
+
+    fun onboardingBack() {
+        updateDraft { it.copy(step = it.step.previous(), calendarError = "") }
+    }
+
+    /** Skip on the welcome screen abandons setup entirely; elsewhere it just moves on. */
+    fun onboardingSkip() {
+        val draft = _uiState.value.onboarding
+        if (draft.step == OnboardingStep.WELCOME) {
+            finishOnboarding(skipped = true)
+        } else {
+            updateDraft { it.copy(step = it.step.next(), calendarError = "") }
+        }
+    }
+
+    fun setOnboardingCalendarUrl(url: String) = updateDraft { it.copy(calendarUrl = url, calendarError = "") }
+
+    fun setOnboardingHours(startMinutes: Int, endMinutes: Int) = updateDraft {
+        it.copy(
+            dayStartMinutes = startMinutes.coerceIn(0, 1380),
+            dayEndMinutes = endMinutes.coerceIn(startMinutes + 60, 1440)
+        )
+    }
+
+    fun setOnboardingReminders(enabled: Boolean) = updateDraft { it.copy(remindersEnabled = enabled) }
+    fun setOnboardingNudges(enabled: Boolean) = updateDraft { it.copy(nudgesEnabled = enabled) }
+    fun setOnboardingReminderLead(minutes: Int) = updateDraft { it.copy(reminderLeadMinutes = minutes) }
+
+    fun setOnboardingTaskTitle(title: String) = updateDraft { it.copy(firstTaskTitle = title) }
+    fun setOnboardingTaskCategory(category: String) = updateDraft { it.copy(firstTaskCategory = category) }
+    fun setOnboardingTaskDuration(minutes: Int) = updateDraft { it.copy(firstTaskDurationMinutes = minutes) }
+
+    fun toggleOnboardingHabit(presetId: String) = patchHabitChoice(presetId) { it.copy(selected = !it.selected) }
+
+    fun setOnboardingHabitFrequency(presetId: String, perWeek: Int) =
+        patchHabitChoice(presetId) { it.copy(frequencyPerWeek = perWeek) }
+
+    fun setOnboardingHabitDuration(presetId: String, minutes: Int) =
+        patchHabitChoice(presetId) { it.copy(durationMinutes = minutes) }
+
+    private fun patchHabitChoice(presetId: String, transform: (HabitChoice) -> HabitChoice) {
+        updateDraft { draft ->
+            val existing = draft.habitChoices[presetId] ?: return@updateDraft draft
+            draft.copy(habitChoices = draft.habitChoices + (presetId to transform(existing)))
+        }
+    }
+
+    /** Connects the pasted feed. Stays on the step when it fails so the link can be corrected. */
+    private fun connectOnboardingCalendar() {
+        viewModelScope.launch {
+            updateDraft { it.copy(isWorking = true, calendarError = "") }
+            val outcome = repository.connectCalendar(_uiState.value.onboarding.calendarUrl)
+            if (outcome.isSuccess) {
+                updateDraft { it.copy(isWorking = false, step = it.step.next(), calendarError = "") }
+            } else {
+                updateDraft {
+                    it.copy(isWorking = false, calendarError = outcome.errorMessage ?: "Couldn't reach that calendar.")
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes everything setup collected, then flips the flag that retires the flow. Skipping writes
+     * only the flag, so a skipped setup leaves the app on its defaults rather than on half a draft.
+     */
+    fun finishOnboarding(skipped: Boolean = false) {
+        viewModelScope.launch {
+            val draft = _uiState.value.onboarding
+            updateDraft { it.copy(isWorking = true) }
+
+            if (!skipped) {
+                if (draft.hasFirstTask) {
+                    repository.insertTask(
+                        TaskBlockEntity(
+                            title = draft.firstTaskTitle.trim(),
+                            category = draft.firstTaskCategory,
+                            dateString = SampleDataProvider.getTodayDateString(),
+                            startTimeMinutes = draft.dayStartMinutes,
+                            durationMinutes = draft.firstTaskDurationMinutes,
+                            energyLevel = energyLevelForCategory(draft.firstTaskCategory),
+                            // Left in the backlog so Auto-Schedule gets to place it -- which is the
+                            // first thing the app should be seen doing.
+                            isBacklog = true
+                        )
+                    )
+                }
+                HabitPresets.toHabitEntities(draft.habitChoices).forEach { repository.insertHabit(it) }
+            }
+
+            repository.updateSettings { current ->
+                if (skipped) {
+                    current.copy(onboardingCompleted = true)
+                } else {
+                    current.copy(
+                        dayStartMinutes = draft.dayStartMinutes,
+                        dayEndMinutes = draft.dayEndMinutes,
+                        taskRemindersEnabled = draft.remindersEnabled,
+                        moodNudgesEnabled = draft.nudgesEnabled,
+                        notificationsEnabled = draft.notificationsRequested,
+                        reminderLeadMinutes = draft.reminderLeadMinutes,
+                        onboardingCompleted = true
+                    )
+                }
+            }
+
+            updateDraft { it.copy(isWorking = false) }
+        }
+    }
+
+    private fun energyLevelForCategory(category: String): String = when (category) {
+        "Deep Work" -> "HIGH_DEEP"
+        "Work" -> "MEDIUM_COLLAB"
+        "Health" -> "EVENING_ROUTINE"
+        else -> "LOW_SHALLOW"
     }
 
     // --- Preferences (all persisted to the database, all change real behaviour) ---

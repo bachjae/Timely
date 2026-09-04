@@ -138,8 +138,16 @@ object GamificationEngine {
     fun computeHarmonyScore(todayTasks: List<TaskBlockEntity>, ritual: DailyRitualEntity?): HarmonyBreakdown {
         val real = todayTasks.filter { !it.isBacklog }
 
+        // Rituals stand on their own; the rest of the score describes how a planned day held
+        // together, so a day with nothing planned scores nothing rather than scoring well by
+        // default. Awarding full adherence for an empty schedule reported doing nothing as
+        // perfect execution.
+        if (real.isEmpty()) {
+            return HarmonyBreakdown(adherence = 0, buffers = 0, rituals = ritualScore(ritual), breaks = 0)
+        }
+
         // Adherence: share of scheduled blocks actually completed.
-        val adherence = if (real.isEmpty()) 100 else ((real.count { it.isCompleted }.toDouble() / real.size) * 100).roundToInt()
+        val adherence = ((real.count { it.isCompleted }.toDouble() / real.size) * 100).roundToInt()
 
         // Buffers: share of location-change blocks that have a positive travel buffer, penalized by any collisions.
         val locationChanges = real.filter { it.location.isNotBlank() }
@@ -147,13 +155,7 @@ object GamificationEngine {
             else ((locationChanges.count { it.travelTimeMinutes > 0 }.toDouble() / locationChanges.size) * 100).roundToInt()
         val buffers = if (detectScheduleCollisions(real)) (bufferedShare - 30).coerceAtLeast(0) else bufferedShare
 
-        // Rituals: morning kickoff + evening wrap-up completion.
-        val rituals = when {
-            ritual == null -> 0
-            ritual.morningKickoffCompleted && ritual.eveningWrapupCompleted -> 100
-            ritual.morningKickoffCompleted || ritual.eveningWrapupCompleted -> 50
-            else -> 0
-        }
+        val rituals = ritualScore(ritual)
 
         // Breaks: rest-oriented categories (Health / Relationship) present & completed today.
         val restBlocks = real.filter { it.category == "Health" || it.category == "Relationship" }
@@ -164,6 +166,14 @@ object GamificationEngine {
         }
 
         return HarmonyBreakdown(adherence = adherence, buffers = buffers, rituals = rituals, breaks = breaks)
+    }
+
+    /** Morning kickoff + evening wrap-up completion, independent of what was scheduled. */
+    private fun ritualScore(ritual: DailyRitualEntity?): Int = when {
+        ritual == null -> 0
+        ritual.morningKickoffCompleted && ritual.eveningWrapupCompleted -> 100
+        ritual.morningKickoffCompleted || ritual.eveningWrapupCompleted -> 50
+        else -> 0
     }
 
     // --------------------------------------------------------------------------------
@@ -181,6 +191,12 @@ object GamificationEngine {
 
     fun evaluateContract(todayTasks: List<TaskBlockEntity>, ritual: DailyRitualEntity?): ContractProgress {
         val real = todayTasks.filter { !it.isBacklog }
+
+        // Two of the three objectives are satisfied by absence -- no blocks means no collisions
+        // and no afternoon left to triage. On a day with nothing scheduled that reported real
+        // progress for having done nothing, so an empty day clears no objectives.
+        if (real.isEmpty()) return ContractProgress(false, false, false)
+
         val morningAnchorDone = real.any { it.startTimeMinutes < 12 * 60 && it.isCompleted } ||
             (ritual?.morningKickoffCompleted == true && real.none { it.startTimeMinutes < 12 * 60 })
         val zeroOverlapsDone = !detectScheduleCollisions(real)

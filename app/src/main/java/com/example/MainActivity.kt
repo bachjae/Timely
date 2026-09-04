@@ -36,6 +36,7 @@ import com.example.ui.components.MorningKickoffDialog
 import com.example.ui.components.SyncHubDialog
 import com.example.ui.screens.AnalyticsScreen
 import com.example.ui.screens.ExploreCategoriesScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.FocusPomodoroScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TimeBlockedCalendarScreen
@@ -66,14 +67,49 @@ class MainActivity : ComponentActivity() {
         // Mood nudges, schedule reminders and calendar refresh. All fully local -- WorkManager
         // just wakes the app on a cadence; no server or push service is involved.
         BackgroundWork.schedule(applicationContext)
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
 
         setContent {
             AutoPlanTheme {
-                AutoPlanApp(viewModel = viewModel)
+                // The permission prompt is no longer fired on launch: onboarding asks in the
+                // app's own words first, and only then hands over to the OS dialog.
+                AutoPlanRoot(
+                    viewModel = viewModel,
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                )
             }
+        }
+    }
+}
+
+/**
+ * Chooses between first-run setup and the app proper.
+ *
+ * Nothing is shown until the settings row has actually been read: assuming defaults would flash
+ * onboarding at someone who finished it months ago, because the default for the flag is false.
+ */
+@Composable
+fun AutoPlanRoot(
+    viewModel: PlannerViewModel,
+    onRequestNotificationPermission: () -> Unit
+) {
+    val uiState by viewModel.uiState.collectAsState()
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        when {
+            !uiState.settingsLoaded -> Box(modifier = Modifier.fillMaxSize())
+            !uiState.settings.onboardingCompleted -> OnboardingScreen(
+                uiState = uiState,
+                viewModel = viewModel,
+                onRequestNotificationPermission = onRequestNotificationPermission
+            )
+            else -> AutoPlanApp(viewModel = viewModel)
         }
     }
 }

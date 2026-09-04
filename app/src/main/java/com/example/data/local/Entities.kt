@@ -51,8 +51,8 @@ data class HabitEntity(
     val targetDurationMinutes: Int = 30,
     val preferredWindowStart: Int = 960, // 4:00 PM (16:00)
     val preferredWindowEnd: Int = 1140, // 7:00 PM (19:00)
-    val currentStreak: Int = 7,
-    val bestStreak: Int = 14,
+    val currentStreak: Int = 0,
+    val bestStreak: Int = 0,
     val completedDatesCsv: String = "", // comma-separated YYYY-MM-DD
     val iconName: String = "fitness_center",
     val reminderMinutes: Int = 990 // 4:30 PM
