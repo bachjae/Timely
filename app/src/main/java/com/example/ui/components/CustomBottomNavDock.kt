@@ -161,18 +161,13 @@ private fun NavTimmyItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(100.dp))
-                .background(Color.White),
-        ) {
-            TimmyPortrait(
-                drawableRes = R.drawable.timmy_pose_front,
-                size = 26.dp,
-                modifier = Modifier.padding(2.dp),
-                breathing = false
-            )
-        }
+        // No plate behind him: the full body needed one to read against the dark dock, but
+        // a head crop carries its own silhouette and sits like the other icons.
+        TimmyPortrait(
+            drawableRes = R.drawable.timmy_head,
+            size = 30.dp,
+            breathing = false
+        )
         if (isSelected) {
             Text(
                 text = "Timmy",

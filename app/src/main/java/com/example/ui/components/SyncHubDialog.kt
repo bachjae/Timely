@@ -113,15 +113,7 @@ fun SyncHubDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(LimeChartreuse),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.WORKING), size = 30.dp)
-                        }
+                        TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.WORKING), size = 40.dp)
                         Text(
                             text = "Connected Calendars",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),

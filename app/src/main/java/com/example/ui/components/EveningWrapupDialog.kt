@@ -96,15 +96,7 @@ fun EveningWrapupDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(SoftLavender),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.RESTING), size = 34.dp)
-                        }
+                        TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.RESTING), size = 44.dp)
                         Column {
                             Text(
                                 text = "Evening Wrap-Up & Reflection",

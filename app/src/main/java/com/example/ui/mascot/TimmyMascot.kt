@@ -38,6 +38,8 @@ object TimmyArt {
     val chewing = R.drawable.timmy_mood_chewing
 
     val poseFront = R.drawable.timmy_pose_front
+    /** Head-only crop -- reads at icon sizes where the full body turns to mush. */
+    val head = R.drawable.timmy_head
     /** Thumbs-up with sparkles -- the warmest greeting pose, used for the welcome screen. */
     val poseFlowHappy = R.drawable.timmy_mood_flow
     val poseThreeQuarter = R.drawable.timmy_pose_34

@@ -89,15 +89,7 @@ fun MorningKickoffDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(LimeChartreuse),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.FLOW_HAPPY), size = 34.dp)
-                        }
+                        TimmyPortrait(drawableRes = TimmyArt.forMood(HamsterMood.FLOW_HAPPY), size = 44.dp)
                         Column {
                             Text(
                                 text = "Morning Kick-Off Ritual",

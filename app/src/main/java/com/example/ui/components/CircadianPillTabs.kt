@@ -47,13 +47,13 @@ fun CircadianPillTabs(
     allCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    // Three status chips, sized to fit without scrolling. The old row also carried
+    // Morning/Afternoon/Evening, which say little on a single day the list already
+    // shows in time order -- the Calendar tab is where the day is read by hour.
     val filters = listOf(
         "ALL" to "All ($allCount)",
-        "IN_PROGRESS" to "In Progress ($inProgressCount)",
-        "COMPLETED" to "Completed ($completedCount)",
-        "MORNING" to "Morning",
-        "AFTERNOON" to "Afternoon",
-        "EVENING" to "Evening"
+        "IN_PROGRESS" to "To do ($inProgressCount)",
+        "COMPLETED" to "Done ($completedCount)"
     )
 
     Row(
