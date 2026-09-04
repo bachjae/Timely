@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -389,6 +390,34 @@ fun TodayScreen(
                             Icon(Icons.Filled.FormatListBulleted, contentDescription = null, tint = Slate700, modifier = Modifier.size(16.dp))
                             Text(
                                 text = "Backlog (${uiState.backlogTasks.size})",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp
+                                ),
+                                color = Slate900
+                            )
+                        }
+                    }
+
+                    // Habits entry point. The bottom nav is full at five tabs, so the habits
+                    // screen hangs off Today next to the backlog rather than taking a slot.
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { viewModel.setActiveTab(NavigationTab.EXPLORE) }
+                            .testTag("btn_open_habits"),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Slate100,
+                        border = BorderStroke(1.dp, BorderCrisp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.Repeat, contentDescription = null, tint = Slate700, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Habits (${uiState.habits.size})",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp

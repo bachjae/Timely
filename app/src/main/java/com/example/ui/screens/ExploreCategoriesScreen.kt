@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DirectionsWalk
@@ -36,6 +37,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,6 +64,7 @@ import com.example.ui.theme.OnAccentSolid
 import com.example.ui.theme.OnLimeContainer
 import com.example.ui.theme.SoftLavender
 import com.example.ui.viewmodel.PlannerUiState
+import com.example.ui.viewmodel.NavigationTab
 import com.example.ui.viewmodel.PlannerViewModel
 
 data class CategoryItem(
@@ -104,17 +107,34 @@ fun ExploreCategoriesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Explore & Routines",
-                        style = MaterialTheme.typography.displayLarge.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold),
-                        color = DarkCharcoal
-                    )
-                    Text(
-                        text = "Task categorization & habits",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = OnLightNeutral
-                    )
+                // Habits isn't a nav destination, so it carries its own way back to Today.
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { viewModel.setActiveTab(NavigationTab.TODAY) },
+                        modifier = Modifier.testTag("btn_habits_back")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to Today",
+                            tint = DarkCharcoal
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Habits",
+                            style = MaterialTheme.typography.displayLarge.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold),
+                            color = DarkCharcoal
+                        )
+                        Text(
+                            text = "Routines the scheduler slots for you",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = OnLightNeutral
+                        )
+                    }
                 }
 
                 Button(
@@ -177,7 +197,7 @@ fun ExploreCategoriesScreen(
                                         Icon(
                                             imageVector = cat.icon,
                                             contentDescription = cat.name,
-                                            tint = if (cat.color == LimeChartreuse) OnLimeContainer else if (cat.color == DarkCharcoal) Color.White else DarkCharcoal,
+                                            tint = if (cat.color == LimeChartreuse) OnAccentSolid else if (cat.color == DarkCharcoal) Color.White else DarkCharcoal,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }
@@ -190,7 +210,7 @@ fun ExploreCategoriesScreen(
                                         color = DarkCharcoal
                                     )
                                     Text(
-                                        text = "${cat.activeTasksCount} active tasks",
+                                        text = "${cat.activeTasksCount} active task${if (cat.activeTasksCount == 1) "" else "s"}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = OnLightNeutral
                                     )
@@ -344,7 +364,7 @@ fun ExploreCategoriesScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (isCompletedToday) {
-                                    Icon(Icons.Outlined.Check, contentDescription = "Done", tint = OnLimeContainer, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Outlined.Check, contentDescription = "Done", tint = OnAccentSolid, modifier = Modifier.size(20.dp))
                                 } else {
                                     Icon(Icons.Filled.Add, contentDescription = "Check-in", tint = DarkCharcoal, modifier = Modifier.size(20.dp))
                                 }

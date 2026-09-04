@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -502,11 +503,15 @@ private fun WardrobeTabContent(uiState: PlannerUiState, viewModel: PlannerViewMo
                             } else {
                                 Text(item.emoji, fontSize = 26.sp)
                             }
+                            // Two lines, centred: at one line the longer names lost words
+                            // outright ("Focus Headphones" showed as "Focus").
                             Text(
                                 text = item.displayName,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Slate900,
-                                maxLines = 1,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                             Text(

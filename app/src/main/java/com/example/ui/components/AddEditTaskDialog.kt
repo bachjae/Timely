@@ -56,6 +56,7 @@ import com.example.domain.engine.TravelTimeManager
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
+import com.example.ui.theme.OnAccentSolid
 import com.example.ui.theme.OnLimeContainer
 import com.example.ui.theme.SoftLavender
 import java.util.Locale
@@ -206,7 +207,7 @@ fun AddEditTaskDialog(
                         ) {
                             Text(
                                 text = cat,
-                                color = if (selected) OnLimeContainer else DarkCharcoal,
+                                color = if (selected) OnAccentSolid else DarkCharcoal,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -272,7 +273,7 @@ fun AddEditTaskDialog(
                         ) {
                             Text(
                                 text = "${dur}m",
-                                color = if (selected) OnLimeContainer else DarkCharcoal,
+                                color = if (selected) OnAccentSolid else DarkCharcoal,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -491,7 +492,7 @@ fun AddEditTaskDialog(
                                 ) {
                                     Text(
                                         text = if (mins == 0) "No travel" else if (mins == 25) "25m (Work)" else "${mins}m",
-                                        color = if (selected) OnLimeContainer else DarkCharcoal,
+                                        color = if (selected) OnAccentSolid else DarkCharcoal,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )

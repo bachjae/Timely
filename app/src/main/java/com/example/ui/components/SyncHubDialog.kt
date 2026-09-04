@@ -128,7 +128,7 @@ fun SyncHubDialog(
                             color = DarkCharcoal
                         )
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("btn_close_sync_hub")) {
                         Icon(Icons.Filled.Close, contentDescription = "Close", tint = DarkCharcoal)
                     }
                 }
