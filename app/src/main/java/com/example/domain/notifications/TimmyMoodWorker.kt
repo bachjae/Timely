@@ -24,7 +24,7 @@ class TimmyMoodWorker(
 
     override suspend fun doWork(): Result {
         val context = applicationContext
-        val repository = PlannerRepository(AppDatabase.getDatabase(context))
+        val repository = PlannerRepository(AppDatabase.getDatabase(context), context.applicationContext)
         val settings = repository.getSettingsOnce()
 
         if (!settings.notificationsEnabled || !settings.moodNudgesEnabled) return Result.success()

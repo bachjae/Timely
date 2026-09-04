@@ -107,8 +107,23 @@ data class CalendarSubscriptionEntity(
     val lastSyncedAtMillis: Long = 0L,
     val lastEventCount: Int = 0,
     /** Last failure message, or empty when the most recent sync succeeded. */
-    val lastErrorMessage: String = ""
-)
+    val lastErrorMessage: String = "",
+    /**
+     * Where the events come from: [SOURCE_ICS] for a subscribed feed URL, [SOURCE_DEVICE] for a
+     * calendar the phone already syncs. Both reconcile through the same path; only the fetch
+     * differs.
+     */
+    val sourceType: String = SOURCE_ICS,
+    /** `CalendarContract.Calendars._ID` when [sourceType] is [SOURCE_DEVICE]; 0 otherwise. */
+    val deviceCalendarId: Long = 0L,
+    /** Which account the device calendar belongs to, shown to tell same-named calendars apart. */
+    val accountName: String = ""
+) {
+    companion object {
+        const val SOURCE_ICS = "ICS"
+        const val SOURCE_DEVICE = "DEVICE"
+    }
+}
 
 /**
  * Singleton row (id is always 0) of real, persisted user preferences. Everything here changes

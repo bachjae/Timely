@@ -16,8 +16,13 @@ object AutoSchedulerEngine {
     }
 
     /**
-     * Finds open continuous gaps during the day (e.g., between 8:00 AM [480] and 9:30 PM [1290])
-     * taking into account fixed/pinned meetings, buffers, and lunch break.
+     * Finds open continuous gaps in the working window, allowing for fixed blocks, their travel
+     * lead-in, and their buffers.
+     *
+     * A window whose end is at or before its start is a shift that runs past midnight, not a
+     * mistake -- someone working 10 PM to 6 AM is entitled to say so. It is scanned as two
+     * stretches of the same calendar day, evening and early morning, so the times that come back
+     * are real clock times rather than minute counts past 1440.
      */
     fun findAvailableSlots(
         existingTasks: List<TaskBlockEntity>,
@@ -25,19 +30,41 @@ object AutoSchedulerEngine {
         dayEndMinutes: Int = 1290,  // 9:30 PM
         bufferPaddingMinutes: Int = 10
     ): List<TimeSlot> {
+        val windows = if (dayEndMinutes > dayStartMinutes) {
+            listOf(dayStartMinutes to dayEndMinutes)
+        } else {
+            listOf(dayStartMinutes to 1440, 0 to dayEndMinutes)
+        }
+
+        return windows
+            .flatMap { (windowStart, windowEnd) ->
+                slotsWithin(existingTasks, windowStart, windowEnd, bufferPaddingMinutes)
+            }
+            .filter { it.duration >= 15 }
+    }
+
+    private fun slotsWithin(
+        existingTasks: List<TaskBlockEntity>,
+        windowStart: Int,
+        windowEnd: Int,
+        bufferPaddingMinutes: Int
+    ): List<TimeSlot> {
+        if (windowEnd <= windowStart) return emptyList()
+
         val fixedEvents = existingTasks
             .filter { !it.isBacklog }
             .sortedBy { it.startTimeMinutes }
 
         val openSlots = mutableListOf<TimeSlot>()
-        var currentPointer = dayStartMinutes
+        var currentPointer = windowStart
 
         for (event in fixedEvents) {
             val travelLead = if (event.travelTimeMinutes > 0) event.travelTimeMinutes else 0
-            val eventStart = max(dayStartMinutes, event.startTimeMinutes - travelLead)
-            val eventEnd = event.startTimeMinutes + event.durationMinutes + (if (event.bufferMinutes > 0) event.bufferMinutes else bufferPaddingMinutes)
+            val eventStart = max(windowStart, event.startTimeMinutes - travelLead)
+            val eventEnd = event.startTimeMinutes + event.durationMinutes +
+                (if (event.bufferMinutes > 0) event.bufferMinutes else bufferPaddingMinutes)
 
-            if (eventStart > currentPointer + 5) {
+            if (eventStart > currentPointer + 5 && eventStart <= windowEnd) {
                 openSlots.add(TimeSlot(currentPointer, eventStart))
             }
             if (eventEnd > currentPointer) {
@@ -45,11 +72,11 @@ object AutoSchedulerEngine {
             }
         }
 
-        if (currentPointer < dayEndMinutes) {
-            openSlots.add(TimeSlot(currentPointer, dayEndMinutes))
+        if (currentPointer < windowEnd) {
+            openSlots.add(TimeSlot(currentPointer, windowEnd))
         }
 
-        return openSlots.filter { it.duration >= 15 }
+        return openSlots
     }
 
     /**
@@ -133,171 +160,57 @@ object AutoSchedulerEngine {
         }
 
         // Apply automatic travel time buffer calculation & schedule insertion for consecutive location shifts
-        val withBuffers = calculateAndInsertTravelBuffers(scheduledResult)
+        val withBuffers = insertTravelBuffers(scheduledResult)
         return withBuffers.sortedBy { it.startTimeMinutes }
     }
 
     /**
-     * Travel Time Buffer Insertion Algorithm with Google Maps Geocoding:
-     * Analyzes consecutive events throughout the day, resolves coordinate geography via Geocoding API,
-     * calculates precise geodesic distance and realistic transit durations, and inserts non-conflicting calendar buffers.
+     * Spaces the day's blocks so the journeys between them physically fit.
+     *
+     * Works only from travel times already established on a block -- measured by the router in the
+     * task editor, or entered by the user. It never invents one: a block with a location but no
+     * travel time is treated as somewhere you are already standing, which is the honest reading
+     * of "we don't know". The previous version filled the gap from a keyword table, so any pair
+     * of blocks mentioning "home" and "work" got a 25-minute commute inserted into the schedule
+     * whether or not that journey existed.
+     *
+     * Where a journey does not fit before its block, a flexible block is pushed later; pinned and
+     * meeting blocks stay where they are and the conflict is left visible.
      */
-    suspend fun calculateAndInsertTravelBuffersWithGeocoding(
-        tasks: List<TaskBlockEntity>,
-        defaultStartingLocation: String = "Home"
-    ): List<TaskBlockEntity> {
+    fun insertTravelBuffers(tasks: List<TaskBlockEntity>): List<TaskBlockEntity> {
         val nonBacklog = tasks.filter { !it.isBacklog }.sortedBy { it.startTimeMinutes }
         if (nonBacklog.isEmpty()) return tasks
 
         val backlog = tasks.filter { it.isBacklog }
         val adjustedTasks = mutableListOf<TaskBlockEntity>()
-        var currentLocation = defaultStartingLocation
+        var currentLocation = ""
 
-        for (i in nonBacklog.indices) {
-            var curr = nonBacklog[i]
+        for (task in nonBacklog) {
+            var curr = task
             val destination = curr.location.trim()
 
-            if (destination.isNotBlank()) {
-                val origin = if (curr.originLocation.isNotBlank() && !curr.originLocation.equals("Auto-detected", ignoreCase = true)) {
-                    curr.originLocation.trim()
-                } else {
-                    currentLocation
-                }
-
-                // If consecutive locations differ
-                if (!destination.equals(origin, ignoreCase = true)) {
-                    val (durationMins, distKm, resolvedDest) = TravelTimeManager.resolveAndEstimateTravel(
-                        origin = origin,
-                        destination = destination,
-                        mode = curr.travelMode
-                    )
-
-                    val finalTransitMinutes = if (curr.travelTimeMinutes > 0 && curr.distanceKm != null) {
-                        curr.travelTimeMinutes
-                    } else {
-                        durationMins
-                    }
-
-                    curr = curr.copy(
-                        originLocation = origin,
-                        travelTimeMinutes = finalTransitMinutes,
-                        latitude = resolvedDest.latitude,
-                        longitude = resolvedDest.longitude,
-                        formattedAddress = resolvedDest.formattedAddress,
-                        distanceKm = distKm
-                    )
-
-                    // Verify spacing with previous scheduled task
-                    if (adjustedTasks.isNotEmpty()) {
-                        val prev = adjustedTasks.last()
-                        val prevEnd = prev.startTimeMinutes + prev.durationMinutes + (if (prev.bufferMinutes > 0) prev.bufferMinutes else 0)
-                        val requiredDeparture = curr.startTimeMinutes - curr.travelTimeMinutes
-
-                        if (requiredDeparture < prevEnd) {
-                            if (!curr.isPinned && !curr.isMeeting) {
-                                val resolvedStart = prevEnd + curr.travelTimeMinutes
-                                curr = curr.copy(startTimeMinutes = resolvedStart)
-                            }
-                        }
-                    }
-
-                    currentLocation = destination
-                } else {
-                    // Same location: resolve coordinates if needed
-                    val resolvedDest = if (curr.latitude == null) {
-                        TravelTimeManager.resolveAndEstimateTravel(destination, destination).third
-                    } else null
-
-                    curr = curr.copy(
-                        originLocation = origin,
-                        travelTimeMinutes = if (curr.travelTimeMinutes > 0 && curr.originLocation.isNotBlank() && !curr.originLocation.equals(destination, ignoreCase = true)) curr.travelTimeMinutes else 0,
-                        latitude = resolvedDest?.latitude ?: curr.latitude,
-                        longitude = resolvedDest?.longitude ?: curr.longitude,
-                        formattedAddress = resolvedDest?.formattedAddress ?: curr.formattedAddress,
-                        distanceKm = 0.0
-                    )
-                    currentLocation = destination
-                }
-            } else {
-                curr = curr.copy(originLocation = currentLocation)
+            if (destination.isBlank()) {
+                // No destination: you stay wherever the last block left you.
+                adjustedTasks.add(curr.copy(originLocation = currentLocation))
+                continue
             }
 
-            adjustedTasks.add(curr)
-        }
+            val origin = curr.originLocation.trim().ifBlank { currentLocation }
+            val arrivingSomewhereNew = !destination.equals(origin, ignoreCase = true)
+            val travelMinutes = if (arrivingSomewhereNew) curr.travelTimeMinutes else 0
 
-        return (adjustedTasks + backlog).sortedWith(
-            compareBy<TaskBlockEntity> { it.isBacklog }.thenBy { it.startTimeMinutes }
-        )
-    }
+            curr = curr.copy(originLocation = origin, travelTimeMinutes = travelMinutes)
 
-    /**
-     * Synchronous fallback buffer insertion
-     */
-    fun calculateAndInsertTravelBuffers(
-        tasks: List<TaskBlockEntity>,
-        defaultStartingLocation: String = "Home"
-    ): List<TaskBlockEntity> {
-        val nonBacklog = tasks.filter { !it.isBacklog }.sortedBy { it.startTimeMinutes }
-        if (nonBacklog.isEmpty()) return tasks
-
-        val backlog = tasks.filter { it.isBacklog }
-        val adjustedTasks = mutableListOf<TaskBlockEntity>()
-        var currentLocation = defaultStartingLocation
-
-        for (i in nonBacklog.indices) {
-            var curr = nonBacklog[i]
-            val destination = curr.location.trim()
-
-            if (destination.isNotBlank()) {
-                val origin = if (curr.originLocation.isNotBlank() && !curr.originLocation.equals("Auto-detected", ignoreCase = true)) {
-                    curr.originLocation.trim()
-                } else {
-                    currentLocation
+            if (travelMinutes > 0 && adjustedTasks.isNotEmpty()) {
+                val prev = adjustedTasks.last()
+                val prevEnd = prev.startTimeMinutes + prev.durationMinutes + prev.bufferMinutes
+                val requiredDeparture = curr.startTimeMinutes - travelMinutes
+                if (requiredDeparture < prevEnd && !curr.isPinned && !curr.isMeeting) {
+                    curr = curr.copy(startTimeMinutes = prevEnd + travelMinutes)
                 }
-
-                // If consecutive locations differ
-                if (!destination.equals(origin, ignoreCase = true)) {
-                    val estimatedTransit = if (curr.travelTimeMinutes > 0) {
-                        curr.travelTimeMinutes
-                    } else {
-                        TravelTimeManager.estimateTravelTime(origin, destination, curr.travelMode)
-                    }
-
-                    curr = curr.copy(
-                        originLocation = origin,
-                        travelTimeMinutes = estimatedTransit
-                    )
-
-                    // Verify spacing with previous scheduled task
-                    if (adjustedTasks.isNotEmpty()) {
-                        val prev = adjustedTasks.last()
-                        val prevEnd = prev.startTimeMinutes + prev.durationMinutes + (if (prev.bufferMinutes > 0) prev.bufferMinutes else 0)
-                        val requiredDeparture = curr.startTimeMinutes - curr.travelTimeMinutes
-
-                        if (requiredDeparture < prevEnd) {
-                            // Insufficient travel buffer gap!
-                            // If current event is flexible, shift it forward to physically insert the transit buffer
-                            if (!curr.isPinned && !curr.isMeeting) {
-                                val resolvedStart = prevEnd + curr.travelTimeMinutes
-                                curr = curr.copy(startTimeMinutes = resolvedStart)
-                            }
-                        }
-                    }
-
-                    currentLocation = destination
-                } else {
-                    // Same location: no travel buffer required
-                    curr = curr.copy(
-                        originLocation = origin,
-                        travelTimeMinutes = if (curr.travelTimeMinutes > 0 && curr.originLocation.isNotBlank() && !curr.originLocation.equals(destination, ignoreCase = true)) curr.travelTimeMinutes else 0
-                    )
-                    currentLocation = destination
-                }
-            } else {
-                // Task has no specific location, assume stays at current location
-                curr = curr.copy(originLocation = currentLocation)
             }
 
+            currentLocation = destination
             adjustedTasks.add(curr)
         }
 
@@ -313,13 +226,21 @@ object AutoSchedulerEngine {
         dayEndMinutes: Int
     ) {
         val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes)
-        val preferredTargetTime = when (task.energyLevel) {
+        val circadianTarget = when (task.energyLevel) {
             "HIGH_DEEP" -> 540 // 9:00 AM (Morning deep focus window)
             "MEDIUM_COLLAB" -> 780 // 1:00 PM (Mid-day collaborative)
             "LOW_SHALLOW" -> 960 // 4:00 PM (Afternoon admin)
             "EVENING_ROUTINE" -> 1080 // 6:00 PM
             else -> 600
-        }.coerceIn(dayStartMinutes, dayEndMinutes)
+        }
+        // An overnight window has no single span to clamp into -- and coerceIn would throw on a
+        // range whose end precedes its start. The open slots already bound where a block can go,
+        // so the target is left as the ideal and the nearest fitting slot wins.
+        val preferredTargetTime = if (dayEndMinutes > dayStartMinutes) {
+            circadianTarget.coerceIn(dayStartMinutes, dayEndMinutes)
+        } else {
+            circadianTarget
+        }
 
         val requiredSlotDuration = task.durationMinutes + (if (task.travelTimeMinutes > 0) task.travelTimeMinutes else 0)
         // Find slot that can fit the task and travel lead time, and is closest to preferred time

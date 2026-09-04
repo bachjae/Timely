@@ -2,16 +2,7 @@ package com.example.domain.engine
 
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.OpenStreetMapGeocodingService
-import com.example.data.remote.ResolvedLocation
 import java.util.Locale
-
-data class LocationPreset(
-    val name: String,
-    val emoji: String,
-    val isDefaultHome: Boolean = false,
-    val isDefaultWork: Boolean = false,
-    val defaultAddress: String = ""
-)
 
 data class CommuteTrip(
     val origin: String,
@@ -27,118 +18,123 @@ data class CommuteTrip(
     val isGeocoded: Boolean = false
 )
 
+/**
+ * What we know about getting from one place to another.
+ *
+ * There is no third case that quietly guesses. Either the route was measured, or we say why it
+ * wasn't and let the user enter the time themselves.
+ */
+sealed interface TravelEstimate {
+
+    data class Routed(
+        val distanceKm: Double,
+        val formattedDistance: String,
+        val durationMinutes: Int,
+        /**
+         * True when the router timed this exact mode of travel. False when only the road
+         * *distance* was measured and the duration comes from a typical speed for the mode --
+         * the UI says so rather than presenting it as measured.
+         */
+        val durationIsMeasured: Boolean,
+        val destinationLatitude: Double,
+        val destinationLongitude: Double,
+        val destinationAddress: String
+    ) : TravelEstimate
+
+    data class Unavailable(val reason: String) : TravelEstimate
+}
+
 object TravelTimeManager {
 
-    val PRESET_LOCATIONS = listOf(
-        LocationPreset("Home", "🏠", isDefaultHome = true, defaultAddress = "Home"),
-        LocationPreset("Work Office", "🏢", isDefaultWork = true, defaultAddress = "100 Market St, San Francisco, CA"),
-        LocationPreset("Fitness / Gym", "🏋️", defaultAddress = "Equinox Sports Club, 757 Market St"),
-        LocationPreset("Client Site", "💼", defaultAddress = "Salesforce Tower, 415 Mission St"),
-        LocationPreset("Coffee Shop", "☕", defaultAddress = "Blue Bottle Coffee, Mint Plaza"),
-        LocationPreset("Library / Coworking", "📚", defaultAddress = "SF Public Library, 100 Larkin St"),
-        LocationPreset("Doctor / Clinic", "🏥", defaultAddress = "UCSF Medical Center, 505 Parnassus Ave")
-    )
-
     val TRAVEL_MODES = listOf(
-        "DRIVING" to "🚗 Drive",
-        "TRANSIT" to "🚆 Transit",
-        "WALKING" to "🚶 Walk",
-        "CYCLING" to "🚴 Bike"
+        "DRIVING" to "Drive",
+        "TRANSIT" to "Transit",
+        "WALKING" to "Walk",
+        "CYCLING" to "Bike"
     )
 
-    fun getTravelModeEmoji(mode: String): String {
-        return when (mode.uppercase()) {
-            "DRIVING" -> "🚗"
-            "TRANSIT" -> "🚆"
-            "WALKING" -> "🚶"
-            "CYCLING" -> "🚴"
-            else -> "🚗"
-        }
+    /**
+     * Typical door-to-door speeds in km/h, used only to convert a *measured* road distance into a
+     * duration for the modes the router does not time. Deliberately conservative: they include
+     * the stopping and waiting that a pure speed does not.
+     */
+    private const val WALKING_KMH = 4.8
+    private const val CYCLING_KMH = 15.0
+
+    fun getTravelModeEmoji(mode: String): String = when (mode.uppercase()) {
+        "DRIVING" -> "🚗"
+        "TRANSIT" -> "🚆"
+        "WALKING" -> "🚶"
+        "CYCLING" -> "🚴"
+        else -> "🚗"
     }
 
-    fun getTravelModeLabel(mode: String): String {
-        return when (mode.uppercase()) {
-            "DRIVING" -> "Driving"
-            "TRANSIT" -> "Public Transit"
-            "WALKING" -> "Walking"
-            "CYCLING" -> "Cycling"
-            else -> "Driving"
-        }
+    fun getTravelModeLabel(mode: String): String = when (mode.uppercase()) {
+        "DRIVING" -> "Driving"
+        "TRANSIT" -> "Public transit"
+        "WALKING" -> "Walking"
+        "CYCLING" -> "Cycling"
+        else -> "Driving"
     }
 
     /**
-     * Resolves origin and destination via OpenStreetMap Nominatim Geocoding, then computes
-     * precise distance in km and exact travel duration in minutes based on coordinate geography.
+     * Geocodes both ends, then measures the road route between them.
+     *
+     * Driving times come from the router. Walking and cycling times are derived from the measured
+     * road distance, since the public router only serves the car network -- the distance is real,
+     * the duration is a speed model, and [TravelEstimate.Routed.durationIsMeasured] marks the
+     * difference. Transit cannot be answered at all without a journey planner, so it is refused
+     * outright rather than approximated.
      */
-    suspend fun resolveAndEstimateTravel(
+    suspend fun estimateRoute(
         origin: String,
         destination: String,
         mode: String = "DRIVING"
-    ): Triple<Int, Double, ResolvedLocation> {
-        val o = origin.trim()
-        val d = destination.trim()
+    ): TravelEstimate {
+        val from = origin.trim()
+        val to = destination.trim()
 
-        if (o.isEmpty() || d.isEmpty() || o.equals(d, ignoreCase = true)) {
-            val resolvedDest = OpenStreetMapGeocodingService.resolveLocation(d.ifEmpty { "Home" })
-            return Triple(0, 0.0, resolvedDest)
+        if (from.isEmpty() || to.isEmpty()) {
+            return TravelEstimate.Unavailable("Set both ends of the journey and I'll measure it.")
+        }
+        if (from.equals(to, ignoreCase = true)) {
+            return TravelEstimate.Unavailable("Same place — no travel needed.")
+        }
+        if (mode.uppercase() == "TRANSIT") {
+            return TravelEstimate.Unavailable(
+                "Timely can't look up transit times without a journey planner. Set the travel time yourself below."
+            )
         }
 
-        val originLoc = OpenStreetMapGeocodingService.resolveLocation(o)
-        val destLoc = OpenStreetMapGeocodingService.resolveLocation(d)
+        val originLocation = OpenStreetMapGeocodingService.resolveLocation(from)
+            ?: return TravelEstimate.Unavailable("Couldn't find \"$from\" on the map.")
+        val destinationLocation = OpenStreetMapGeocodingService.resolveLocation(to)
+            ?: return TravelEstimate.Unavailable("Couldn't find \"$to\" on the map.")
 
-        val distanceKm = OpenStreetMapGeocodingService.calculateDistanceKm(
-            originLoc.latitude, originLoc.longitude,
-            destLoc.latitude, destLoc.longitude
+        val route = OpenStreetMapGeocodingService.routeBetween(originLocation, destinationLocation)
+            ?: return TravelEstimate.Unavailable(
+                "Couldn't measure that route — check your connection, or set the travel time yourself below."
+            )
+
+        val measured = mode.uppercase() == "DRIVING"
+        val minutes = when (mode.uppercase()) {
+            "WALKING" -> (route.distanceKm / WALKING_KMH * 60).toInt().coerceAtLeast(1)
+            "CYCLING" -> (route.distanceKm / CYCLING_KMH * 60).toInt().coerceAtLeast(1)
+            else -> route.drivingMinutes.coerceAtLeast(1)
+        }
+
+        return TravelEstimate.Routed(
+            distanceKm = route.distanceKm,
+            formattedDistance = formatDistance(route.distanceKm),
+            durationMinutes = minutes,
+            durationIsMeasured = measured,
+            destinationLatitude = destinationLocation.latitude,
+            destinationLongitude = destinationLocation.longitude,
+            destinationAddress = destinationLocation.formattedAddress
         )
-
-        val durationMinutes = OpenStreetMapGeocodingService.calculateDurationMinutes(originLoc, destLoc, mode)
-
-        return Triple(durationMinutes, distanceKm, destLoc)
     }
 
-    /**
-     * Estimates travel duration between origin and destination based on standard commute matrices
-     * or resolved coordinates fallback.
-     */
-    fun estimateTravelTime(
-        origin: String,
-        destination: String,
-        mode: String = "DRIVING"
-    ): Int {
-        val o = origin.trim().lowercase()
-        val d = destination.trim().lowercase()
-
-        if (o.isEmpty() || d.isEmpty() || o == d) {
-            return 0
-        }
-
-        val isHomeWork = (o.contains("home") && d.contains("work")) || (o.contains("work") && d.contains("home"))
-        val isHomeGym = (o.contains("home") && d.contains("gym")) || (o.contains("gym") && d.contains("home"))
-        val isWorkGym = (o.contains("work") && d.contains("gym")) || (o.contains("gym") && d.contains("work"))
-        val isWorkClient = (o.contains("work") && d.contains("client")) || (o.contains("client") && d.contains("work"))
-        val isCafe = o.contains("coffee") || d.contains("coffee") || o.contains("cafe") || d.contains("cafe")
-
-        val baseDrivingMinutes = when {
-            isHomeWork -> 25
-            isHomeGym -> 15
-            isWorkGym -> 15
-            isWorkClient -> 20
-            isCafe -> 10
-            else -> 20
-        }
-
-        return when (mode.uppercase()) {
-            "DRIVING" -> baseDrivingMinutes
-            "TRANSIT" -> (baseDrivingMinutes * 1.4).toInt() + 5
-            "CYCLING" -> (baseDrivingMinutes * 2.0).toInt()
-            "WALKING" -> (baseDrivingMinutes * 4.0).toInt().coerceAtMost(90)
-            else -> baseDrivingMinutes
-        }
-    }
-
-    /**
-     * Formats distance in imperial (miles) with metric (km) indication: "3.2 mi (5.1 km)".
-     */
+    /** Formats a road distance as "3.2 mi (5.1 km)", or in feet when it is a short walk. */
     fun formatDistance(distanceKm: Double): String {
         if (distanceKm <= 0.0) return ""
         val miles = distanceKm * 0.621371
@@ -149,9 +145,7 @@ object TravelTimeManager {
         }
     }
 
-    /**
-     * Formats minutes from midnight (0..1440) into a readable 12-hour time string like "8:35 AM".
-     */
+    /** Formats minutes from midnight (0..1440) as "8:35 AM". */
     fun formatMinutesToTime(totalMinutes: Int): String {
         val normalized = ((totalMinutes % 1440) + 1440) % 1440
         val hours = (normalized / 60) % 24
@@ -165,44 +159,40 @@ object TravelTimeManager {
         return String.format(Locale.getDefault(), "%d:%02d %s", displayHour, mins, if (isPm) "PM" else "AM")
     }
 
-    /**
-     * Calculates the required departure time given the arrival time (task start) and travel duration.
-     */
-    fun calculateDepartureMinutes(taskStartMinutes: Int, travelTimeMinutes: Int): Int {
-        return (taskStartMinutes - travelTimeMinutes).coerceAtLeast(0)
-    }
+    /** When to leave, given when you need to arrive. */
+    fun calculateDepartureMinutes(taskStartMinutes: Int, travelTimeMinutes: Int): Int =
+        (taskStartMinutes - travelTimeMinutes).coerceAtLeast(0)
 
     /**
-     * Extracts and calculates all commute and travel segments for a list of scheduled tasks.
+     * Collects the journeys implied by a day's schedule.
+     *
+     * Only blocks that carry a travel time the user or the router actually established produce a
+     * trip. Previously this synthesised a travel time from a keyword table -- "home" plus "work"
+     * meant 25 minutes for everybody -- which put departure alerts on the schedule for journeys
+     * nobody had measured.
      */
     fun extractCommuteTrips(tasks: List<TaskBlockEntity>): List<CommuteTrip> {
         val scheduled = tasks.filter { !it.isBacklog }.sortedBy { it.startTimeMinutes }
         val trips = mutableListOf<CommuteTrip>()
-        var previousLocation = "Home"
+        var previousLocation = ""
 
         for (task in scheduled) {
             val destination = task.location.trim()
             val specifiedOrigin = task.originLocation.trim()
-            val effectiveOrigin = if (specifiedOrigin.isNotBlank()) specifiedOrigin else previousLocation
+            val effectiveOrigin = specifiedOrigin.ifBlank { previousLocation }
 
-            val travelTime = if (task.travelTimeMinutes > 0) {
-                task.travelTimeMinutes
-            } else if (destination.isNotBlank() && destination.lowercase() != effectiveOrigin.lowercase()) {
-                estimateTravelTime(effectiveOrigin, destination, task.travelMode)
-            } else {
-                0
-            }
-
-            if (travelTime > 0 && destination.isNotBlank()) {
-                val departure = calculateDepartureMinutes(task.startTimeMinutes, travelTime)
+            if (task.travelTimeMinutes > 0 && destination.isNotBlank()) {
                 val distKm = task.distanceKm ?: 0.0
                 trips.add(
                     CommuteTrip(
                         origin = effectiveOrigin,
                         destination = destination,
-                        travelTimeMinutes = travelTime,
+                        travelTimeMinutes = task.travelTimeMinutes,
                         travelMode = task.travelMode,
-                        departureMinutes = departure,
+                        departureMinutes = calculateDepartureMinutes(
+                            task.startTimeMinutes,
+                            task.travelTimeMinutes
+                        ),
                         arrivalMinutes = task.startTimeMinutes,
                         targetTaskId = task.id,
                         targetTaskTitle = task.title,
@@ -221,11 +211,7 @@ object TravelTimeManager {
         return trips
     }
 
-    /**
-     * Computes the total allocated travel time in minutes for the given tasks.
-     */
-    fun getTotalTravelMinutes(tasks: List<TaskBlockEntity>): Int {
-        return extractCommuteTrips(tasks).sumOf { it.travelTimeMinutes }
-    }
+    /** Total travel time the day's blocks have allocated. */
+    fun getTotalTravelMinutes(tasks: List<TaskBlockEntity>): Int =
+        extractCommuteTrips(tasks).sumOf { it.travelTimeMinutes }
 }
-

@@ -105,10 +105,13 @@ fun TimmyStatusHero(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ContractChip("Morning anchor", contractProgress.morningAnchorDone, Modifier.weight(1f))
-                ContractChip("Zero overlaps", contractProgress.zeroOverlapsDone, Modifier.weight(1f))
+                // Short enough to survive a third of the card's width. The fuller wording
+                // ("Morning anchor", "Zero overlaps") was being cut to "Morning" and "Zero",
+                // which read as unfinished rather than abbreviated.
+                ContractChip("Morning", contractProgress.morningAnchorDone, Modifier.weight(1f))
+                ContractChip("No clashes", contractProgress.zeroOverlapsDone, Modifier.weight(1f))
                 ContractChip("PM triage", contractProgress.afternoonTriageDone, Modifier.weight(1f))
             }
         }
@@ -121,9 +124,9 @@ private fun ContractChip(label: String, done: Boolean, modifier: Modifier = Modi
         modifier = modifier
             .clip(RoundedCornerShape(11.dp))
             .background(Color.White.copy(alpha = 0.16f))
-            .padding(horizontal = 9.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Box(
             modifier = Modifier

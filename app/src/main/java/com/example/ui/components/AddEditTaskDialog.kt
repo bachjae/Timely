@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,32 +10,40 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Timelapse
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,22 +55,40 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.engine.TravelEstimate
 import com.example.domain.engine.TravelTimeManager
-import com.example.ui.theme.DarkCharcoal
-import com.example.ui.theme.LightNeutralCard
-import com.example.ui.theme.LimeChartreuse
-import com.example.ui.theme.OnAccentSolid
-import com.example.ui.theme.OnLimeContainer
-import com.example.ui.theme.SoftLavender
-import java.util.Locale
+import com.example.ui.theme.AccentIndigo
+import com.example.ui.theme.AccentIndigoBg
+import com.example.ui.theme.Slate100
+import com.example.ui.theme.Slate200
+import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate500
+import com.example.ui.theme.Slate600
+import com.example.ui.theme.Slate900
 
+/**
+ * Add / edit a time block.
+ *
+ * Laid out the way phone calendar apps lay out an event: the title is the first thing you touch,
+ * everything else is a single-line row you tap to change, and Save lives in a header bar that
+ * cannot scroll away. The previous version put every control on one long scroll with the Save
+ * button last -- and because the dialog had no height cap, that button rendered past the bottom of
+ * the screen with no scroll range to reach it, so a task could not be saved at all.
+ *
+ * Fields the scheduler needs to place a block (title, time, duration, category) stay on the face.
+ * The tuning controls (energy match, buffer, lock, pin) sit behind "More options" so the common
+ * case is four decisions rather than twelve.
+ */
 @Composable
 fun AddEditTaskDialog(
     taskToEdit: TaskBlockEntity?,
@@ -71,577 +99,721 @@ fun AddEditTaskDialog(
     var title by remember { mutableStateOf(taskToEdit?.title ?: "") }
     var description by remember { mutableStateOf(taskToEdit?.description ?: "") }
     var category by remember { mutableStateOf(taskToEdit?.category ?: "Deep Work") }
-    var startHours by remember { mutableIntStateOf((taskToEdit?.startTimeMinutes ?: 540) / 60) }
-    var startMins by remember { mutableIntStateOf((taskToEdit?.startTimeMinutes ?: 540) % 60) }
+    var startMinutes by remember { mutableIntStateOf(taskToEdit?.startTimeMinutes ?: 540) }
     var durationMinutes by remember { mutableIntStateOf(taskToEdit?.durationMinutes ?: 60) }
     var energyLevel by remember { mutableStateOf(taskToEdit?.energyLevel ?: "HIGH_DEEP") }
     var location by remember { mutableStateOf(taskToEdit?.location ?: "") }
-    var originLocation by remember { mutableStateOf(taskToEdit?.originLocation ?: "Home") }
+    var originLocation by remember { mutableStateOf(taskToEdit?.originLocation ?: "") }
     var travelTimeMinutes by remember { mutableIntStateOf(taskToEdit?.travelTimeMinutes ?: 0) }
     var travelMode by remember { mutableStateOf(taskToEdit?.travelMode ?: "DRIVING") }
     var isPinned by remember { mutableStateOf(taskToEdit?.isPinned ?: false) }
     var isDefensiveLocked by remember { mutableStateOf(taskToEdit?.isDefensiveLocked ?: false) }
     var bufferMinutes by remember { mutableIntStateOf(taskToEdit?.bufferMinutes ?: 10) }
     var isBacklog by remember { mutableStateOf(taskToEdit?.isBacklog ?: false) }
-    var latitude by remember { mutableStateOf<Double?>(taskToEdit?.latitude) }
-    var longitude by remember { mutableStateOf<Double?>(taskToEdit?.longitude) }
-    var formattedAddress by remember { mutableStateOf<String?>(taskToEdit?.formattedAddress) }
-    var distanceKm by remember { mutableStateOf<Double?>(taskToEdit?.distanceKm) }
-    var isGeocodingResolving by remember { mutableStateOf(false) }
+    var latitude by remember { mutableStateOf(taskToEdit?.latitude) }
+    var longitude by remember { mutableStateOf(taskToEdit?.longitude) }
+    var formattedAddress by remember { mutableStateOf(taskToEdit?.formattedAddress) }
+    var distanceKm by remember { mutableStateOf(taskToEdit?.distanceKm) }
 
+    var showMoreOptions by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var showDurationPicker by remember { mutableStateOf(false) }
+    var travelState by remember { mutableStateOf<TravelEstimate?>(null) }
+    var isResolvingTravel by remember { mutableStateOf(false) }
+
+    // Travel is only worth resolving once there is somewhere to go and somewhere to leave from.
+    // Anything short of both is left blank rather than guessed at.
     LaunchedEffect(location, originLocation, travelMode) {
-        if (location.isNotBlank()) {
-            isGeocodingResolving = true
-            val (durationMins, distKm, resolvedDest) = TravelTimeManager.resolveAndEstimateTravel(
-                origin = originLocation,
-                destination = location,
-                mode = travelMode
-            )
-            latitude = resolvedDest.latitude
-            longitude = resolvedDest.longitude
-            formattedAddress = resolvedDest.formattedAddress
-            distanceKm = distKm
-            if (travelTimeMinutes == 0 || (taskToEdit == null && travelTimeMinutes != durationMins)) {
-                travelTimeMinutes = durationMins
-            }
-            isGeocodingResolving = false
+        val destination = location.trim()
+        val origin = originLocation.trim()
+        if (destination.isBlank() || origin.isBlank()) {
+            travelState = null
+            isResolvingTravel = false
+            return@LaunchedEffect
+        }
+        isResolvingTravel = true
+        val estimate = TravelTimeManager.estimateRoute(origin, destination, travelMode)
+        travelState = estimate
+        isResolvingTravel = false
+        if (estimate is TravelEstimate.Routed) {
+            latitude = estimate.destinationLatitude
+            longitude = estimate.destinationLongitude
+            formattedAddress = estimate.destinationAddress
+            distanceKm = estimate.distanceKm
+            travelTimeMinutes = estimate.durationMinutes
         }
     }
 
     val categories = listOf("Deep Work", "Essential", "Work", "Health", "Exercise", "Relationship", "Home")
-    val durations = listOf(15, 30, 45, 60, 90, 120, 180)
-    val travelDurations = listOf(0, 15, 25, 30, 45, 60)
-    val energies = listOf(
-        "HIGH_DEEP" to "Deep Work ⚡",
-        "MEDIUM_COLLAB" to "Collab 👥",
-        "LOW_SHALLOW" to "Shallow ☕",
-        "EVENING_ROUTINE" to "Routine 🌙"
-    )
-
-    val calculatedStartMinutes = startHours * 60 + startMins
-    val departureMinutes = (calculatedStartMinutes - travelTimeMinutes).coerceAtLeast(0)
-    val departureFormatted = TravelTimeManager.formatMinutesToTime(departureMinutes)
-    val arrivalFormatted = TravelTimeManager.formatMinutesToTime(calculatedStartMinutes)
+    val endMinutes = startMinutes + durationMinutes
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(24.dp)),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
-                    .verticalScroll(rememberScrollState())
-            ) {
-                // Title Bar
+            Column(modifier = Modifier.fillMaxSize()) {
+
+                // --- Header: never scrolls, so Save is always one tap away ---
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .statusBarsPadding()
+                        .padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.testTag("btn_cancel_task")) {
+                        Icon(Icons.Filled.Close, contentDescription = "Cancel", tint = Slate600)
+                    }
                     Text(
-                        text = if (taskToEdit == null) "Schedule New Block" else "Edit Time Block",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = if (taskToEdit == null) "New block" else "Edit block",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Slate900,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp)
                     )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close")
+                    TextButton(
+                        onClick = {
+                            if (title.isNotBlank()) {
+                                onSave(
+                                    TaskBlockEntity(
+                                        id = taskToEdit?.id ?: 0L,
+                                        title = title.trim(),
+                                        description = description.trim(),
+                                        category = category,
+                                        dateString = taskToEdit?.dateString ?: currentDateString,
+                                        startTimeMinutes = startMinutes,
+                                        durationMinutes = durationMinutes,
+                                        isCompleted = taskToEdit?.isCompleted ?: false,
+                                        energyLevel = energyLevel,
+                                        isPinned = isPinned,
+                                        isDefensiveLocked = isDefensiveLocked,
+                                        bufferMinutes = bufferMinutes,
+                                        isBacklog = isBacklog,
+                                        calendarSource = taskToEdit?.calendarSource ?: "LOCAL",
+                                        externalUid = taskToEdit?.externalUid ?: "",
+                                        calendarSubscriptionId = taskToEdit?.calendarSubscriptionId ?: 0L,
+                                        actualMinutesSpent = taskToEdit?.actualMinutesSpent ?: 0,
+                                        notes = taskToEdit?.notes ?: "",
+                                        location = location.trim(),
+                                        originLocation = originLocation.trim(),
+                                        travelTimeMinutes = travelTimeMinutes,
+                                        travelMode = travelMode,
+                                        latitude = latitude,
+                                        longitude = longitude,
+                                        formattedAddress = formattedAddress,
+                                        distanceKm = distanceKm
+                                    )
+                                )
+                            }
+                        },
+                        enabled = title.isNotBlank(),
+                        modifier = Modifier.testTag("btn_save_task")
+                    ) {
+                        Text(
+                            text = "Save",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (title.isNotBlank()) AccentIndigo else Slate400
+                        )
                     }
                 }
+                HorizontalDivider(color = Slate200)
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Title Field
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Task / Event Title") },
-                    placeholder = { Text("e.g., Deep Architecture Sprint") },
+                // --- Body ---
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_task_title"),
-                    singleLine = true
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Description Field
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Description & Notes") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 3
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Category Selection
-                Text(
-                    text = "Category",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 32.dp)
                 ) {
-                    categories.forEach { cat ->
-                        val selected = category == cat
-                        Box(
+                    // Title, as the first and largest thing on the screen.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 20.dp, vertical = 20.dp)
+                    ) {
+                        BasicTextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            textStyle = MaterialTheme.typography.headlineSmall.copy(
+                                color = Slate900,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            cursorBrush = SolidColor(AccentIndigo),
+                            singleLine = true,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) LimeChartreuse else LightNeutralCard)
-                                .clickable { category = cat }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = cat,
-                                color = if (selected) OnAccentSolid else DarkCharcoal,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                                .fillMaxWidth()
+                                .testTag("input_task_title"),
+                            decorationBox = { inner ->
+                                if (title.isEmpty()) {
+                                    Text(
+                                        text = "Add a title",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = Slate400
+                                    )
+                                }
+                                inner()
+                            }
+                        )
+                    }
+
+                    SectionGap()
+
+                    // --- When ---
+                    RowGroup {
+                        DetailRow(
+                            icon = Icons.Filled.Schedule,
+                            label = "Starts",
+                            value = formatClockTime(startMinutes),
+                            testTag = "row_task_start",
+                            onClick = { showTimePicker = true }
+                        )
+                        RowDivider()
+                        DetailRow(
+                            icon = Icons.Filled.Timelapse,
+                            label = "Lasts",
+                            value = formatDuration(durationMinutes),
+                            supporting = "Ends ${formatClockTime(endMinutes)}",
+                            testTag = "row_task_duration",
+                            onClick = { showDurationPicker = !showDurationPicker }
+                        )
+                        AnimatedVisibility(visible = showDurationPicker) {
+                            ChipStrip(
+                                options = listOf(15, 30, 45, 60, 90, 120, 180, 240),
+                                selected = durationMinutes,
+                                label = { formatDuration(it) },
+                                onSelect = { durationMinutes = it },
+                                testTagPrefix = "chip_duration"
                             )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                    SectionGap()
 
-                // Energy / Circadian Level
-                Text(
-                    text = "Energy & Circadian Match",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = DarkCharcoal
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    energies.forEach { (key, label) ->
-                        val selected = energyLevel == key
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) DarkCharcoal else LightNeutralCard)
-                                .clickable { energyLevel = key }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (selected) Color.White else DarkCharcoal,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                    // --- What kind ---
+                    RowGroup {
+                        LabelledBlock(label = "Category") {
+                            ChipStrip(
+                                options = categories,
+                                selected = category,
+                                label = { it },
+                                onSelect = { category = it },
+                                testTagPrefix = "chip_category"
                             )
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                    SectionGap()
 
-                // Duration Selector
-                Text(
-                    text = "Duration: $durationMinutes min",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = DarkCharcoal
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    durations.forEach { dur ->
-                        val selected = durationMinutes == dur
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) LimeChartreuse else LightNeutralCard)
-                                .clickable { durationMinutes = dur }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "${dur}m",
-                                color = if (selected) OnAccentSolid else DarkCharcoal,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Location & Travel Time Section
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = androidx.compose.material3.CardDefaults.cardColors(
-                        containerColor = LightNeutralCard
-                    ),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.LocationOn,
-                                contentDescription = null,
-                                tint = DarkCharcoal,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Location & Travel Time Allocation",
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold),
-                                color = DarkCharcoal
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Location Input Field
-                        OutlinedTextField(
+                    // --- Where ---
+                    RowGroup {
+                        InlineFieldRow(
+                            icon = Icons.Filled.LocationOn,
+                            placeholder = "Add a location",
                             value = location,
                             onValueChange = { location = it },
-                            label = { Text("Destination Location") },
-                            placeholder = { Text("e.g. Work Office, Fitness Gym, Client HQ") },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("input_task_location"),
-                            singleLine = true
+                            testTag = "input_task_location"
                         )
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Quick Location Chips
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            TravelTimeManager.PRESET_LOCATIONS.forEach { preset ->
-                                val selected = location.equals(preset.name, ignoreCase = true)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) DarkCharcoal else Color.White)
-                                        .clickable {
-                                            location = preset.name
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = "${preset.emoji} ${preset.name}",
-                                        color = if (selected) Color.White else DarkCharcoal,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-
-                        // Coordinates & Geocoded Distance Badge
                         if (location.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp)),
-                                color = SoftLavender,
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text("📍", fontSize = 13.sp)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = if (isGeocodingResolving) "Resolving coordinates with OpenStreetMap..." else "OSM Coords: (${String.format(Locale.getDefault(), "%.4f", latitude ?: 37.7749)}, ${String.format(Locale.getDefault(), "%.4f", longitude ?: -122.4194)})",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = DarkCharcoal
-                                        )
-                                        if (distanceKm != null && distanceKm!! > 0.0) {
-                                            Text(
-                                                text = "Calculated distance: ${TravelTimeManager.formatDistance(distanceKm!!)}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = DarkCharcoal.copy(alpha = 0.8f)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Origin Location Field (e.g. Departing from)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Departing from:", style = MaterialTheme.typography.labelSmall, color = DarkCharcoal)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("Home", "Work Office").forEach { origin ->
-                                    val isOriginSelected = originLocation.equals(origin, ignoreCase = true)
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(if (isOriginSelected) DarkCharcoal else Color.White)
-                                            .clickable {
-                                                originLocation = origin
-                                                if (location.isNotBlank()) {
-                                                    travelTimeMinutes = TravelTimeManager.estimateTravelTime(origin, location, travelMode)
-                                                }
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = origin,
-                                            color = if (isOriginSelected) Color.White else DarkCharcoal,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Travel Mode Selector
-                        Text(
-                            text = "Travel Mode",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = DarkCharcoal
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            TravelTimeManager.TRAVEL_MODES.forEach { (modeKey, modeLabel) ->
-                                val selected = travelMode == modeKey
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) DarkCharcoal else Color.White)
-                                        .clickable {
-                                            travelMode = modeKey
-                                            if (location.isNotBlank() && originLocation.isNotBlank()) {
-                                                travelTimeMinutes = TravelTimeManager.estimateTravelTime(originLocation, location, modeKey)
-                                            }
-                                        }
-                                        .padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = modeLabel,
-                                        color = if (selected) Color.White else DarkCharcoal,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Travel Duration Selector
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Allocated Travel Time: ${if (travelTimeMinutes == 0) "None (0m)" else "$travelTimeMinutes min"}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
+                            RowDivider()
+                            InlineFieldRow(
+                                icon = Icons.Filled.DirectionsCar,
+                                placeholder = "Travelling from…",
+                                value = originLocation,
+                                onValueChange = { originLocation = it },
+                                testTag = "input_task_origin"
                             )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            travelDurations.forEach { mins ->
-                                val selected = travelTimeMinutes == mins
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) LimeChartreuse else LightNeutralCard)
-                                        .clickable { travelTimeMinutes = mins }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = if (mins == 0) "No travel" else if (mins == 25) "25m (Work)" else "${mins}m",
-                                        color = if (selected) OnAccentSolid else DarkCharcoal,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-
-                        // Real-time Commute / Departure Preview Banner
-                        if (travelTimeMinutes > 0) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp)),
-                                color = LightNeutralCard
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(TravelTimeManager.getTravelModeEmoji(travelMode), fontSize = 18.sp)
-                                    Column {
-                                        Text(
-                                            text = "Leave by $departureFormatted",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = DarkCharcoal
-                                        )
-                                        Text(
-                                            text = "$travelTimeMinutes min ${TravelTimeManager.getTravelModeLabel(travelMode).lowercase()} from ${originLocation.ifBlank { "origin" }} to arrive by $arrivalFormatted",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                                            color = DarkCharcoal
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Start Time Pickers
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Hour (0-23)", style = MaterialTheme.typography.labelSmall)
-                        OutlinedTextField(
-                            value = startHours.toString(),
-                            onValueChange = { startHours = it.toIntOrNull()?.coerceIn(0, 23) ?: 9 },
-                            singleLine = true
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Minute (0-59)", style = MaterialTheme.typography.labelSmall)
-                        OutlinedTextField(
-                            value = startMins.toString(),
-                            onValueChange = { startMins = it.toIntOrNull()?.coerceIn(0, 59) ?: 0 },
-                            singleLine = true
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Defensive Lock & Pin Controls
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Defensive Lock (Busy)", style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp))
-                        Text("Protects focus window from overlap", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = isDefensiveLocked,
-                        onCheckedChange = { isDefensiveLocked = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = DarkCharcoal, checkedTrackColor = LimeChartreuse)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text("Pin to exact slot 📌", style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp))
-                        Text("Prevent auto-scheduler from shifting", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = isPinned,
-                        onCheckedChange = { isPinned = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = DarkCharcoal, checkedTrackColor = LimeChartreuse)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                // Submit Button
-                Button(
-                    onClick = {
-                        if (title.isNotBlank()) {
-                            val calculatedStart = startHours * 60 + startMins
-                            val entity = TaskBlockEntity(
-                                id = taskToEdit?.id ?: 0L,
-                                title = title.trim(),
-                                description = description.trim(),
-                                category = category,
-                                dateString = taskToEdit?.dateString ?: currentDateString,
-                                startTimeMinutes = calculatedStart,
-                                durationMinutes = durationMinutes,
-                                energyLevel = energyLevel,
-                                isPinned = isPinned,
-                                isDefensiveLocked = isDefensiveLocked,
-                                bufferMinutes = bufferMinutes,
-                                isBacklog = isBacklog,
-                                calendarSource = taskToEdit?.calendarSource ?: "LOCAL",
-                                location = location.trim(),
-                                originLocation = originLocation.trim(),
-                                travelTimeMinutes = travelTimeMinutes,
+                            RowDivider()
+                            TravelSummary(
+                                estimate = travelState,
+                                isResolving = isResolvingTravel,
                                 travelMode = travelMode,
-                                latitude = latitude,
-                                longitude = longitude,
-                                formattedAddress = formattedAddress,
-                                distanceKm = distanceKm
+                                originBlank = originLocation.isBlank(),
+                                startMinutes = startMinutes,
+                                travelTimeMinutes = travelTimeMinutes,
+                                onModeChange = { travelMode = it },
+                                onTravelTimeChange = { travelTimeMinutes = it }
                             )
-                            onSave(entity)
                         }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("btn_save_task"),
-                    colors = ButtonDefaults.buttonColors(containerColor = DarkCharcoal, contentColor = Color.White),
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Text(
-                        text = if (taskToEdit == null) "Schedule Block" else "Save Changes",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
+                    }
+
+                    SectionGap()
+
+                    // --- Notes ---
+                    RowGroup {
+                        InlineFieldRow(
+                            icon = Icons.Filled.Notes,
+                            placeholder = "Add notes",
+                            value = description,
+                            onValueChange = { description = it },
+                            singleLine = false,
+                            testTag = "input_task_notes"
+                        )
+                    }
+
+                    SectionGap()
+
+                    // --- Everything the scheduler can decide for you ---
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .clickable { showMoreOptions = !showMoreOptions }
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                            .testTag("btn_more_options"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "More options",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Slate600,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            imageVector = if (showMoreOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                            tint = Slate500
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showMoreOptions) {
+                        // Same surface as the rows above it -- expanded, this section was
+                        // rendering straight onto the page background.
+                        Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+                            FullDivider()
+                            LabelledBlock(
+                                label = "Energy match",
+                                supporting = "Which part of your rhythm this belongs in."
+                            ) {
+                                ChipStrip(
+                                    options = listOf(
+                                        "HIGH_DEEP", "MEDIUM_COLLAB", "LOW_SHALLOW", "EVENING_ROUTINE"
+                                    ),
+                                    selected = energyLevel,
+                                    label = { energyLabel(it) },
+                                    onSelect = { energyLevel = it },
+                                    testTagPrefix = "chip_energy"
+                                )
+                            }
+                            FullDivider()
+                            LabelledBlock(
+                                label = "Buffer after",
+                                supporting = "Breathing room before the next block starts."
+                            ) {
+                                ChipStrip(
+                                    options = listOf(0, 5, 10, 15, 30),
+                                    selected = bufferMinutes,
+                                    label = { if (it == 0) "None" else "$it min" },
+                                    onSelect = { bufferMinutes = it },
+                                    testTagPrefix = "chip_buffer"
+                                )
+                            }
+                            FullDivider()
+                            ToggleRow(
+                                icon = Icons.Filled.Lock,
+                                label = "Show as busy",
+                                supporting = "Keeps other blocks from overlapping this one.",
+                                checked = isDefensiveLocked,
+                                onCheckedChange = { isDefensiveLocked = it }
+                            )
+                            FullDivider()
+                            ToggleRow(
+                                icon = Icons.Filled.PushPin,
+                                label = "Pin to this time",
+                                supporting = "Auto-Schedule will leave it exactly here.",
+                                checked = isPinned,
+                                onCheckedChange = { isPinned = it }
+                            )
+                            FullDivider()
+                            ToggleRow(
+                                icon = Icons.Filled.Inbox,
+                                label = "Keep in backlog",
+                                supporting = "Unscheduled until you or Auto-Schedule place it.",
+                                checked = isBacklog,
+                                onCheckedChange = { isBacklog = it }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp).navigationBarsPadding())
                 }
             }
         }
     }
+
+    if (showTimePicker) {
+        TimeWheelDialog(
+            title = "Start time",
+            initialMinutes = startMinutes,
+            onDismiss = { showTimePicker = false },
+            onConfirm = {
+                startMinutes = it
+                showTimePicker = false
+            }
+        )
+    }
+}
+
+// --- Row vocabulary -------------------------------------------------------------------------
+//
+// One set of primitives for every row in this dialog, so label-to-value spacing is decided once
+// rather than re-guessed per row. Text was running flush into its neighbours all over the old
+// layout; these enforce a 16.dp gutter and a 56.dp minimum touch target throughout.
+
+@Composable
+private fun RowGroup(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun SectionGap() {
+    Spacer(modifier = Modifier.height(12.dp))
+}
+
+/** Divider inset past the leading icon column, for rows that have one. */
+@Composable
+private fun RowDivider() {
+    HorizontalDivider(
+        color = Slate200,
+        modifier = Modifier.padding(start = 60.dp)
+    )
+}
+
+/** Full-bleed divider, for blocks with no leading icon to align to. */
+@Composable
+private fun FullDivider() {
+    HorizontalDivider(color = Slate200)
+}
+
+@Composable
+private fun DetailRow(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    supporting: String? = null,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = Slate500, modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.width(20.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Slate600,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                color = Slate900
+            )
+            if (supporting != null) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = supporting,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate400
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineFieldRow(
+    icon: ImageVector,
+    placeholder: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    singleLine: Boolean = true,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Slate500,
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(20.dp))
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Slate900),
+            cursorBrush = SolidColor(AccentIndigo),
+            singleLine = singleLine,
+            modifier = Modifier
+                .weight(1f)
+                .testTag(testTag),
+            decorationBox = { inner ->
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Slate400
+                    )
+                }
+                inner()
+            }
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    icon: ImageVector,
+    label: String,
+    supporting: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = Slate500, modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.width(20.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = Slate900
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = supporting,
+                style = MaterialTheme.typography.labelSmall,
+                color = Slate500
+            )
+        }
+        Spacer(modifier = Modifier.width(16.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = AccentIndigo
+            )
+        )
+    }
+}
+
+@Composable
+private fun LabelledBlock(
+    label: String,
+    supporting: String? = null,
+    content: @Composable () -> Unit
+) {
+    Column(modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = Slate600,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp)
+        )
+        if (supporting != null) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = supporting,
+                style = MaterialTheme.typography.labelSmall,
+                color = Slate500,
+                modifier = Modifier.padding(start = 20.dp, end = 20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        content()
+    }
+}
+
+@Composable
+private fun <T> ChipStrip(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    testTagPrefix: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        options.forEach { option ->
+            val isSelected = option == selected
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isSelected) AccentIndigo else Slate100)
+                    .border(
+                        width = 1.dp,
+                        color = if (isSelected) AccentIndigo else Slate200,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .clickable { onSelect(option) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("${testTagPrefix}_$option"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label(option),
+                    color = if (isSelected) Color.White else Slate600,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * What we actually know about the journey.
+ *
+ * Every branch here says something true: routed distance and duration when the router answered,
+ * an explicit "couldn't work it out" when it did not. It never falls back to a plausible-looking
+ * number, which is what the previous version did.
+ */
+@Composable
+private fun TravelSummary(
+    estimate: TravelEstimate?,
+    isResolving: Boolean,
+    travelMode: String,
+    originBlank: Boolean,
+    startMinutes: Int,
+    travelTimeMinutes: Int,
+    onModeChange: (String) -> Unit,
+    onTravelTimeChange: (Int) -> Unit
+) {
+    Column(modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)) {
+        Text(
+            text = "Getting there",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = Slate600,
+            modifier = Modifier.padding(horizontal = 20.dp)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        ChipStrip(
+            options = TravelTimeManager.TRAVEL_MODES.map { it.first },
+            selected = travelMode,
+            label = { key -> TravelTimeManager.TRAVEL_MODES.first { it.first == key }.second },
+            onSelect = onModeChange,
+            testTagPrefix = "chip_travel_mode"
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+
+        val routed = estimate as? TravelEstimate.Routed
+        val message: String = when {
+            originBlank -> "Add where you're coming from and I'll measure the route."
+            isResolving -> "Measuring the route…"
+            routed != null -> {
+                val departure = formatClockTime(startMinutes - routed.durationMinutes)
+                val basis = if (routed.durationIsMeasured) {
+                    "${routed.formattedDistance} by road."
+                } else {
+                    "${routed.formattedDistance} by road — the time is estimated from that " +
+                        "distance, not measured for ${getModeWord(travelMode)}."
+                }
+                "Leave by $departure · about ${formatDuration(routed.durationMinutes)}. $basis"
+            }
+            estimate is TravelEstimate.Unavailable -> estimate.reason
+            else -> "Add where you're coming from and I'll measure the route."
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (routed != null) AccentIndigoBg else Slate100)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (routed != null) AccentIndigo else Slate600,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.testTag("text_travel_summary")
+            )
+        }
+
+        if (routed != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = routed.destinationAddress,
+                style = MaterialTheme.typography.labelSmall,
+                color = Slate400,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+        }
+
+        // When the route could not be measured, the user still needs a way to reserve the time --
+        // otherwise refusing to guess would cost them the feature entirely.
+        if (routed == null && !isResolving && !originBlank) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Set it yourself",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = Slate600,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            ChipStrip(
+                options = listOf(0, 10, 15, 20, 30, 45, 60, 90),
+                selected = travelTimeMinutes,
+                label = { if (it == 0) "None" else formatDuration(it) },
+                onSelect = onTravelTimeChange,
+                testTagPrefix = "chip_travel_time"
+            )
+        }
+    }
+}
+
+private fun getModeWord(mode: String): String = when (mode.uppercase()) {
+    "WALKING" -> "walking"
+    "CYCLING" -> "cycling"
+    "TRANSIT" -> "transit"
+    else -> "driving"
+}
+
+private fun energyLabel(key: String): String = when (key) {
+    "HIGH_DEEP" -> "Deep focus"
+    "MEDIUM_COLLAB" -> "Collaborative"
+    "LOW_SHALLOW" -> "Light admin"
+    "EVENING_ROUTINE" -> "Wind-down"
+    else -> key
 }

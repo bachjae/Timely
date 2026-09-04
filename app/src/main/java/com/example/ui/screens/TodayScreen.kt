@@ -510,12 +510,12 @@ fun TodayScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 40.dp, horizontal = 20.dp),
+                            .padding(top = 20.dp, bottom = 168.dp, start = 20.dp, end = 20.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             TimmyMoodPortrait(
                                 mood = uiState.mascotMood,
@@ -534,8 +534,10 @@ fun TodayScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Slate500,
                                 textAlign = TextAlign.Center,
-                                // Kept clear of the floating add button, which was clipping it.
-                                modifier = Modifier.padding(horizontal = 40.dp)
+                                // Held inside the floating add button's left edge (56.dp of
+                                // button plus a 20.dp margin off the right of the screen), which
+                                // this line was otherwise running underneath.
+                                modifier = Modifier.padding(horizontal = 72.dp)
                             )
                         }
                     }

@@ -163,7 +163,13 @@ data class OnboardingDraft(
     val firstTaskDurationMinutes: Int = 60,
     val habitChoices: Map<String, HabitChoice> = HabitPresets.defaultChoices(),
     val isWorking: Boolean = false,
-    val calendarError: String = ""
+    val calendarError: String = "",
+    /** Device calendars the user has ticked to import. */
+    val selectedDeviceCalendarIds: Set<Long> = emptySet(),
+    /** True once the user has opened the "paste a link instead" path, which is the rarer case. */
+    val showLinkEntry: Boolean = false,
+    /** How many device calendars were actually connected, for the summary screen to report. */
+    val connectedCalendarCount: Int = 0
 ) {
     val notificationsRequested: Boolean get() = remindersEnabled || nudgesEnabled
     val selectedHabitCount: Int get() = habitChoices.values.count { it.selected }

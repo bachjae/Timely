@@ -16,7 +16,7 @@ class CalendarSyncWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        val repository = PlannerRepository(AppDatabase.getDatabase(applicationContext))
+        val repository = PlannerRepository(AppDatabase.getDatabase(applicationContext), applicationContext)
         if (!repository.getSettingsOnce().autoSyncCalendarsEnabled) return Result.success()
 
         val outcomes = repository.syncAllCalendars()

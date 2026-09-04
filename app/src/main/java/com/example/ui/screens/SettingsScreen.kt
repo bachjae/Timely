@@ -47,6 +47,14 @@ import com.example.ui.theme.OnLightNeutral
 import com.example.ui.viewmodel.NavigationTab
 import com.example.ui.viewmodel.PlannerUiState
 import com.example.ui.viewmodel.PlannerViewModel
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.ui.components.TimeWheelDialog
+import com.example.ui.components.formatClockTime
+import com.example.ui.theme.Slate50
 
 @Composable
 fun SettingsScreen(
@@ -55,6 +63,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
+    // Which edge of the working-hours window the time picker is open for, if any.
+    var editingWindowEdge by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = modifier
@@ -117,40 +127,25 @@ fun SettingsScreen(
         item {
             SettingsCard(icon = Icons.Filled.Schedule, title = "Working hours") {
                 Text(
-                    "Auto-Schedule only places blocks inside this window.",
+                    "Auto-Schedule only places blocks inside this window. Any time works — set " +
+                        "it to your actual hours, night shifts included.",
                     style = MaterialTheme.typography.bodySmall,
                     color = OnLightNeutral
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                Text(
-                    "Day starts · ${formatMinutes(settings.dayStartMinutes)}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = DarkCharcoal
+                SettingsTimeRow(
+                    label = "Day starts",
+                    value = formatClockTime(settings.dayStartMinutes),
+                    testTag = "settings_day_start",
+                    onClick = { editingWindowEdge = "start" }
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                ChoiceChipRow(
-                    options = listOf(360, 420, 480, 540),
-                    selected = settings.dayStartMinutes,
-                    label = { formatMinutes(it) },
-                    testTagPrefix = "chip_day_start",
-                    onSelect = { viewModel.setWorkdayWindow(it, settings.dayEndMinutes) }
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    "Day ends · ${formatMinutes(settings.dayEndMinutes)}",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = DarkCharcoal
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                ChoiceChipRow(
-                    options = listOf(1080, 1200, 1290, 1380),
-                    selected = settings.dayEndMinutes,
-                    label = { formatMinutes(it) },
-                    testTagPrefix = "chip_day_end",
-                    onSelect = { viewModel.setWorkdayWindow(settings.dayStartMinutes, it) }
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsTimeRow(
+                    label = "Day ends",
+                    value = formatClockTime(settings.dayEndMinutes),
+                    testTag = "settings_day_end",
+                    onClick = { editingWindowEdge = "end" }
                 )
             }
         }
@@ -179,7 +174,7 @@ fun SettingsScreen(
             SettingsCard(icon = Icons.Filled.NotificationsActive, title = "Notifications") {
                 SettingsSwitchRow(
                     title = "Allow notifications",
-                    subtitle = "Master switch for everything Timely posts. All on-device — nothing is sent anywhere.",
+                    subtitle = "Turns off everything Timely posts. All on-device — nothing is sent anywhere.",
                     checked = settings.notificationsEnabled,
                     onCheckedChange = { viewModel.setNotificationsEnabled(it) },
                     testTag = "switch_notifications"
@@ -307,10 +302,27 @@ fun SettingsScreen(
             }
         }
     }
+
+    if (editingWindowEdge != null) {
+        val isStart = editingWindowEdge == "start"
+        TimeWheelDialog(
+            title = if (isStart) "Day starts" else "Day ends",
+            initialMinutes = if (isStart) settings.dayStartMinutes else settings.dayEndMinutes,
+            onDismiss = { editingWindowEdge = null },
+            onConfirm = { minutes ->
+                if (isStart) {
+                    viewModel.setWorkdayWindow(minutes, settings.dayEndMinutes)
+                } else {
+                    viewModel.setWorkdayWindow(settings.dayStartMinutes, minutes)
+                }
+                editingWindowEdge = null
+            }
+        )
+    }
 }
 
 private fun calendarSummary(count: Int): String = when (count) {
-    0 -> "None yet — connect one with its .ics link. Works with any calendar app."
+    0 -> "None yet — pull in the calendars already on this phone, or add one by link."
     1 -> "1 calendar connected."
     else -> "$count calendars connected."
 }
@@ -321,6 +333,43 @@ private fun formatMinutes(minutes: Int): String {
     val amPm = if (hours24 >= 12) "PM" else "AM"
     val hours12 = if (hours24 % 12 == 0) 12 else hours24 % 12
     return if (mins == 0) "$hours12 $amPm" else String.format("%d:%02d %s", hours12, mins, amPm)
+}
+
+/**
+ * A tappable time row. Replaces the four fixed chips this screen used to offer for each edge of
+ * the working day, which could not express 7:30, a 5 AM start, or a shift that ends after
+ * midnight -- so anyone on those hours found the control simply would not take their answer.
+ */
+@Composable
+private fun SettingsTimeRow(
+    label: String,
+    value: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Slate50)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 16.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = OnLightNeutral,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+            color = DarkCharcoal
+        )
+    }
 }
 
 @Composable
@@ -372,8 +421,15 @@ private fun SettingsSwitchRow(
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = if (enabled) DarkCharcoal else OnLightNeutral
             )
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = OnLightNeutral)
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = OnLightNeutral
+            )
         }
+        // Keeps the wrapped subtitle off the switch, which it was running into.
+        Spacer(modifier = Modifier.width(20.dp))
         Switch(
             checked = checked && enabled,
             enabled = enabled,

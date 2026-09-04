@@ -122,9 +122,10 @@ private fun NavIconItem(
             .then(
                 if (isSelected) Modifier.background(AccentIndigo, RoundedCornerShape(100.dp)) else Modifier
             )
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        // The label was sitting on the icon and against the bottom of the pill at 2.dp.
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Icon(
             imageVector = icon,
@@ -157,9 +158,9 @@ private fun NavTimmyItem(
             .then(
                 if (isSelected) Modifier.background(AccentIndigo, RoundedCornerShape(100.dp)) else Modifier
             )
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(1.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         // No plate behind him: the full body needed one to read against the dark dock, but
         // a head crop carries its own silhouette and sits like the other icons.

@@ -18,6 +18,7 @@ import com.example.data.repository.SampleDataProvider
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.CsvExportManager
+import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.AccessoryCatalog
 import com.example.domain.gamification.GamificationEngine
@@ -473,11 +474,40 @@ class PlannerViewModel(
         }
     }
 
-    /** Re-fetches every connected feed and reconciles it against what's already on the schedule. */
+    /**
+     * Loads the calendars this phone already syncs. Safe to call before the permission is granted
+     * -- it simply finds nothing, and the UI keeps showing the "Allow" prompt.
+     */
+    fun hasDeviceCalendarPermission(): Boolean = repository.hasDeviceCalendarPermission()
+
+    fun scanDeviceCalendars() {
+        viewModelScope.launch {
+            val found = repository.listDeviceCalendars()
+            _uiState.update { it.copy(deviceCalendars = found, deviceCalendarsScanned = true) }
+        }
+    }
+
+    /** Imports one of the phone's own calendars. Read-only: Timely never writes back to it. */
+    fun connectDeviceCalendar(calendar: DeviceCalendarReader.DeviceCalendar) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true) }
+            val outcome = repository.connectDeviceCalendar(calendar)
+            _uiState.update { it.copy(isSyncing = false, lastSyncSummary = describe(listOf(outcome))) }
+            showSnackbar(
+                if (outcome.isSuccess) {
+                    "📅 ${outcome.label} added — ${outcome.added} event${plural(outcome.added)} imported."
+                } else {
+                    outcome.errorMessage ?: "Couldn't read that calendar."
+                }
+            )
+        }
+    }
+
+    /** Re-fetches every connected calendar and reconciles it against what's already on the schedule. */
     fun syncAllCalendars() {
         viewModelScope.launch {
             if (_uiState.value.calendarSubscriptions.isEmpty()) {
-                showSnackbar("No calendars connected yet — paste an .ics link to add one.")
+                showSnackbar("No calendars connected yet — add one from Settings.")
                 return@launch
             }
             _uiState.update { it.copy(isSyncing = true) }
@@ -535,7 +565,10 @@ class PlannerViewModel(
     fun onboardingNext() {
         val draft = _uiState.value.onboarding
         when (draft.step) {
-            OnboardingStep.CALENDAR -> if (draft.hasCalendarUrl) return connectOnboardingCalendar()
+            OnboardingStep.CALENDAR ->
+                if (draft.selectedDeviceCalendarIds.isNotEmpty() || draft.hasCalendarUrl) {
+                    return connectOnboardingCalendars()
+                }
             OnboardingStep.SUMMARY -> return finishOnboarding()
             else -> Unit
         }
@@ -558,11 +591,29 @@ class PlannerViewModel(
 
     fun setOnboardingCalendarUrl(url: String) = updateDraft { it.copy(calendarUrl = url, calendarError = "") }
 
+    /**
+     * Accepts any pair of times. The old version forced the end to be at least an hour after the
+     * start, which quietly rewrote the answer of anyone working nights, an early shift, or a
+     * split day -- so the picker appeared to ignore what they chose.
+     */
     fun setOnboardingHours(startMinutes: Int, endMinutes: Int) = updateDraft {
         it.copy(
-            dayStartMinutes = startMinutes.coerceIn(0, 1380),
-            dayEndMinutes = endMinutes.coerceIn(startMinutes + 60, 1440)
+            dayStartMinutes = startMinutes.coerceIn(0, 1439),
+            dayEndMinutes = endMinutes.coerceIn(0, 1439)
         )
+    }
+
+    fun toggleOnboardingDeviceCalendar(calendarId: Long) = updateDraft { draft ->
+        val next = if (calendarId in draft.selectedDeviceCalendarIds) {
+            draft.selectedDeviceCalendarIds - calendarId
+        } else {
+            draft.selectedDeviceCalendarIds + calendarId
+        }
+        draft.copy(selectedDeviceCalendarIds = next)
+    }
+
+    fun toggleOnboardingLinkEntry() = updateDraft {
+        it.copy(showLinkEntry = !it.showLinkEntry, calendarError = "")
     }
 
     fun setOnboardingReminders(enabled: Boolean) = updateDraft { it.copy(remindersEnabled = enabled) }
@@ -588,17 +639,48 @@ class PlannerViewModel(
         }
     }
 
-    /** Connects the pasted feed. Stays on the step when it fails so the link can be corrected. */
-    private fun connectOnboardingCalendar() {
+    /**
+     * Connects whatever the calendar step selected: the ticked device calendars, and the pasted
+     * feed if one was typed.
+     *
+     * A device calendar that fails is reported but does not hold up setup -- it is already on the
+     * phone and can be retried from Settings. A pasted link that fails does hold up the step, so
+     * the user can fix a typo while they still have it in front of them.
+     */
+    private fun connectOnboardingCalendars() {
         viewModelScope.launch {
             updateDraft { it.copy(isWorking = true, calendarError = "") }
-            val outcome = repository.connectCalendar(_uiState.value.onboarding.calendarUrl)
-            if (outcome.isSuccess) {
-                updateDraft { it.copy(isWorking = false, step = it.step.next(), calendarError = "") }
-            } else {
-                updateDraft {
-                    it.copy(isWorking = false, calendarError = outcome.errorMessage ?: "Couldn't reach that calendar.")
+            val draft = _uiState.value.onboarding
+
+            var connected = 0
+            val deviceCalendars = _uiState.value.deviceCalendars
+                .filter { it.id in draft.selectedDeviceCalendarIds }
+            for (calendar in deviceCalendars) {
+                if (repository.connectDeviceCalendar(calendar).isSuccess) connected++
+            }
+
+            if (draft.calendarUrl.isNotBlank()) {
+                val outcome = repository.connectCalendar(draft.calendarUrl)
+                if (!outcome.isSuccess) {
+                    updateDraft {
+                        it.copy(
+                            isWorking = false,
+                            connectedCalendarCount = connected,
+                            calendarError = outcome.errorMessage ?: "Couldn't reach that calendar."
+                        )
+                    }
+                    return@launch
                 }
+                connected++
+            }
+
+            updateDraft {
+                it.copy(
+                    isWorking = false,
+                    step = it.step.next(),
+                    calendarError = "",
+                    connectedCalendarCount = connected
+                )
             }
         }
     }
@@ -647,6 +729,16 @@ class PlannerViewModel(
                 }
             }
 
+            // Setup is real work -- it is where the schedule, the habits and the calendars come
+            // from -- so it pays like any other finished block. Skipping it does not, because
+            // nothing was set up.
+            if (!skipped) {
+                awardSeeds(
+                    ONBOARDING_SEED_REWARD,
+                    "🌻 +$ONBOARDING_SEED_REWARD seeds for getting Timmy set up. Go feed him."
+                )
+            }
+
             updateDraft { it.copy(isWorking = false) }
         }
     }
@@ -660,12 +752,17 @@ class PlannerViewModel(
 
     // --- Preferences (all persisted to the database, all change real behaviour) ---
 
+    /**
+     * Stores the working day exactly as chosen. The old clamp forced the end at least an hour
+     * after the start, which silently rewrote the window for anyone on a night shift or an early
+     * start -- the picker looked like it had ignored them.
+     */
     fun setWorkdayWindow(startMinutes: Int, endMinutes: Int) {
         viewModelScope.launch {
             repository.updateSettings {
                 it.copy(
-                    dayStartMinutes = startMinutes.coerceIn(0, 1380),
-                    dayEndMinutes = endMinutes.coerceIn(startMinutes + 60, 1440)
+                    dayStartMinutes = startMinutes.coerceIn(0, 1439),
+                    dayEndMinutes = endMinutes.coerceIn(0, 1439)
                 )
             }
         }
@@ -744,13 +841,16 @@ class PlannerViewModel(
 
     fun setSyncHubVisible(visible: Boolean) {
         _uiState.update { it.copy(isSyncHubOpen = visible) }
+        // Re-scan on open: the user may have granted the permission, or added an account to the
+        // phone, since the last time we looked.
+        if (visible) scanDeviceCalendars()
     }
 
     fun setAddHabitVisible(visible: Boolean) {
         _uiState.update { it.copy(isAddHabitDialogOpen = visible) }
     }
 
-    // --- Timmy the Butler: gamification actions ---
+    // --- Timmy: gamification actions ---
 
     fun setTimmyPageTab(tab: TimmyPageTab) {
         _uiState.update { it.copy(timmyPageTab = tab) }
@@ -860,6 +960,11 @@ class PlannerViewModel(
         val amPm = if (hours >= 12) "PM" else "AM"
         val displayHours = if (hours == 0) 12 else if (hours > 12) hours - 12 else hours
         return String.format("%d:%02d %s", displayHours, mins, amPm)
+    }
+
+    companion object {
+        /** Paid once, when setup is completed rather than skipped. */
+        const val ONBOARDING_SEED_REWARD = 5
     }
 }
 

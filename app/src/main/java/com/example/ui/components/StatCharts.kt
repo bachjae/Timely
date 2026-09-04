@@ -261,7 +261,11 @@ fun PlannedVsActualGauge(
                 color = DarkCharcoal
             )
             val delta = actualMinutes - plannedMinutes
-            val deltaText = if (delta >= 0) "+${delta}m over" else "${delta}m under"
+            val deltaText = when {
+                plannedMinutes == 0 && actualMinutes == 0 -> "Nothing logged yet"
+                delta >= 0 -> "+${delta}m over"
+                else -> "${delta}m under"
+            }
             Text(
                 text = deltaText,
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),

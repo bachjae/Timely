@@ -3,6 +3,7 @@ package com.example.data.remote
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 
+/** One search hit from OpenStreetMap Nominatim. */
 @JsonClass(generateAdapter = true)
 data class NominatimPlace(
     @Json(name = "place_id") val placeId: Long? = null,
@@ -13,31 +14,22 @@ data class NominatimPlace(
     val importance: Double? = null
 )
 
+/** OSRM's reply. [code] is "Ok" on success and names the problem otherwise ("NoRoute"). */
 @JsonClass(generateAdapter = true)
-data class GeocodingResponse(
-    val results: List<GeocodingResult> = emptyList(),
-    val status: String = "UNKNOWN",
-    @Json(name = "error_message") val errorMessage: String? = null
+data class OsrmRouteResponse(
+    val code: String = "",
+    val routes: List<OsrmRoute> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
-data class GeocodingResult(
-    @Json(name = "formatted_address") val formattedAddress: String = "",
-    val geometry: Geometry,
-    @Json(name = "place_id") val placeId: String? = null
+data class OsrmRoute(
+    /** Metres along the road network. */
+    val distance: Double = 0.0,
+    /** Seconds, from OSRM's speed model for the routing profile. */
+    val duration: Double = 0.0
 )
 
-@JsonClass(generateAdapter = true)
-data class Geometry(
-    val location: LatLngLiteral
-)
-
-@JsonClass(generateAdapter = true)
-data class LatLngLiteral(
-    val lat: Double,
-    val lng: Double
-)
-
+/** A place that was actually found on the map. */
 data class ResolvedLocation(
     val query: String,
     val formattedAddress: String,
@@ -46,3 +38,9 @@ data class ResolvedLocation(
     val isGeocoded: Boolean = true
 )
 
+/** A measured path along real roads between two [ResolvedLocation]s. */
+data class RoadRoute(
+    val distanceKm: Double,
+    /** How long OSRM's car profile says the drive takes. */
+    val drivingMinutes: Int
+)

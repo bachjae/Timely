@@ -64,6 +64,13 @@ import com.example.ui.theme.OnLimeContainer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import com.example.domain.engine.DeviceCalendarReader
+import com.example.ui.theme.AccentIndigo
+import com.example.ui.theme.Slate400
 
 /**
  * Connected-calendars hub. Timely talks to other calendar apps through their published iCalendar
@@ -73,9 +80,13 @@ import java.util.Locale
 @Composable
 fun SyncHubDialog(
     subscriptions: List<CalendarSubscriptionEntity>,
+    deviceCalendars: List<DeviceCalendarReader.DeviceCalendar>,
+    hasCalendarPermission: Boolean,
     isSyncing: Boolean,
     privacyMaskingEnabled: Boolean,
     autoSyncEnabled: Boolean,
+    onRequestCalendarPermission: () -> Unit,
+    onConnectDeviceCalendar: (DeviceCalendarReader.DeviceCalendar) -> Unit,
     onConnectCalendar: (String) -> Unit,
     onSyncAll: () -> Unit,
     onDisconnect: (Long) -> Unit,
@@ -85,6 +96,14 @@ fun SyncHubDialog(
     onDismiss: () -> Unit
 ) {
     var icsUrl by remember { mutableStateOf("") }
+    var showLinkEntry by remember { mutableStateOf(false) }
+
+    // Which of the phone's calendars are already pulled in, so the picker can say "Added"
+    // instead of offering to add them twice.
+    val connectedDeviceIds = subscriptions
+        .filter { it.sourceType == CalendarSubscriptionEntity.SOURCE_DEVICE }
+        .map { it.deviceCalendarId }
+        .toSet()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -159,34 +178,69 @@ fun SyncHubDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                // Add a feed -- works with Google / Outlook / Apple / Notion / anything that
-                // publishes an iCal link, with no sign-in.
+                // The fast path: calendars the phone already syncs. One permission, no link to
+                // find, nothing to sign into. Read-only -- Timely never writes to them.
+                DeviceCalendarSection(
+                    deviceCalendars = deviceCalendars,
+                    connectedIds = connectedDeviceIds,
+                    hasPermission = hasCalendarPermission,
+                    isSyncing = isSyncing,
+                    onRequestPermission = onRequestCalendarPermission,
+                    onConnect = onConnectDeviceCalendar
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // The link path stays for calendars the phone does not sync -- a shared team
+                // calendar, a fixture list -- but it is folded away, because finding an .ics
+                // address usually means going to a desktop first.
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { showLinkEntry = !showLinkEntry }
+                        .padding(vertical = 10.dp)
+                        .testTag("btn_toggle_link_entry"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Link,
+                        contentDescription = null,
+                        tint = AccentIndigo,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = "Add a calendar by link",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = AccentIndigo,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = if (showLinkEntry) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = AccentIndigo,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                if (showLinkEntry) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = LightNeutralCard),
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Filled.Link, contentDescription = null, tint = DarkCharcoal, modifier = Modifier.size(18.dp))
-                            Text(
-                                "Connect any calendar",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
-                                color = DarkCharcoal
-                            )
-                        }
                         Text(
-                            "Paste a public .ics link — Google's \"Secret address in iCal format\", Outlook's " +
-                                "\"Publish a calendar\" link, Apple Calendar's share link, and so on. No sign-in needed, " +
-                                "and Timely keeps it in sync from then on.",
-                            style = MaterialTheme.typography.labelSmall,
+                            "For calendars this phone doesn't already sync. Paste a public .ics " +
+                                "link — Google's \"Secret address in iCal format\", Outlook's " +
+                                "\"Publish a calendar\" link, Apple Calendar's share link. No " +
+                                "sign-in needed, and Timely keeps it in sync from then on.",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
+                            modifier = Modifier.padding(bottom = 14.dp)
                         )
                         OutlinedTextField(
                             value = icsUrl,
@@ -224,8 +278,9 @@ fun SyncHubDialog(
                         }
                     }
                 }
+                }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -257,6 +312,129 @@ fun SyncHubDialog(
     }
 }
 
+/**
+ * The calendars this phone already syncs.
+ *
+ * Adding one is a tap. The alternative -- and what this replaced as the primary path -- is asking
+ * someone to open their calendar's settings on a desktop, find its secret iCal address, and paste
+ * that in. Read-only throughout: nothing here writes to the phone's calendar.
+ */
+@Composable
+private fun DeviceCalendarSection(
+    deviceCalendars: List<DeviceCalendarReader.DeviceCalendar>,
+    connectedIds: Set<Long>,
+    hasPermission: Boolean,
+    isSyncing: Boolean,
+    onRequestPermission: () -> Unit,
+    onConnect: (DeviceCalendarReader.DeviceCalendar) -> Unit
+) {
+    Text(
+        text = "ON THIS PHONE",
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 1.4.sp
+        ),
+        color = Slate400,
+        modifier = Modifier.padding(bottom = 12.dp)
+    )
+
+    if (!hasPermission) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(LightNeutralCard)
+                .clickable(enabled = !isSyncing, onClick = onRequestPermission)
+                .padding(16.dp)
+                .testTag("btn_allow_device_calendars"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CalendarMonth,
+                contentDescription = null,
+                tint = AccentIndigo,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Use my phone's calendars",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    ),
+                    color = DarkCharcoal
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Google, Samsung, Outlook — whatever you're already signed into. " +
+                        "Timely only reads them.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
+    }
+
+    if (deviceCalendars.isEmpty()) {
+        Text(
+            text = "No calendars are synced to this phone yet. Add an account in your calendar " +
+                "app, or connect one by link below.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+
+    deviceCalendars.forEach { calendar ->
+        val alreadyConnected = calendar.id in connectedIds
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(LightNeutralCard)
+                .clickable(enabled = !alreadyConnected && !isSyncing) { onConnect(calendar) }
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .testTag("device_calendar_${calendar.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(calendar.colorArgb?.let { Color(it) } ?: AccentIndigo)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = calendar.displayName,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    ),
+                    color = DarkCharcoal
+                )
+                if (calendar.subtitle.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = calendar.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = if (alreadyConnected) "Added" else "Add",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = if (alreadyConnected) Slate400 else AccentIndigo
+            )
+        }
+    }
+}
+
 @Composable
 private fun EmptyCalendarsCard() {
     Card(
@@ -273,7 +451,8 @@ private fun EmptyCalendarsCard() {
         ) {
             Icon(Icons.Filled.EventBusy, contentDescription = null, tint = OnLightNeutral)
             Text(
-                "No calendars connected yet. Paste a feed link below and your real schedule will appear on the timeline.",
+                "No calendars connected yet. Pick one from this phone below and your real " +
+                    "schedule will appear on the timeline.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OnLightNeutral
             )
@@ -363,7 +542,7 @@ private fun SwitchRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 icon()
                 Text(
@@ -372,9 +551,15 @@ private fun SwitchRow(
                     color = DarkCharcoal
                 )
             }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+        // Keeps the wrapped subtitle off the switch, which it was running into.
+        Spacer(modifier = Modifier.width(20.dp))
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,

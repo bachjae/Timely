@@ -52,13 +52,22 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: PlannerViewModel by viewModels {
         val database = AppDatabase.getDatabase(applicationContext)
-        val repository = PlannerRepository(database)
+        val repository = PlannerRepository(database, applicationContext)
         PlannerViewModelFactory(application, repository)
     }
 
     private val requestNotificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* No-op either way -- TimmyMoodWorker checks the permission itself before posting. */ }
+
+    /**
+     * Read access to the phone's own calendars. On the way back we rescan regardless of the
+     * answer: granted means we can list them, denied means the list is empty and the setup step
+     * keeps offering the paste-a-link path instead.
+     */
+    private val requestCalendarPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { viewModel.scanDeviceCalendars() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,6 +87,9 @@ class MainActivity : ComponentActivity() {
                         if (Build.VERSION.SDK_INT >= 33) {
                             requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
+                    },
+                    onRequestCalendarPermission = {
+                        requestCalendarPermission.launch(Manifest.permission.READ_CALENDAR)
                     }
                 )
             }
@@ -94,7 +106,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AutoPlanRoot(
     viewModel: PlannerViewModel,
-    onRequestNotificationPermission: () -> Unit
+    onRequestNotificationPermission: () -> Unit,
+    onRequestCalendarPermission: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -107,15 +120,22 @@ fun AutoPlanRoot(
             !uiState.settings.onboardingCompleted -> OnboardingScreen(
                 uiState = uiState,
                 viewModel = viewModel,
-                onRequestNotificationPermission = onRequestNotificationPermission
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onRequestCalendarPermission = onRequestCalendarPermission
             )
-            else -> AutoPlanApp(viewModel = viewModel)
+            else -> AutoPlanApp(
+                viewModel = viewModel,
+                onRequestCalendarPermission = onRequestCalendarPermission
+            )
         }
     }
 }
 
 @Composable
-fun AutoPlanApp(viewModel: PlannerViewModel) {
+fun AutoPlanApp(
+    viewModel: PlannerViewModel,
+    onRequestCalendarPermission: () -> Unit
+) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -239,9 +259,13 @@ fun AutoPlanApp(viewModel: PlannerViewModel) {
         if (uiState.isSyncHubOpen) {
             SyncHubDialog(
                 subscriptions = uiState.calendarSubscriptions,
+                deviceCalendars = uiState.deviceCalendars,
+                hasCalendarPermission = viewModel.hasDeviceCalendarPermission(),
                 isSyncing = uiState.isSyncing,
                 privacyMaskingEnabled = uiState.settings.privacyMaskingEnabled,
                 autoSyncEnabled = uiState.settings.autoSyncCalendarsEnabled,
+                onRequestCalendarPermission = onRequestCalendarPermission,
+                onConnectDeviceCalendar = { viewModel.connectDeviceCalendar(it) },
                 onConnectCalendar = { url -> viewModel.connectCalendar(url) },
                 onSyncAll = { viewModel.syncAllCalendars() },
                 onDisconnect = { id -> viewModel.disconnectCalendar(id) },

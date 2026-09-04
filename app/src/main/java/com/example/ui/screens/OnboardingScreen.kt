@@ -78,24 +78,41 @@ import com.example.ui.theme.Slate600
 import com.example.ui.theme.Slate900
 import com.example.ui.viewmodel.PlannerUiState
 import com.example.ui.viewmodel.PlannerViewModel
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.example.domain.engine.DeviceCalendarReader
+import com.example.ui.components.TimeWheelDialog
+import com.example.ui.components.formatClockTime
 
 /**
  * First-run setup. Only the working-hours step is compulsory -- everything else can be skipped,
  * and the welcome screen's skip abandons the whole flow, so nobody is trapped behind a wizard
  * before they have seen the app.
  *
- * [onRequestNotificationPermission] is fired when the user leaves the notifications step having
- * asked for at least one kind of alert, so the OS prompt only ever appears after they said yes
- * in the app's own words.
+ * [onRequestNotificationPermission] and [onRequestCalendarPermission] are fired only after the
+ * user has said yes in the app's own words, so an OS dialog never arrives cold.
  */
 @Composable
 fun OnboardingScreen(
     uiState: PlannerUiState,
     viewModel: PlannerViewModel,
     onRequestNotificationPermission: () -> Unit,
+    onRequestCalendarPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val draft = uiState.onboarding
+
+    // Look for the phone's calendars as soon as setup opens. If permission was granted on a
+    // previous run this fills the picker before the user reaches that step.
+    LaunchedEffect(Unit) { viewModel.scanDeviceCalendars() }
 
     Column(
         modifier = modifier
@@ -122,7 +139,12 @@ fun OnboardingScreen(
                 item {
                     when (step) {
                         OnboardingStep.WELCOME -> WelcomeStep()
-                        OnboardingStep.CALENDAR -> CalendarStep(draft, viewModel)
+                        OnboardingStep.CALENDAR -> CalendarStep(
+                            draft = draft,
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            onRequestCalendarPermission = onRequestCalendarPermission
+                        )
                         OnboardingStep.HOURS -> HoursStep(draft, viewModel)
                         OnboardingStep.NOTIFICATIONS -> NotificationsStep(draft, viewModel)
                         OnboardingStep.FIRST_TASK -> FirstTaskStep(draft, viewModel)
@@ -275,15 +297,15 @@ private fun WelcomeStep() {
             modifier = Modifier.padding(top = 20.dp)
         )
         Text(
-            text = "Your butler for the day ahead.",
+            text = "Someone to keep an eye on your day.",
             style = MaterialTheme.typography.displayLarge.copy(fontSize = 28.sp, lineHeight = 34.sp),
             color = Slate900,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 10.dp)
         )
         Text(
-            text = "This is Timmy. He watches your schedule, flags collisions before they bite, " +
-                "and earns a seed every time you finish a block.",
+            text = "This is Timmy. He rides along with your schedule, speaks up before two " +
+                "things collide, and earns a seed every time you finish a block.",
             style = MaterialTheme.typography.bodyLarge,
             color = Slate600,
             textAlign = TextAlign.Center,
@@ -309,127 +331,333 @@ private fun WelcomeStep() {
 }
 
 @Composable
-private fun CalendarStep(draft: OnboardingDraft, viewModel: PlannerViewModel) {
+private fun CalendarStep(
+    draft: OnboardingDraft,
+    uiState: PlannerUiState,
+    viewModel: PlannerViewModel,
+    onRequestCalendarPermission: () -> Unit
+) {
+    val hasCalendars = uiState.deviceCalendars.isNotEmpty()
+
     StepColumn(
         title = "Bring your calendar in.",
-        body = "Paste the .ics link your calendar publishes. No sign-in, no account — and Timely " +
-            "keeps it in sync from then on."
-    ) {
-        OutlinedTextField(
-            value = draft.calendarUrl,
-            onValueChange = { viewModel.setOnboardingCalendarUrl(it) },
-            placeholder = { Text("https://calendar.google.com/.../basic.ics", fontSize = 13.sp) },
-            singleLine = true,
-            isError = draft.calendarError.isNotBlank(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 20.dp)
-                .testTag("onboarding_calendar_url"),
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = AccentIndigo)
-        )
-
-        if (draft.calendarError.isNotBlank()) {
-            Text(
-                text = draft.calendarError,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(top = 8.dp)
-            )
+        body = if (hasCalendars) {
+            "These are already on your phone. Pick the ones Timely should plan around — it only " +
+                "reads them, and never writes anything back."
+        } else {
+            "Timely can read the calendars your phone already syncs — Google, Samsung, Outlook, " +
+                "whatever you're signed into. No new account, nothing to look up."
         }
-
-        Text(
-            text = "WHERE TO FIND IT",
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp),
-            color = Slate400,
-            modifier = Modifier.padding(top = 22.dp, bottom = 4.dp)
-        )
-        listOf(
-            "Google Calendar" to "Settings → Secret address in iCal format",
-            "Outlook" to "Settings → Publish a calendar → ICS",
-            "Apple Calendar" to "Share Calendar → Public Calendar"
-        ).forEach { (name, path) ->
+    ) {
+        if (hasCalendars) {
+            Spacer(modifier = Modifier.height(20.dp))
+            uiState.deviceCalendars.forEach { calendar ->
+                DeviceCalendarRow(
+                    calendar = calendar,
+                    selected = calendar.id in draft.selectedDeviceCalendarIds,
+                    onToggle = { viewModel.toggleOnboardingDeviceCalendar(calendar.id) }
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+        } else {
+            Spacer(modifier = Modifier.height(24.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White)
+                    .clickable { onRequestCalendarPermission() }
+                    .padding(18.dp)
+                    .testTag("onboarding_allow_calendars"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(top = 7.dp)
-                        .size(6.dp)
+                        .size(42.dp)
                         .clip(CircleShape)
-                        .background(AccentIndigoBorder)
+                        .background(AccentIndigoBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CalendarMonth,
+                        contentDescription = null,
+                        tint = AccentIndigo,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Use my phone's calendars",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Slate900
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (uiState.deviceCalendarsScanned) {
+                            "Tap to allow read access"
+                        } else {
+                            "Checking…"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Slate500
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = Slate400,
+                    modifier = Modifier.size(18.dp)
                 )
+            }
+        }
+
+        // The link path still exists for calendars the phone does not sync -- a shared team
+        // calendar, a fixture list -- but it is no longer what a first-time user is confronted
+        // with, because finding an .ics address usually means going to a desktop.
+        Spacer(modifier = Modifier.height(18.dp))
+        Text(
+            text = if (draft.showLinkEntry) "Calendar link" else "Add a link instead",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = AccentIndigo,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { viewModel.toggleOnboardingLinkEntry() }
+                .padding(vertical = 8.dp)
+                .testTag("onboarding_toggle_link_entry")
+        )
+
+        if (draft.showLinkEntry) {
+            OutlinedTextField(
+                value = draft.calendarUrl,
+                onValueChange = { viewModel.setOnboardingCalendarUrl(it) },
+                placeholder = { Text("https://…/basic.ics", fontSize = 13.sp) },
+                singleLine = true,
+                isError = draft.calendarError.isNotBlank(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp)
+                    .testTag("onboarding_calendar_url"),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = AccentIndigo)
+            )
+
+            if (draft.calendarError.isNotBlank()) {
                 Text(
-                    text = "$name — $path",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Slate600
+                    text = draft.calendarError,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 10.dp)
                 )
+            }
+
+            Text(
+                text = "WHERE TO FIND IT",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.5.sp
+                ),
+                color = Slate400,
+                modifier = Modifier.padding(top = 22.dp, bottom = 6.dp)
+            )
+            listOf(
+                "Google Calendar" to "Settings → Secret address in iCal format",
+                "Outlook" to "Settings → Publish a calendar → ICS",
+                "Apple Calendar" to "Share Calendar → Public Calendar"
+            ).forEach { (name, path) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 7.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(AccentIndigoBorder)
+                    )
+                    Text(
+                        text = "$name — $path",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Slate600
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
+private fun DeviceCalendarRow(
+    calendar: DeviceCalendarReader.DeviceCalendar,
+    selected: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) AccentIndigoBg else Color.White)
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 15.dp)
+            .testTag("onboarding_device_calendar_${calendar.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(12.dp)
+                .clip(CircleShape)
+                .background(calendar.colorArgb?.let { Color(it) } ?: AccentIndigo)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = calendar.displayName,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = Slate900
+            )
+            if (calendar.subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = calendar.subtitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Slate500
+                )
+            }
+        }
+        Icon(
+            imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.Circle,
+            contentDescription = null,
+            tint = if (selected) AccentIndigo else Slate300,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+@Composable
 private fun HoursStep(draft: OnboardingDraft, viewModel: PlannerViewModel) {
+    var editing by remember { mutableStateOf<String?>(null) }
+
     StepColumn(
         title = "When is your day?",
-        body = "Auto-Schedule only places blocks inside this window. You can move it later in Settings."
+        body = "Auto-Schedule only places blocks inside this window. Any time works — set it to " +
+            "your actual hours, night shifts included."
     ) {
-        Text(
-            text = "Day starts · ${formatMinutes(draft.dayStartMinutes)}",
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-            color = Slate900,
-            modifier = Modifier.padding(top = 24.dp, bottom = 8.dp)
+        Spacer(modifier = Modifier.height(24.dp))
+
+        TimeWindowRow(
+            label = "Day starts",
+            value = formatClockTime(draft.dayStartMinutes),
+            testTag = "onboarding_start_time",
+            onClick = { editing = "start" }
         )
-        OnboardingChipRow(
-            options = listOf(360, 420, 480, 540),
-            selected = draft.dayStartMinutes,
-            label = { formatMinutes(it) },
-            testTagPrefix = "onboarding_start",
-            onSelect = { viewModel.setOnboardingHours(it, draft.dayEndMinutes) }
+        Spacer(modifier = Modifier.height(12.dp))
+        TimeWindowRow(
+            label = "Day ends",
+            value = formatClockTime(draft.dayEndMinutes),
+            testTag = "onboarding_end_time",
+            onClick = { editing = "end" }
         )
 
-        Text(
-            text = "Day ends · ${formatMinutes(draft.dayEndMinutes)}",
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-            color = Slate900,
-            modifier = Modifier.padding(top = 22.dp, bottom = 8.dp)
-        )
-        OnboardingChipRow(
-            options = listOf(1080, 1200, 1290, 1380),
-            selected = draft.dayEndMinutes,
-            label = { formatMinutes(it) },
-            testTagPrefix = "onboarding_end",
-            onSelect = { viewModel.setOnboardingHours(draft.dayStartMinutes, it) }
-        )
+        // A window that ends before it starts is a night shift, not a mistake, so it is measured
+        // by wrapping past midnight rather than rejected.
+        val spanMinutes = if (draft.dayEndMinutes > draft.dayStartMinutes) {
+            draft.dayEndMinutes - draft.dayStartMinutes
+        } else {
+            (1440 - draft.dayStartMinutes) + draft.dayEndMinutes
+        }
+        val spanHours = spanMinutes / 60
+        val overnight = draft.dayEndMinutes <= draft.dayStartMinutes
 
-        val spanHours = (draft.dayEndMinutes - draft.dayStartMinutes) / 60
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 24.dp)
+                .padding(top = 26.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color.White)
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(11.dp)
+            horizontalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             Image(
-                painter = painterResource(id = TimmyArt.forMood(com.example.domain.gamification.HamsterMood.WORKING)),
+                painter = painterResource(
+                    id = TimmyArt.forMood(com.example.domain.gamification.HamsterMood.WORKING)
+                ),
                 contentDescription = null,
                 modifier = Modifier.size(34.dp)
             )
             Text(
-                text = if (spanHours >= 14) {
-                    "\"That's a $spanHours-hour runway. Generous — I'll still keep your evenings " +
-                        "out of the deep work pile.\""
-                } else {
-                    "\"A $spanHours-hour runway. Tight and honest. I'll protect it.\""
+                text = when {
+                    overnight ->
+                        "\"An overnight $spanHours-hour window. Noted — I'll plan across midnight " +
+                            "rather than stopping at it.\""
+                    spanHours >= 14 ->
+                        "\"That's a $spanHours-hour runway. Generous — I'll still keep your " +
+                            "evenings out of the deep work pile.\""
+                    else ->
+                        "\"A $spanHours-hour runway. Tight and honest. I'll protect it.\""
                 },
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = Slate600
             )
         }
+    }
+
+    if (editing != null) {
+        val isStart = editing == "start"
+        TimeWheelDialog(
+            title = if (isStart) "Day starts" else "Day ends",
+            initialMinutes = if (isStart) draft.dayStartMinutes else draft.dayEndMinutes,
+            onDismiss = { editing = null },
+            onConfirm = { minutes ->
+                if (isStart) {
+                    viewModel.setOnboardingHours(minutes, draft.dayEndMinutes)
+                } else {
+                    viewModel.setOnboardingHours(draft.dayStartMinutes, minutes)
+                }
+                editing = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun TimeWindowRow(
+    label: String,
+    value: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 18.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Schedule,
+            contentDescription = null,
+            tint = Slate500,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = Slate600,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+            color = Slate900
+        )
     }
 }
 
@@ -655,16 +883,36 @@ private fun SummaryStep(draft: OnboardingDraft) {
             modifier = Modifier.padding(top = 14.dp)
         )
         Text(
-            text = if (draft.hasCalendarUrl) {
-                "Your calendar is syncing in. Timmy will lay tomorrow out and tell you if anything collides."
+            text = if (draft.connectedCalendarCount > 0) {
+                "Your calendar is syncing in. Timmy will lay tomorrow out and tell you if " +
+                    "anything collides."
             } else {
-                "Timmy will lay tomorrow out from what you add. You can connect a calendar any time from Settings."
+                "Timmy will lay tomorrow out from what you add. You can connect a calendar any " +
+                    "time from Settings."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = Slate600,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 10.dp)
+            modifier = Modifier.padding(top = 12.dp)
         )
+
+        Row(
+            modifier = Modifier
+                .padding(top = 18.dp)
+                .clip(RoundedCornerShape(100.dp))
+                .background(AccentIndigoBg)
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("🌻", fontSize = 15.sp)
+            Text(
+                text = "+${PlannerViewModel.ONBOARDING_SEED_REWARD} seeds for setting me up",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = AccentIndigo,
+                modifier = Modifier.testTag("onboarding_seed_reward")
+            )
+        }
 
         Column(
             modifier = Modifier
@@ -675,10 +923,18 @@ private fun SummaryStep(draft: OnboardingDraft) {
                 .padding(horizontal = 16.dp)
         ) {
             val weeklyHours = HabitPresets.weeklyMinutes(draft.habitChoices) / 60
-            SummaryRow("Calendar", if (draft.hasCalendarUrl) "Connected" else "Not connected", draft.hasCalendarUrl)
+            SummaryRow(
+                "Calendars",
+                when (draft.connectedCalendarCount) {
+                    0 -> "Not connected"
+                    1 -> "1 connected"
+                    else -> "${draft.connectedCalendarCount} connected"
+                },
+                draft.connectedCalendarCount > 0
+            )
             SummaryRow(
                 "Your day",
-                "${formatMinutes(draft.dayStartMinutes)} – ${formatMinutes(draft.dayEndMinutes)}",
+                "${formatClockTime(draft.dayStartMinutes)} – ${formatClockTime(draft.dayEndMinutes)}",
                 true
             )
             SummaryRow(

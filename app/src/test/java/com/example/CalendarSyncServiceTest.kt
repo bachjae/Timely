@@ -250,6 +250,12 @@ class CalendarSyncServiceTest {
         override suspend fun findByUrl(url: String): CalendarSubscriptionEntity? =
             rows.values.find { it.url == url }
 
+        override suspend fun findByDeviceCalendarId(deviceCalendarId: Long): CalendarSubscriptionEntity? =
+            rows.values.find {
+                it.sourceType == CalendarSubscriptionEntity.SOURCE_DEVICE &&
+                    it.deviceCalendarId == deviceCalendarId
+            }
+
         override suspend fun upsert(subscription: CalendarSubscriptionEntity): Long {
             val id = if (subscription.id == 0L) nextId++ else subscription.id
             rows[id] = subscription.copy(id = id)
