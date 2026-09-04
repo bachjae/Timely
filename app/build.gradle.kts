@@ -9,6 +9,12 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+/**
+ * Optional local debug keystore. Present on a machine that has one, absent on a fresh clone and
+ * on CI; the debug signing config adapts rather than failing the build.
+ */
+val repoDebugKeystore = rootProject.file("debug.keystore")
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -31,11 +37,21 @@ android {
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    // A checked-out-fresh clone has no debug.keystore -- the file is gitignored, since it is a
+    // local convenience rather than something the project ships. Declaring the config
+    // unconditionally made `validateSigningDebug` fail on any machine that had not built before,
+    // CI included, so the release workflow could never produce an APK.
+    //
+    // When the file is there it is used, which keeps a developer's successive debug builds
+    // signed by the same key so they install over each other. When it is not, the debug variant
+    // falls back to AGP's own auto-generated debug key below.
+    if (repoDebugKeystore.exists()) {
+      create("debugConfig") {
+        storeFile = repoDebugKeystore
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
     }
   }
 
@@ -46,7 +62,13 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
-    debug { signingConfig = signingConfigs.getByName("debugConfig") }
+    debug {
+      // "debug" is the signing config AGP always provides, backed by the standard
+      // ~/.android/debug.keystore it generates on demand.
+      signingConfig = signingConfigs.getByName(
+        if (repoDebugKeystore.exists()) "debugConfig" else "debug"
+      )
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
