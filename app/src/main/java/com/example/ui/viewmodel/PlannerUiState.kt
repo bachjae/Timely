@@ -6,6 +6,7 @@ import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.MascotProfileEntity
+import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.engine.FocusAudioSynthesizer
@@ -49,6 +50,8 @@ data class PlannerUiState(
     val deviceCalendars: List<DeviceCalendarReader.DeviceCalendar> = emptyList(),
     /** True once we have actually looked, so an empty list can mean "none" rather than "not yet". */
     val deviceCalendarsScanned: Boolean = false,
+    /** Places the user has named -- Home, Work, the gym -- offered wherever a location is asked for. */
+    val savedPlaces: List<SavedPlaceEntity> = emptyList(),
 
     // First-run setup
     val onboarding: OnboardingDraft = OnboardingDraft(),

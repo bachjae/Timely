@@ -2,6 +2,7 @@ package com.example.domain.engine
 
 import com.example.data.local.HabitEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.schedule.WeeklyHours
 import kotlin.math.max
 
 object AutoSchedulerEngine {
@@ -35,12 +36,17 @@ object AutoSchedulerEngine {
      * mistake -- someone working 10 PM to 6 AM is entitled to say so. It is scanned as two
      * stretches of the same calendar day, evening and early morning, so the times that come back
      * are real clock times rather than minute counts past 1440.
+     *
+     * @param earliestStart the first minute that may be offered. Time that has already passed is
+     *   not free time: with this at 0 the scheduler would happily re-place a missed 07:00 workout
+     *   at 07:00 again at lunchtime, which is not a plan, it is a record of a failure.
      */
     fun findAvailableSlots(
         existingTasks: List<TaskBlockEntity>,
         dayStartMinutes: Int = 480, // 8:00 AM
         dayEndMinutes: Int = 1290,  // 9:30 PM
-        bufferPaddingMinutes: Int = 10
+        bufferPaddingMinutes: Int = 10,
+        earliestStart: Int = 0
     ): List<TimeSlot> {
         val windows = if (dayEndMinutes > dayStartMinutes) {
             listOf(dayStartMinutes to dayEndMinutes)
@@ -48,9 +54,15 @@ object AutoSchedulerEngine {
             listOf(dayStartMinutes to 1440, 0 to dayEndMinutes)
         }
 
+        val floor = earliestStart.coerceIn(0, MINUTES_PER_DAY)
         return windows
             .flatMap { (windowStart, windowEnd) ->
                 slotsWithin(existingTasks, windowStart, windowEnd, bufferPaddingMinutes)
+            }
+            // Trimmed rather than dropped: an hour that is half gone still has half an hour in it.
+            .mapNotNull { slot ->
+                val trimmedStart = max(slot.start, floor)
+                if (trimmedStart >= slot.end) null else TimeSlot(trimmedStart, slot.end)
             }
             .filter { it.duration >= MIN_USEFUL_GAP_MINUTES }
     }
@@ -113,8 +125,15 @@ object AutoSchedulerEngine {
     }
 
     /**
-     * Circadian-aware auto scheduler: Takes backlog items and schedules them into the best open slots
-     * according to energy level, preference, buffers, and habit windows.
+     * Circadian-aware auto scheduler: places whatever is flexible into the best open slots, around
+     * everything the user has said should not move.
+     *
+     * @param earliestStartMinutes the first minute a block may be placed at. Callers pass the
+     *   current time when scheduling *today*, so a missed morning workout is re-placed this
+     *   evening rather than back into an hour that has already gone. Left at 0 for any other day,
+     *   where the whole window is genuinely available.
+     * @param dayOff when true, work blocks are left where they are and only personal ones are
+     *   placed -- a day off should still fit the gym in, without filling up with work.
      */
     fun autoScheduleDay(
         dateString: String,
@@ -123,13 +142,25 @@ object AutoSchedulerEngine {
         habits: List<HabitEntity> = emptyList(),
         allowSplitting: Boolean = true,
         dayStartMinutes: Int = 480,
-        dayEndMinutes: Int = 1290
+        dayEndMinutes: Int = 1290,
+        earliestStartMinutes: Int = 0,
+        dayOff: Boolean = false
     ): List<TaskBlockEntity> {
-        // Keep pinned and hard-locked meetings as anchors
-        val fixedTasks = currentScheduled.filter { it.isPinned || it.isMeeting }
-        val flexibleTasks = (currentScheduled.filter { !it.isPinned && !it.isMeeting } + backlogTasks)
+        // What Auto-Schedule is not allowed to move. Pinning and meetings were already honoured;
+        // "show as busy" (the padlock on a card) and a finished block were not, so a block the user
+        // had deliberately locked was picked up and re-placed, and this morning's completed work
+        // was shuffled into the afternoon as though it had not happened yet.
+        val fixedTasks = currentScheduled.filter { it.isImmovable(dayOff) }
+        // A day off turns work away at the door, whether it was already on the day or waiting in
+        // the backlog. Checking only the day's existing blocks let Auto-Schedule pull work off the
+        // backlog onto a Saturday, which is exactly what marking it off is meant to prevent.
+        val (deferredWork, schedulable) = (currentScheduled.filterNot { it.isImmovable(dayOff) } + backlogTasks)
+            .partition { dayOff && WeeklyHours.isWorkCategory(it.category) }
+        val flexibleTasks = schedulable
             .sortedWith(
-                compareByDescending<TaskBlockEntity> { it.isDefensiveLocked }
+                // A block the user timed themselves keeps priority over one they asked Timely to
+                // place, so choosing a time still means something.
+                compareByDescending<TaskBlockEntity> { it.hasFixedTime && !it.isBacklog }
                     .thenByDescending { it.energyLevel == "HIGH_DEEP" }
                     .thenByDescending { it.durationMinutes }
             )
@@ -137,10 +168,11 @@ object AutoSchedulerEngine {
         val scheduledResult = fixedTasks.toMutableList()
 
         for (task in flexibleTasks) {
-            val openSlots = findAvailableSlots(scheduledResult, dayStartMinutes, dayEndMinutes)
-            
             // Check if task needs splitting
             if (allowSplitting && task.durationMinutes > 120) {
+                val openSlots = findAvailableSlots(
+                    scheduledResult, dayStartMinutes, dayEndMinutes, earliestStart = earliestStartMinutes
+                )
                 val maxGap = openSlots.maxOfOrNull { it.duration } ?: 0
                 if (maxGap < task.durationMinutes && maxGap >= 60) {
                     val part1Duration = (maxGap - 10).coerceAtLeast(MIN_BLOCK_MINUTES)
@@ -169,8 +201,8 @@ object AutoSchedulerEngine {
                         isBacklog = false
                     )
 
-                    scheduleSingleTask(part1, scheduledResult, dayStartMinutes, dayEndMinutes)
-                    scheduleSingleTask(part2, scheduledResult, dayStartMinutes, dayEndMinutes)
+                    scheduleSingleTask(part1, scheduledResult, dayStartMinutes, dayEndMinutes, earliestStartMinutes)
+                    scheduleSingleTask(part2, scheduledResult, dayStartMinutes, dayEndMinutes, earliestStartMinutes)
                     continue
                 }
             }
@@ -182,41 +214,53 @@ object AutoSchedulerEngine {
                 task.copy(isBacklog = false, dateString = dateString),
                 scheduledResult,
                 dayStartMinutes,
-                dayEndMinutes
+                dayEndMinutes,
+                earliestStartMinutes
             )
         }
 
         // Auto-schedule habits if not already placed
         for (habit in habits) {
-            // Matched exactly: `contains` meant a habit called "Read" counted itself as already
-            // scheduled because the day held an unrelated block called "Read the spec".
-            val alreadyScheduled = scheduledResult.any {
-                it.title.trim().equals(habit.title.trim(), ignoreCase = true)
-            }
-            if (!alreadyScheduled) {
-                val habitSlot = findSlotForHabit(habit, scheduledResult, dayStartMinutes, dayEndMinutes)
-                if (habitSlot != null) {
-                    scheduledResult.add(
-                        TaskBlockEntity(
-                            title = habit.title,
-                            category = habit.category,
-                            dateString = dateString,
-                            startTimeMinutes = habitSlot.start,
-                            durationMinutes = habit.targetDurationMinutes,
-                            energyLevel = "EVENING_ROUTINE",
-                            timeOfDayPreference = "EVENING",
-                            isDefensiveLocked = false,
-                            bufferMinutes = 5
-                        )
-                    )
-                }
-            }
+            // Matched by activity, not by string. Exact title equality meant a "Workout" habit did
+            // not recognise the "Gym" block already on the day, so the scheduler added a second
+            // exercise session on top of the one the user's calendar had already supplied.
+            if (ActivityMatcher.dayAlreadyCovers(scheduledResult, habit.title)) continue
+
+            val habitSlot = findSlotForHabit(
+                habit, scheduledResult, dayStartMinutes, dayEndMinutes, earliestStartMinutes
+            ) ?: continue
+            scheduledResult.add(
+                TaskBlockEntity(
+                    title = habit.title,
+                    category = habit.category,
+                    dateString = dateString,
+                    startTimeMinutes = habitSlot.start,
+                    durationMinutes = habit.targetDurationMinutes,
+                    energyLevel = "EVENING_ROUTINE",
+                    timeOfDayPreference = "EVENING",
+                    isDefensiveLocked = false,
+                    bufferMinutes = 5
+                )
+            )
         }
 
         // Apply automatic travel time buffer calculation & schedule insertion for consecutive location shifts
         val withBuffers = insertTravelBuffers(scheduledResult)
-        return withBuffers.sortedBy { it.startTimeMinutes }
+        val parked = deferredWork.map { it.copy(isBacklog = true) }
+        return (withBuffers + parked).sortedBy { it.startTimeMinutes }
     }
+
+    /**
+     * Whether Auto-Schedule must leave a block exactly where it is.
+     *
+     * Four separate promises the app makes, all of which used to be broken by a single press:
+     * a pin, a hard lock ("show as busy"), an imported meeting, and work that is already done.
+     * On a day off, work blocks are immovable too -- they are not what Auto-Schedule is there to
+     * arrange, so it leaves them alone rather than reflowing a day that is not a working one.
+     */
+    private fun TaskBlockEntity.isImmovable(dayOff: Boolean): Boolean =
+        isPinned || isMeeting || isDefensiveLocked || isCompleted ||
+            (dayOff && WeeklyHours.isWorkCategory(category))
 
     /**
      * Spaces the day's blocks so the journeys between them physically fit.
@@ -283,10 +327,16 @@ object AutoSchedulerEngine {
         task: TaskBlockEntity,
         scheduledList: MutableList<TaskBlockEntity>,
         dayStartMinutes: Int,
-        dayEndMinutes: Int
+        dayEndMinutes: Int,
+        earliestStartMinutes: Int = 0
     ) {
-        val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes)
-        val circadianTarget = when (task.energyLevel) {
+        val openSlots = findAvailableSlots(
+            scheduledList, dayStartMinutes, dayEndMinutes, earliestStart = earliestStartMinutes
+        )
+        // A time the user chose is the target; the circadian ideal is only a guess at one for a
+        // block that has no time yet. Ignoring this meant Auto-Schedule dragged every deep-work
+        // block to 09:00 whether or not the user had deliberately put it somewhere else.
+        val circadianTarget = if (task.hasFixedTime) task.startTimeMinutes else when (task.energyLevel) {
             "HIGH_DEEP" -> 540 // 9:00 AM (Morning deep focus window)
             "MEDIUM_COLLAB" -> 780 // 1:00 PM (Mid-day collaborative)
             "LOW_SHALLOW" -> 960 // 4:00 PM (Afternoon admin)
@@ -340,10 +390,13 @@ object AutoSchedulerEngine {
         habit: HabitEntity,
         scheduledList: List<TaskBlockEntity>,
         dayStartMinutes: Int,
-        dayEndMinutes: Int
+        dayEndMinutes: Int,
+        earliestStartMinutes: Int = 0
     ): TimeSlot? {
         val target = habit.targetDurationMinutes.coerceAtLeast(MIN_BLOCK_MINUTES)
-        val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes)
+        val openSlots = findAvailableSlots(
+            scheduledList, dayStartMinutes, dayEndMinutes, earliestStart = earliestStartMinutes
+        )
         for (slot in openSlots) {
             val overlapStart = max(slot.start, habit.preferredWindowStart)
             val overlapEnd = kotlin.math.min(slot.end, habit.preferredWindowEnd)

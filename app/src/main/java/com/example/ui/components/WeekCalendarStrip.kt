@@ -16,8 +16,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Card
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,25 +56,37 @@ fun WeekCalendarStrip(
     completedDates: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
-    val calendar = Calendar.getInstance()
-    calendar.firstDayOfWeek = Calendar.MONDAY
-    calendar.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-
-    val todayCalendar = Calendar.getInstance()
     val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    val todayString = sdfDate.format(todayCalendar.time)
+    val todayString = sdfDate.format(Calendar.getInstance().time)
 
-    val daysOfWeek = mutableListOf<DayInfo>()
-    val sdfDayName = SimpleDateFormat("EEE", Locale.getDefault()) // Mon, Tue, Wed...
-    val sdfDayNum = SimpleDateFormat("d", Locale.getDefault())
+    // The week containing the *selected* date, not always the current one.
+    //
+    // This was pinned to today's week, so there was no way to reach last Thursday or next Monday
+    // at all: tapping around the strip could only ever land inside these seven days. Anchoring on
+    // the selection, with arrows to step a week either way, makes the whole calendar reachable.
+    val daysOfWeek = remember(selectedDate) {
+        val cursor = Calendar.getInstance().apply {
+            firstDayOfWeek = Calendar.MONDAY
+            time = runCatching { sdfDate.parse(selectedDate) }.getOrNull() ?: time
+            set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+        }
+        val sdfDayName = SimpleDateFormat("EEE", Locale.getDefault()) // Mon, Tue, Wed...
+        val sdfDayNum = SimpleDateFormat("d", Locale.getDefault())
+        (0 until 7).map {
+            val dateObj = cursor.time
+            val dateStr = sdfDate.format(dateObj)
+            val info = DayInfo(dateStr, sdfDayName.format(dateObj), sdfDayNum.format(dateObj), dateStr == todayString)
+            cursor.add(Calendar.DAY_OF_YEAR, 1)
+            info
+        }
+    }
 
-    for (i in 0 until 7) {
-        val dateObj = calendar.time
-        val dateStr = sdfDate.format(dateObj)
-        val dayName = sdfDayName.format(dateObj)
-        val dayNum = sdfDayNum.format(dateObj)
-        daysOfWeek.add(DayInfo(dateStr, dayName, dayNum, dateStr == todayString))
-        calendar.add(Calendar.DAY_OF_YEAR, 1)
+    val shiftWeek: (Int) -> Unit = { weeks ->
+        val cursor = Calendar.getInstance().apply {
+            time = runCatching { sdfDate.parse(selectedDate) }.getOrNull() ?: time
+            add(Calendar.DAY_OF_YEAR, weeks * 7)
+        }
+        onDateSelected(sdfDate.format(cursor.time))
     }
 
     Card(
@@ -83,10 +102,24 @@ fun WeekCalendarStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 2.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(
+                onClick = { shiftWeek(-1) },
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("btn_week_previous")
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Previous week",
+                    tint = Slate500,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
             daysOfWeek.forEach { day ->
                 val isSelected = day.dateString == selectedDate
                 val isCompleted = completedDates.contains(day.dateString)
@@ -115,7 +148,7 @@ fun WeekCalendarStrip(
                             interactionSource = interactionSource,
                             indication = null
                         ) { onDateSelected(day.dateString) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
                         .testTag("day_selector_${day.dateString}"),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
@@ -163,6 +196,20 @@ fun WeekCalendarStrip(
                             )
                     )
                 }
+            }
+
+            IconButton(
+                onClick = { shiftWeek(1) },
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("btn_week_next")
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Next week",
+                    tint = Slate500,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

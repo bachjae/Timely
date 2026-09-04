@@ -44,6 +44,8 @@ class CalendarSyncService(
         val added: Int = 0,
         val updated: Int = 0,
         val removed: Int = 0,
+        /** Events skipped because another connected calendar already had the same meeting. */
+        val suppressedDuplicates: Int = 0,
         val errorMessage: String? = null
     ) {
         val isSuccess: Boolean get() = errorMessage == null
@@ -158,14 +160,29 @@ class CalendarSyncService(
         // A feed can legitimately repeat a UID (recurrence overrides); the date keeps them distinct.
         val seenUids = mutableSetOf<String>()
 
+        // What the *other* connected calendars already put on the schedule.
+        //
+        // UID matching only ever protected one feed from itself. Connect a personal and a work
+        // calendar that both carry the same shared meeting and it arrives under two different
+        // UIDs, so the schedule showed it twice with no way to tell which copy to delete. Anything
+        // the user created or edited by hand is excluded: their own block is not a duplicate to be
+        // suppressed, and the imported copy losing to it is the right way round.
+        val fromOtherCalendars = taskDao.getImportedTasksExcludingSubscription(subscription.id)
+
         var added = 0
         var updated = 0
+        var suppressed = 0
         val toWrite = mutableListOf<TaskBlockEntity>()
 
         for (event in incoming) {
             seenUids += event.externalUid
             val previous = existingByUid[event.externalUid]
             if (previous == null) {
+                // First sighting of this event -- but possibly not of this *meeting*.
+                if (fromOtherCalendars.any { ActivityMatcher.isDuplicateOf(event, it) }) {
+                    suppressed++
+                    continue
+                }
                 toWrite += event
                 added++
                 continue
@@ -197,7 +214,13 @@ class CalendarSyncService(
         if (toWrite.isNotEmpty()) taskDao.insertTasks(toWrite)
         for (row in stale) taskDao.deleteTask(row)
 
-        return SyncOutcome(subscription.label, added = added, updated = updated, removed = stale.size)
+        return SyncOutcome(
+            subscription.label,
+            added = added,
+            updated = updated,
+            removed = stale.size,
+            suppressedDuplicates = suppressed
+        )
     }
 
     private fun dateWithinWindow(dateString: String, windowStart: Long, windowEnd: Long): Boolean {

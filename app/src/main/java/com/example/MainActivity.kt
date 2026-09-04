@@ -219,7 +219,8 @@ fun AutoPlanApp(
                 taskToEdit = uiState.taskToEdit,
                 currentDateString = uiState.selectedDate,
                 onDismiss = { viewModel.closeAddTaskDialog() },
-                onSave = { task -> viewModel.saveTask(task) }
+                onSave = { task -> viewModel.saveTask(task) },
+                savedPlaces = uiState.savedPlaces
             )
         }
 

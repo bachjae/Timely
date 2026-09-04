@@ -13,6 +13,17 @@ data class TaskBlockEntity(
     val dateString: String, // "YYYY-MM-DD" e.g., "2026-08-20"
     val startTimeMinutes: Int, // 0 - 1440 (e.g. 540 = 9:00 AM)
     val durationMinutes: Int, // e.g. 60
+    /**
+     * False when the user did not choose a time and asked Timely to find one.
+     *
+     * [startTimeMinutes] is still a real number -- a provisional placement, so the block always
+     * has somewhere to draw -- but it carries no intent, and Auto-Schedule is free to move it
+     * anywhere that works. A block the user did time is only moved when it is neither pinned nor
+     * locked.
+     */
+    val hasFixedTime: Boolean = true,
+    /** True when [durationMinutes] came from a category default rather than the user. */
+    val isDurationEstimated: Boolean = false,
     val isCompleted: Boolean = false,
     val isPinned: Boolean = false, // Locked to this exact slot
     val isDefensiveLocked: Boolean = false, // "Free" vs "Busy/Hard Locked"
@@ -149,7 +160,15 @@ data class AppSettingsEntity(
     val autoSyncCalendarsEnabled: Boolean = true,
     /** Replace imported event titles with "Busy" so private details stay off the schedule view. */
     val privacyMaskingEnabled: Boolean = false,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    /**
+     * Per-weekday working windows, as `MON=480-1290;SAT=OFF;...`. See `WeeklyHours`.
+     *
+     * [dayStartMinutes] and [dayEndMinutes] remain the default for any day this string does not
+     * mention, so an empty value means "the same hours every day" -- which is what the app did
+     * before, and is still what most people want on a Tuesday.
+     */
+    val weeklyHoursCsv: String = ""
 )
 
 /** Today's 3-objective "Daily Schedule Contract" ("The Heist"), one row per date. */
@@ -209,3 +228,43 @@ private const val MAX_BUFFER_MINUTES = 240
 private const val MAX_TITLE_LENGTH = 200
 private const val MAX_NOTES_LENGTH = 5000
 private const val MAX_LOCATION_LENGTH = 300
+
+/**
+ * One row per seed-earning event that has actually happened.
+ *
+ * Seeds used to be granted by the button press: every tap of Auto-Schedule paid one, and a task
+ * ticked, unticked and ticked again paid every time. The economy is therefore keyed on the *event*
+ * rather than the action -- "task 42 was completed", "2026-09-04 was auto-scheduled" -- and the
+ * primary key is what makes it idempotent. Re-earning is impossible because the second insert is
+ * a no-op, not because the UI hides the button.
+ */
+@Entity(tableName = "seed_ledger")
+data class SeedLedgerEntity(
+    /** Stable identity of the thing that was earned, e.g. `task_complete:42`. See `SeedEconomy`. */
+    @PrimaryKey
+    val eventKey: String,
+    val seedsAwarded: Int,
+    val reason: String = "",
+    val awardedAtMillis: Long = 0L
+)
+
+/**
+ * A place the user goes often enough to name: home, the office, their gym.
+ *
+ * Typing a full address into every block is the kind of friction that stops travel times being
+ * used at all, and a half-typed address geocodes to the wrong city. A saved place is geocoded
+ * once and then referred to by name.
+ */
+@Entity(tableName = "saved_places")
+data class SavedPlaceEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    /** What the user calls it -- "Home", "Work", "Gym". Matched case-insensitively. */
+    val label: String,
+    /** The address that was geocoded, kept so it can be shown and re-resolved. */
+    val address: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    /** Ordering in the picker; most-used first is a later refinement. */
+    val sortOrder: Int = 0
+)

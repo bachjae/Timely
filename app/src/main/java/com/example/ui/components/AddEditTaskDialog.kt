@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelEstimate
 import com.example.domain.engine.TravelTimeManager
@@ -77,6 +78,7 @@ import com.example.ui.theme.Slate400
 import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate600
+import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
 
 /**
@@ -97,13 +99,23 @@ fun AddEditTaskDialog(
     taskToEdit: TaskBlockEntity?,
     currentDateString: String,
     onDismiss: () -> Unit,
-    onSave: (TaskBlockEntity) -> Unit
+    onSave: (TaskBlockEntity) -> Unit,
+    savedPlaces: List<SavedPlaceEntity> = emptyList()
 ) {
     var title by remember { mutableStateOf(taskToEdit?.title ?: "") }
     var description by remember { mutableStateOf(taskToEdit?.description ?: "") }
     var category by remember { mutableStateOf(taskToEdit?.category ?: "Deep Work") }
     var startMinutes by remember { mutableIntStateOf(taskToEdit?.startTimeMinutes ?: 540) }
     var durationMinutes by remember { mutableIntStateOf(taskToEdit?.durationMinutes ?: 60) }
+    /**
+     * Whether the user has committed to a start time.
+     *
+     * A new block begins without one. Making someone pick a time before they can write anything
+     * down is the friction that stops a plan being made at all -- most of what people want to do
+     * has no natural hour, it just has to happen. Left off, Auto-Schedule finds the slot.
+     */
+    var hasFixedTime by remember { mutableStateOf(taskToEdit?.hasFixedTime ?: (taskToEdit != null)) }
+    var durationChosen by remember { mutableStateOf(taskToEdit?.isDurationEstimated != true) }
     var energyLevel by remember { mutableStateOf(taskToEdit?.energyLevel ?: "HIGH_DEEP") }
     var location by remember { mutableStateOf(taskToEdit?.location ?: "") }
     var originLocation by remember { mutableStateOf(taskToEdit?.originLocation ?: "") }
@@ -126,7 +138,7 @@ fun AddEditTaskDialog(
 
     // Travel is only worth resolving once there is somewhere to go and somewhere to leave from.
     // Anything short of both is left blank rather than guessed at.
-    LaunchedEffect(location, originLocation, travelMode) {
+    LaunchedEffect(location, originLocation, travelMode, savedPlaces) {
         val destination = location.trim()
         val origin = originLocation.trim()
         if (destination.isBlank() || origin.isBlank()) {
@@ -135,7 +147,14 @@ fun AddEditTaskDialog(
             return@LaunchedEffect
         }
         isResolvingTravel = true
-        val estimate = TravelTimeManager.estimateRoute(origin, destination, travelMode)
+        // "Gym" means nothing to a map, but it means something here. A name that matches a saved
+        // place is swapped for the address that place was geocoded from, so the short label the
+        // user actually types still produces a real route.
+        val estimate = TravelTimeManager.estimateRoute(
+            savedPlaces.addressFor(origin),
+            savedPlaces.addressFor(destination),
+            travelMode
+        )
         travelState = estimate
         isResolvingTravel = false
         if (estimate is TravelEstimate.Routed) {
@@ -149,6 +168,13 @@ fun AddEditTaskDialog(
 
     val categories = listOf("Deep Work", "Essential", "Work", "Health", "Exercise", "Relationship", "Home")
     val endMinutes = startMinutes + durationMinutes
+
+    // Until the user names a length themselves, the block takes the typical length for its kind.
+    // Something is better than nothing here: a block with no duration cannot be placed at all, and
+    // "45 minutes, adjustable" is a far better starting point than an empty required field.
+    LaunchedEffect(category, durationChosen) {
+        if (!durationChosen) durationMinutes = typicalDurationFor(category)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -192,6 +218,8 @@ fun AddEditTaskDialog(
                                         dateString = taskToEdit?.dateString ?: currentDateString,
                                         startTimeMinutes = startMinutes,
                                         durationMinutes = durationMinutes,
+                                        hasFixedTime = hasFixedTime,
+                                        isDurationEstimated = !durationChosen,
                                         isCompleted = taskToEdit?.isCompleted ?: false,
                                         energyLevel = energyLevel,
                                         isPinned = isPinned,
@@ -273,16 +301,39 @@ fun AddEditTaskDialog(
                         DetailRow(
                             icon = Icons.Filled.Schedule,
                             label = "Starts",
-                            value = formatClockTime(startMinutes),
+                            value = if (hasFixedTime) formatClockTime(startMinutes) else "Timely picks",
+                            supporting = if (hasFixedTime) null else "Fitted around the rest of your day",
                             testTag = "row_task_start",
                             onClick = { showTimePicker = true }
                         )
+                        // One tap back to "you decide". Without it, choosing a time once would
+                        // lock the block to the clock for good.
+                        if (hasFixedTime) {
+                            RowDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { hasFixedTime = false }
+                                    .padding(start = 60.dp, end = 20.dp, top = 4.dp, bottom = 10.dp)
+                                    .testTag("btn_clear_start_time")
+                            ) {
+                                Text(
+                                    text = "Let Timely choose the time instead",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = AccentIndigo
+                                )
+                            }
+                        }
                         RowDivider()
                         DetailRow(
                             icon = Icons.Filled.Timelapse,
                             label = "Lasts",
                             value = formatDuration(durationMinutes),
-                            supporting = "Ends ${formatClockTime(endMinutes)}",
+                            supporting = when {
+                                !durationChosen -> "Typical for ${category.lowercase()} — tap to change"
+                                hasFixedTime -> "Ends ${formatClockTime(endMinutes)}"
+                                else -> null
+                            },
                             testTag = "row_task_duration",
                             onClick = { showDurationPicker = !showDurationPicker }
                         )
@@ -291,7 +342,10 @@ fun AddEditTaskDialog(
                                 options = listOf(15, 30, 45, 60, 90, 120, 180, 240),
                                 selected = durationMinutes,
                                 label = { formatDuration(it) },
-                                onSelect = { durationMinutes = it },
+                                onSelect = {
+                                    durationMinutes = it
+                                    durationChosen = true
+                                },
                                 testTagPrefix = "chip_duration"
                             )
                         }
@@ -323,6 +377,15 @@ fun AddEditTaskDialog(
                             onValueChange = { location = it },
                             testTag = "input_task_location"
                         )
+                        // Places the user has named, one tap away. Typing a full address into
+                        // every block is what stops travel times ever being used.
+                        if (savedPlaces.isNotEmpty()) {
+                            PlaceChips(
+                                places = savedPlaces,
+                                onPick = { location = it.label },
+                                testTagPrefix = "chip_place_dest"
+                            )
+                        }
                         if (location.isNotBlank()) {
                             RowDivider()
                             InlineFieldRow(
@@ -332,6 +395,13 @@ fun AddEditTaskDialog(
                                 onValueChange = { originLocation = it },
                                 testTag = "input_task_origin"
                             )
+                            if (savedPlaces.isNotEmpty()) {
+                                PlaceChips(
+                                    places = savedPlaces,
+                                    onPick = { originLocation = it.label },
+                                    testTagPrefix = "chip_place_origin"
+                                )
+                            }
                             RowDivider()
                             TravelSummary(
                                 estimate = travelState,
@@ -457,10 +527,79 @@ fun AddEditTaskDialog(
             onDismiss = { showTimePicker = false },
             onConfirm = {
                 startMinutes = it
+                hasFixedTime = true
                 showTimePicker = false
             }
         )
     }
+}
+
+/**
+ * Expands a saved place's name into the address it was geocoded from.
+ *
+ * Anything that is not a saved place is passed through untouched, so a one-off address typed
+ * straight into the field still works.
+ */
+private fun List<SavedPlaceEntity>.addressFor(value: String): String {
+    val place = firstOrNull { it.label.equals(value.trim(), ignoreCase = true) } ?: return value
+    return place.address.ifBlank { value }
+}
+
+/**
+ * The places the user has named, as one-tap chips.
+ *
+ * A saved place is geocoded once when it is created, so picking one here gives the router a real
+ * pair of coordinates rather than a free-text string it has to guess at every time.
+ */
+@Composable
+private fun PlaceChips(
+    places: List<SavedPlaceEntity>,
+    onPick: (SavedPlaceEntity) -> Unit,
+    testTagPrefix: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 60.dp, end = 20.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        places.forEach { place ->
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Slate100,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onPick(place) }
+                    .testTag("${testTagPrefix}_${place.id}")
+            ) {
+                Text(
+                    text = place.label,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Slate700,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * How long a block of this kind usually runs.
+ *
+ * Used only until the user says otherwise. The point is that a duration is never *required*:
+ * a block with a sensible default can be scheduled, and one with a blank field cannot.
+ */
+private fun typicalDurationFor(category: String): Int = when (category) {
+    "Deep Work" -> 90
+    "Work" -> 60
+    "Essential" -> 30
+    "Health" -> 30
+    "Exercise" -> 45
+    "Relationship" -> 60
+    "Home" -> 30
+    else -> 45
 }
 
 // --- Row vocabulary -------------------------------------------------------------------------

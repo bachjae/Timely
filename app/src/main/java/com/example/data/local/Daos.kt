@@ -59,6 +59,16 @@ interface TaskBlockDao {
 
     @Query("DELETE FROM task_blocks WHERE calendarSubscriptionId = :subscriptionId")
     suspend fun deleteTasksForSubscription(subscriptionId: Long)
+
+    /**
+     * Everything imported from some *other* connected calendar.
+     *
+     * Used to spot the same meeting arriving from two calendars the user has both connected.
+     * Locally-created blocks (subscription id 0) are excluded deliberately: the user's own block
+     * is never the duplicate.
+     */
+    @Query("SELECT * FROM task_blocks WHERE calendarSubscriptionId != 0 AND calendarSubscriptionId != :subscriptionId")
+    suspend fun getImportedTasksExcludingSubscription(subscriptionId: Long): List<TaskBlockEntity>
 }
 
 @Dao
@@ -149,4 +159,45 @@ interface DailyContractDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(contract: DailyContractEntity)
+}
+
+@Dao
+interface SeedLedgerDao {
+    /**
+     * Records an earning if it has not been recorded before.
+     *
+     * [OnConflictStrategy.IGNORE] is the whole mechanism: a second insert for the same event key
+     * returns -1 and changes nothing, so the caller can tell "this genuinely just happened" from
+     * "this already paid out" without a read-then-write race between them.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun recordIfNew(entry: SeedLedgerEntity): Long
+
+    @Query("SELECT * FROM seed_ledger WHERE eventKey = :eventKey LIMIT 1")
+    suspend fun find(eventKey: String): SeedLedgerEntity?
+
+    @Query("SELECT COALESCE(SUM(seedsAwarded), 0) FROM seed_ledger")
+    suspend fun totalAwarded(): Int
+
+    /** Undoes an earning, so an action the user reverses can be earned again once genuinely redone. */
+    @Query("DELETE FROM seed_ledger WHERE eventKey = :eventKey")
+    suspend fun forget(eventKey: String)
+}
+
+@Dao
+interface SavedPlaceDao {
+    @Query("SELECT * FROM saved_places ORDER BY sortOrder ASC, label ASC")
+    fun observeAll(): Flow<List<SavedPlaceEntity>>
+
+    @Query("SELECT * FROM saved_places ORDER BY sortOrder ASC, label ASC")
+    suspend fun getAll(): List<SavedPlaceEntity>
+
+    @Query("SELECT * FROM saved_places WHERE label = :label COLLATE NOCASE LIMIT 1")
+    suspend fun findByLabel(label: String): SavedPlaceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(place: SavedPlaceEntity): Long
+
+    @Query("DELETE FROM saved_places WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }

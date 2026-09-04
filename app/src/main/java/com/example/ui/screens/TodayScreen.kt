@@ -32,7 +32,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.FormatListBulleted
@@ -44,7 +47,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -72,7 +79,6 @@ import com.example.ui.components.BacklogDockDrawer
 import com.example.ui.components.CircadianPillTabs
 import com.example.ui.components.TaskBlockCard
 import com.example.ui.components.WeekCalendarStrip
-import com.example.ui.components.TimmyQuickStatsRow
 import com.example.ui.components.TimmyStatusHero
 import com.example.ui.mascot.TimmyMoodPortrait
 import com.example.ui.schedule.VisibleHourRange
@@ -105,6 +111,7 @@ fun TodayScreen(
     modifier: Modifier = Modifier
 ) {
     var searchBarVisible by remember { mutableStateOf(false) }
+    var overflowOpen by remember { mutableStateOf(false) }
     var viewMode by remember { mutableStateOf("LIST") } // "LIST" or "TIMELINE"
     val coroutineScope = rememberCoroutineScope()
     var celebrationActive by remember { mutableStateOf(false) }
@@ -182,17 +189,21 @@ fun TodayScreen(
                 .statusBarsPadding(),
             contentPadding = PaddingValues(bottom = 120.dp)
         ) {
-            // 1. Redesigned Top Bar: Brand, Date, View Switcher & Actions
+            // 1. Top bar.
+            //
+            //    This carried four controls plus a mascot: view toggle, search, sync, add -- and
+            //    an add button that duplicated the floating one below. All that height pushed
+            //    Auto-Schedule Day down to the fold, where the floating button sat on top of its
+            //    right-hand edge. Two controls stay on the face; the rest moved into an overflow.
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Left: App Name + Date
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -228,95 +239,90 @@ fun TodayScreen(
                         )
                     }
 
-                    // Right: Actions (View Toggle, Search, Sync, Add)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        // View Switcher (Feed / Timeline)
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Slate100,
-                            border = BorderStroke(1.dp, BorderCrisp),
-                            modifier = Modifier
-                                .clickable {
-                                    viewMode = if (viewMode == "LIST") "TIMELINE" else "LIST"
-                                }
-                                .testTag("btn_toggle_view_mode")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (viewMode == "LIST") Icons.Filled.CalendarMonth else Icons.Filled.ViewAgenda,
-                                    contentDescription = "Toggle View",
-                                    tint = Slate900,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = if (viewMode == "LIST") "Timeline" else "Cards",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Slate900
-                                )
-                            }
-                        }
-
-                        // Search Button (touch target >= 48.dp)
                         IconButton(
-                            onClick = { searchBarVisible = !searchBarVisible },
+                            onClick = {
+                                searchBarVisible = !searchBarVisible
+                                // Closing the bar drops the term with it. Leaving it behind
+                                // filtered the day to a search nothing on screen still showed.
+                                if (!searchBarVisible) viewModel.clearSearch()
+                            },
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .testTag("btn_top_search")
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Slate100)
-                                    .border(1.dp, BorderCrisp, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Filled.Search, contentDescription = "Search", tint = Slate700, modifier = Modifier.size(18.dp))
-                            }
+                            Icon(
+                                if (searchBarVisible) Icons.Filled.Close else Icons.Filled.Search,
+                                contentDescription = if (searchBarVisible) "Close search" else "Search",
+                                tint = Slate700,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
 
-                        // Sync Hub Button (touch target >= 48.dp)
-                        IconButton(
-                            onClick = { viewModel.setSyncHubVisible(true) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("btn_top_sync_hub")
-                        ) {
-                            Box(
+                        Box {
+                            IconButton(
+                                onClick = { overflowOpen = true },
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Slate100)
-                                    .border(1.dp, BorderCrisp, CircleShape),
-                                contentAlignment = Alignment.Center
+                                    .size(44.dp)
+                                    .testTag("btn_today_overflow")
                             ) {
-                                Icon(Icons.Filled.CloudSync, contentDescription = "Sync Hub", tint = Slate700, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "More",
+                                    tint = Slate700,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
-                        }
-
-                        // Add Task Circle Button (touch target >= 48.dp)
-                        IconButton(
-                            onClick = { viewModel.openAddTaskDialog(null) },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("btn_top_add_task")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Slate900),
-                                contentAlignment = Alignment.Center
+                            DropdownMenu(
+                                expanded = overflowOpen,
+                                onDismissRequest = { overflowOpen = false }
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = "Add Task", tint = Color.White, modifier = Modifier.size(20.dp))
+                                DropdownMenuItem(
+                                    text = { Text(if (viewMode == "LIST") "Timeline view" else "Card view") },
+                                    onClick = {
+                                        viewMode = if (viewMode == "LIST") "TIMELINE" else "LIST"
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (viewMode == "LIST") Icons.Filled.CalendarMonth else Icons.Filled.ViewAgenda,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("btn_toggle_view_mode")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Connected calendars") },
+                                    onClick = {
+                                        viewModel.setSyncHubVisible(true)
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.CloudSync, contentDescription = null) },
+                                    modifier = Modifier.testTag("btn_top_sync_hub")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Unscheduled (${uiState.backlogTasks.size})") },
+                                    onClick = {
+                                        viewModel.toggleBacklogDrawer()
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.AutoMirrored.Filled.FormatListBulleted, contentDescription = null)
+                                    },
+                                    modifier = Modifier.testTag("btn_toggle_backlog_dock")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Habits (${uiState.habits.size})") },
+                                    onClick = {
+                                        viewModel.setActiveTab(NavigationTab.EXPLORE)
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.Repeat, contentDescription = null) },
+                                    modifier = Modifier.testTag("btn_open_habits")
+                                )
                             }
                         }
                     }
@@ -330,12 +336,22 @@ fun TodayScreen(
                         OutlinedTextField(
                             value = uiState.searchQuery,
                             onValueChange = { viewModel.setSearchQuery(it) },
-                            placeholder = { Text("Search tasks, categories, or locations...") },
+                            placeholder = { Text("Search tasks, categories, or locations…") },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("input_search_tasks"),
                             singleLine = true,
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            trailingIcon = {
+                                if (uiState.searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { viewModel.clearSearch() },
+                                        modifier = Modifier.testTag("btn_clear_search")
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = Slate500)
+                                    }
+                                }
+                            }
                         )
                     }
                 }
@@ -350,13 +366,6 @@ fun TodayScreen(
                     contractProgress = uiState.contractProgress
                 )
             }
-            item {
-                TimmyQuickStatsRow(
-                    seedsAvailable = uiState.mascotProfile.seedsAvailable,
-                    energy = uiState.currentEnergy
-                )
-            }
-
             // 3. Interactive Week Calendar Strip (Crisp cards with high-contrast text)
             item {
                 WeekCalendarStrip(
@@ -426,13 +435,8 @@ fun TodayScreen(
                     selectedFilter = uiState.selectedTimeFilter,
                     onFilterSelected = { viewModel.setSelectedTimeFilter(it) },
                     inProgressCount = inProgressCount,
-                    inReviewCount = completedCount,
                     completedCount = completedCount,
-                    allCount = totalCount,
-                    backlogCount = uiState.backlogTasks.size,
-                    habitCount = uiState.habits.size,
-                    onBacklogClick = { viewModel.toggleBacklogDrawer() },
-                    onHabitsClick = { viewModel.setActiveTab(NavigationTab.EXPLORE) }
+                    allCount = totalCount
                 )
             }
 
@@ -473,8 +477,13 @@ fun TodayScreen(
                                     )
                                 }
                                 Column {
+                                    val measured = commuteTrips.count { it.isGeocoded }
                                     Text(
-                                        text = "OSM Travel Allocation: ${totalTravelMinutes}m",
+                                        text = if (totalTravelMinutes >= 60) {
+                                            "${totalTravelMinutes / 60}h ${totalTravelMinutes % 60}m travelling"
+                                        } else {
+                                            "${totalTravelMinutes}m travelling"
+                                        },
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp
@@ -482,7 +491,10 @@ fun TodayScreen(
                                         color = Slate900
                                     )
                                     Text(
-                                        text = "${commuteTrips.size} trips scheduled • OpenStreetMap Geocoded",
+                                        // Says which journeys were actually measured by road, so
+                                        // a time entered by hand is not passed off as routed.
+                                        text = "${commuteTrips.size} journey${if (commuteTrips.size == 1) "" else "s"}" +
+                                            if (measured > 0) " · $measured measured by route" else "",
                                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                         color = Slate500
                                     )
@@ -498,7 +510,7 @@ fun TodayScreen(
                                 color = Slate900
                             ) {
                                 Text(
-                                    text = "Auto-Pad",
+                                    text = "Re-fit",
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -601,6 +613,31 @@ fun TodayScreen(
                                     Spacer(modifier = Modifier.height(24.dp))
                                 } else {
                                     tasksInHour.forEach { task ->
+                                        // Travel shows in the timeline too. It only appeared on
+                                        // the card list, so switching views made the day's
+                                        // journeys vanish while still occupying the schedule.
+                                        if (task.travelTimeMinutes > 0) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = TravelTimeManager.getTravelModeEmoji(task.travelMode),
+                                                    fontSize = 12.sp
+                                                )
+                                                Text(
+                                                    text = "${task.travelTimeMinutes}m travel · leave " +
+                                                        TravelTimeManager.formatMinutesToTime(
+                                                            (task.startTimeMinutes - task.travelTimeMinutes).coerceAtLeast(0)
+                                                        ),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                                    color = Slate500
+                                                )
+                                            }
+                                        }
                                         TaskBlockCard(
                                             task = task,
                                             onToggleCompletion = {
@@ -640,7 +677,7 @@ fun TodayScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
-                        // OpenStreetMap Transit Buffer Card
+                        // The journey that has to happen before this block starts.
                         if (task.travelTimeMinutes > 0) {
                             val departureMinutes = (task.startTimeMinutes - task.travelTimeMinutes).coerceAtLeast(0)
                             val departureTime = TravelTimeManager.formatMinutesToTime(departureMinutes)
@@ -675,7 +712,7 @@ fun TodayScreen(
                                                 " • ${TravelTimeManager.formatDistance(task.distanceKm)}"
                                             } else ""
                                             Text(
-                                                text = "Transit Buffer • ${task.travelTimeMinutes}m$distanceLabel",
+                                                text = "${task.travelTimeMinutes}m travel$distanceLabel",
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 11.sp
@@ -762,9 +799,7 @@ fun TodayScreen(
         ) {
             BacklogDockDrawer(
                 backlogTasks = uiState.backlogTasks,
-                onScheduleTask = { task, startTime ->
-                    viewModel.scheduleBacklogTask(task, startTime)
-                },
+                onScheduleTask = { task -> viewModel.scheduleBacklogTask(task) },
                 onAddNewBacklogTask = {
                     viewModel.toggleBacklogDrawer()
                     viewModel.openAddTaskDialog(TaskBlockEntity(title = "", isBacklog = true, dateString = uiState.selectedDate, startTimeMinutes = 0, durationMinutes = 45))

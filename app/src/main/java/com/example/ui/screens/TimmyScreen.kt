@@ -159,14 +159,38 @@ fun TimmyScreen(
 
 @Composable
 private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel) {
-    var timmyBounds by remember { mutableStateOf<Rect?>(null) }
-    var dishBounds by remember { mutableStateOf<Rect?>(null) }
-    val seedOffset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
     // null = show the live mood portrait; non-null = show a one-shot feed-sequence frame instead.
     var feedFrame by remember { mutableStateOf<TimmyArt.FeedFrame?>(null) }
+
+    val hasSeeds = uiState.mascotProfile.seedsAvailable > 0
+
+    /**
+     * Feeding, as one tap.
+     *
+     * This was a seed you dragged from the dish onto Timmy. The seed was drawn in a Box outside
+     * the scrolling content but positioned with `boundsInRoot()` coordinates, so it was laid out
+     * relative to its own parent and rendered nowhere near the dish -- and the drop test compared
+     * root pixels against a target measured the same wrong way. Nobody could feed him. A tap has
+     * no coordinate space to get wrong.
+     */
+    val feed: () -> Unit = {
+        if (hasSeeds) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            viewModel.feedTimmy()
+            coroutineScope.launch {
+                feedFrame = TimmyArt.FeedFrame.APPROACH
+                delay(220)
+                feedFrame = TimmyArt.FeedFrame.MUNCH
+                delay(320)
+                feedFrame = TimmyArt.FeedFrame.HAPPY
+                delay(650)
+                feedFrame = null
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -184,20 +208,20 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                     modifier = Modifier.padding(top = 4.dp)
                 )
 
-                Box(
-                    modifier = Modifier.onGloballyPositioned { timmyBounds = it.boundsInRoot() }
-                ) {
-                    AnimatedContent(targetState = feedFrame ?: uiState.mascotMood, label = "timmy_mood_art") { state ->
-                        val res = when (state) {
-                            is TimmyArt.FeedFrame -> state.drawableRes
-                            else -> TimmyArt.forMood(uiState.mascotMood)
-                        }
-                        Image(
-                            painter = painterResource(id = res),
-                            contentDescription = null,
-                            modifier = Modifier.size(148.dp)
-                        )
+                // Tapping Timmy himself feeds him too -- the obvious thing to try.
+                AnimatedContent(targetState = feedFrame ?: uiState.mascotMood, label = "timmy_mood_art") { state ->
+                    val res = when (state) {
+                        is TimmyArt.FeedFrame -> state.drawableRes
+                        else -> TimmyArt.forMood(uiState.mascotMood)
                     }
+                    Image(
+                        painter = painterResource(id = res),
+                        contentDescription = if (hasSeeds) "Feed Timmy" else "Timmy",
+                        modifier = Modifier
+                            .size(148.dp)
+                            .clickable(enabled = hasSeeds, onClick = feed)
+                            .testTag("timmy_portrait")
+                    )
                 }
 
                 // Autopilot Energy
@@ -228,14 +252,18 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                         trackColor = Slate200
                     )
                     Text(
-                        text = if (uiState.currentEnergy >= 0.5f) "Charged enough for a 1-tap reshuffle." else "Feed Timmy to recharge Autopilot.",
+                        text = if (uiState.currentEnergy >= 0.5f) {
+                            "Charged. Timmy's keeping an eye on the day."
+                        } else {
+                            "Running low — a seed tops him back up."
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = Slate450,
                         modifier = Modifier.padding(top = 6.dp)
                     )
                 }
 
-                // Seed dock + drag-to-feed
+                // Seed dish + feed button
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -243,74 +271,54 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                         .clip(RoundedCornerShape(20.dp))
                         .background(Color.White)
                         .padding(16.dp)
-                        .onGloballyPositioned { dishBounds = it.boundsInRoot() }
                         .testTag("seed_dock"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column {
-                        Text("SEED DISH", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Slate500)
-                        Text("🌻 × ${uiState.mascotProfile.seedsAvailable}", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = Slate900)
+                    Image(
+                        painter = painterResource(id = R.drawable.icon_seed),
+                        contentDescription = null,
+                        modifier = Modifier.size(30.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "SEED DISH",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Slate500
+                        )
+                        Text(
+                            "× ${uiState.mascotProfile.seedsAvailable}",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Slate900
+                        )
                     }
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = hasSeeds, onClick = feed)
+                            .testTag("btn_feed_timmy"),
+                        color = if (hasSeeds) AccentIndigo else Slate200
+                    ) {
+                        Text(
+                            text = "Feed",
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (hasSeeds) Color.White else Slate500
+                        )
+                    }
+                }
+
+                if (!hasSeeds) {
                     Text(
-                        text = "Drag a seed up to Timmy",
+                        text = "No seeds yet — finish a block to earn one.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Slate450
+                        color = Slate450,
+                        modifier = Modifier.padding(top = 10.dp)
                     )
                 }
 
                 CompanionLedgerCard(uiState)
             }
-        }
-    }
-
-    // The single draggable seed, overlaid at the dish's position + live drag offset.
-    if (uiState.mascotProfile.seedsAvailable > 0 && dishBounds != null) {
-        val dish = dishBounds!!
-        val onDragEnd: () -> Unit = {
-            val finalOffset = seedOffset.value
-            val seedCenter = Offset(dish.left + 20 + finalOffset.x + 17, dish.top + 18 + finalOffset.y + 17)
-            val hit = timmyBounds?.let { it.inflate(24f).contains(seedCenter) } == true
-            if (hit) {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                viewModel.feedTimmy()
-                coroutineScope.launch {
-                    feedFrame = TimmyArt.FeedFrame.APPROACH
-                    delay(220)
-                    feedFrame = TimmyArt.FeedFrame.MUNCH
-                    delay(320)
-                    feedFrame = TimmyArt.FeedFrame.HAPPY
-                    delay(650)
-                    feedFrame = null
-                }
-            }
-            coroutineScope.launch { seedOffset.animateTo(Offset.Zero) }
-        }
-
-        Box(
-            modifier = Modifier
-                .offset { IntOffset((dish.left + 20).roundToInt() + seedOffset.value.x.roundToInt(), (dish.top + 18).roundToInt() + seedOffset.value.y.roundToInt()) }
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Color.White)
-                .testTag("draggable_seed")
-                .pointerInput(uiState.mascotProfile.seedsAvailable) {
-                    detectDragGestures(
-                        onDragEnd = onDragEnd,
-                        onDragCancel = { coroutineScope.launch { seedOffset.animateTo(Offset.Zero) } },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            coroutineScope.launch { seedOffset.snapTo(seedOffset.value + dragAmount) }
-                        }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.icon_seed),
-                contentDescription = "Seed",
-                modifier = Modifier.size(26.dp)
-            )
         }
     }
 }

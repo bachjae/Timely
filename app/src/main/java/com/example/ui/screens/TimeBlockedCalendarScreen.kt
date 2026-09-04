@@ -46,10 +46,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.engine.TravelTimeManager
 import com.example.data.repository.SampleDataProvider
 import com.example.ui.components.TaskBlockCard
 import com.example.ui.theme.AccentEmerald
@@ -116,6 +119,12 @@ fun TimeBlockedCalendarScreen(
     val completedCount = remember(uiState.scheduledTasks) {
         uiState.scheduledTasks.count { it.isCompleted }
     }
+
+    // The day's journeys, so travel is visible on the calendar rather than only in analytics.
+    val dayTrips = remember(uiState.scheduledTasks) {
+        TravelTimeManager.extractCommuteTrips(uiState.scheduledTasks)
+    }
+    val dayTravelMinutes = remember(dayTrips) { dayTrips.sumOf { it.travelTimeMinutes } }
 
     // Auto-scroll to current hour slot on launch or date change
     LaunchedEffect(uiState.selectedDate, hoursRange.size) {
@@ -335,7 +344,12 @@ fun TimeBlockedCalendarScreen(
             }
         }
 
-        // 3. Daily Summary & Filter Bar
+        // 3. Daily summary, then the filter.
+        //
+        //    These shared one `SpaceBetween` row: three stat columns on the left and three chips
+        //    on the right, all fighting for the same width. The chips were squeezed to a few
+        //    characters and the stat labels wrapped into each other. They are two different
+        //    things, so they get two rows.
         item(key = "metrics_bar") {
             Card(
                 modifier = Modifier
@@ -345,26 +359,21 @@ fun TimeBlockedCalendarScreen(
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, BorderCrisp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Stats
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${uiState.scheduledTasks.size} blocks",
+                                text = "${uiState.scheduledTasks.size} block${if (uiState.scheduledTasks.size == 1) "" else "s"}",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 ),
-                                color = Slate900
+                                color = Slate900,
+                                maxLines = 1
                             )
                             val durationFormatted = if (totalPlannedMinutes >= 60) {
                                 "${totalPlannedMinutes / 60}h ${totalPlannedMinutes % 60}m"
@@ -374,55 +383,98 @@ fun TimeBlockedCalendarScreen(
                             Text(
                                 text = "$durationFormatted planned",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate500
+                                color = Slate500,
+                                maxLines = 1
                             )
                         }
 
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(28.dp)
+                                .height(30.dp)
                                 .background(BorderCrisp)
                         )
 
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "$completedCount done",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 ),
-                                color = AccentEmerald
+                                color = AccentEmerald,
+                                maxLines = 1
                             )
                             val progressPercent = if (uiState.scheduledTasks.isNotEmpty()) {
                                 (completedCount * 100) / uiState.scheduledTasks.size
                             } else 0
                             Text(
-                                text = "$progressPercent% progress",
+                                text = "$progressPercent% complete",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate500
+                                color = Slate500,
+                                maxLines = 1
                             )
+                        }
+
+                        if (dayTravelMinutes > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(30.dp)
+                                    .background(BorderCrisp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (dayTravelMinutes >= 60) {
+                                        "${dayTravelMinutes / 60}h ${dayTravelMinutes % 60}m"
+                                    } else {
+                                        "${dayTravelMinutes}m"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    ),
+                                    color = Slate900,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "travelling",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Slate500,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
 
-                    // Filter Chips (All, Pending, Done)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("ALL" to "All", "PENDING" to "Todo", "COMPLETED" to "Done").forEach { (key, label) ->
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("ALL" to "All", "PENDING" to "To do", "COMPLETED" to "Done").forEach { (key, label) ->
                             val active = statusFilter == key
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = if (active) Slate900 else Slate100,
                                 border = BorderStroke(1.dp, if (active) Slate900 else BorderCrisp),
-                                modifier = Modifier.clickable { statusFilter = key }
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { statusFilter = key }
+                                    .testTag("calendar_filter_$key")
                             ) {
                                 Text(
                                     text = label,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelSmall.copy(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                    style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp
+                                        fontSize = 12.sp
                                     ),
-                                    color = if (active) Color.White else Slate700
+                                    color = if (active) Color.White else Slate700,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -554,6 +606,12 @@ private fun HourlySlotRow(
                     modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
                 ) {
                     tasks.forEach { task ->
+                        // The journey to a block belongs on the calendar next to it, not only in
+                        // analytics. Travel time was being held open in the schedule and shown
+                        // nowhere in the day, so the gap before a block looked like dead space.
+                        if (task.travelTimeMinutes > 0) {
+                            TravelLegRow(task)
+                        }
                         TaskBlockCard(
                             task = task,
                             onToggleCompletion = { onToggleCompletion(task) },
@@ -605,6 +663,57 @@ private fun HourlySlotRow(
                 }
             }
         }
+    }
+}
+
+/**
+ * The journey that has to happen before a block starts: how long, how far, and when to leave.
+ *
+ * Only rendered for a block that actually carries a measured or entered travel time -- the app
+ * never invents one, so an empty leg means "we do not know", not "no distance".
+ */
+@Composable
+private fun TravelLegRow(task: TaskBlockEntity) {
+    val departure = (task.startTimeMinutes - task.travelTimeMinutes).coerceAtLeast(0)
+    val origin = task.originLocation.trim().ifBlank { "your last stop" }
+    val destination = task.location.trim().ifBlank { "there" }
+    val distance = task.distanceKm
+        ?.takeIf { it > 0.0 }
+        ?.let { " · ${TravelTimeManager.formatDistance(it)}" }
+        .orEmpty()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Slate100)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(text = TravelTimeManager.getTravelModeEmoji(task.travelMode), fontSize = 14.sp)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${task.travelTimeMinutes}m to $destination$distance",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+                color = Slate900,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "from $origin",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = Slate500,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = "Leave ${TravelTimeManager.formatMinutesToTime(departure)}",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+            color = Slate700,
+            maxLines = 1
+        )
     }
 }
 

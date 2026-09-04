@@ -250,87 +250,67 @@ fun PlannedVsActualGauge(
             .background(LightNeutralCard)
             .padding(16.dp)
     ) {
+        Text(
+            text = "Planned vs. logged",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = DarkCharcoal
+        )
+        Text(
+            text = when {
+                plannedMinutes == 0 -> "Nothing planned in the last 7 days."
+                actualMinutes == 0 -> "No focus time logged against this week's blocks yet."
+                actualMinutes >= plannedMinutes -> "You logged everything you planned, and then some."
+                else -> "${(actualMinutes * 100 / plannedMinutes)}% of the week's plan has logged time against it."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = OnLightNeutral,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Two labelled bars, each with its figure above rather than in a fixed-width column
+        // beside it. The old layout reserved 110.dp for a label that grew past it as soon as the
+        // totals reached three digits, squeezing the bar to a stub.
+        GaugeBar("Planned", plannedMinutes, plannedFraction, SoftLavender)
+        Spacer(modifier = Modifier.height(10.dp))
+        GaugeBar("Logged", actualMinutes, actualFraction, LimeChartreuse)
+    }
+}
+
+@Composable
+private fun GaugeBar(label: String, minutes: Int, fraction: Float, barColor: Color) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Planned vs. Actual Focus",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = OnLightNeutral
+            )
+            Text(
+                text = if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = DarkCharcoal
             )
-            val delta = actualMinutes - plannedMinutes
-            val deltaText = when {
-                plannedMinutes == 0 && actualMinutes == 0 -> "Nothing logged yet"
-                delta >= 0 -> "+${delta}m over"
-                else -> "${delta}m under"
-            }
-            Text(
-                text = deltaText,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = if (delta >= 0) OnLimeContainer else DarkCharcoal
-            )
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Planned Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+        Spacer(modifier = Modifier.height(5.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color.White)
         ) {
-            Text(
-                text = "Planned: ${plannedMinutes / 60}h ${plannedMinutes % 60}m",
-                style = MaterialTheme.typography.labelSmall,
-                color = OnLightNeutral,
-                modifier = Modifier.width(110.dp)
-            )
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color.White)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(plannedFraction)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(SoftLavender)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Actual Bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Actual: ${actualMinutes / 60}h ${actualMinutes % 60}m",
-                style = MaterialTheme.typography.labelSmall,
-                color = OnLightNeutral,
-                modifier = Modifier.width(110.dp)
+                    .fillMaxHeight()
+                    .fillMaxWidth(fraction)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(barColor)
             )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color.White)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(actualFraction)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(LimeChartreuse)
-                )
-            }
         }
     }
 }

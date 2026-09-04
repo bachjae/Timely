@@ -13,9 +13,11 @@ import androidx.room.RoomDatabase
         MascotProfileEntity::class,
         DailyContractEntity::class,
         CalendarSubscriptionEntity::class,
-        AppSettingsEntity::class
+        AppSettingsEntity::class,
+        SeedLedgerEntity::class,
+        SavedPlaceEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,6 +28,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dailyContractDao(): DailyContractDao
     abstract fun calendarSubscriptionDao(): CalendarSubscriptionDao
     abstract fun appSettingsDao(): AppSettingsDao
+    abstract fun seedLedgerDao(): SeedLedgerDao
+    abstract fun savedPlaceDao(): SavedPlaceDao
 
     companion object {
         @Volatile

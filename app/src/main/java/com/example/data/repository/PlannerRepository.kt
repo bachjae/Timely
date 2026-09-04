@@ -8,11 +8,18 @@ import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.MascotProfileEntity
+import com.example.data.local.SavedPlaceEntity
+import com.example.data.local.SeedLedgerEntity
 import com.example.data.local.sanitized
 import com.example.data.local.TaskBlockEntity
+import com.example.data.remote.OpenStreetMapGeocodingService
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.DeviceCalendarReader
+import com.example.domain.gamification.GamificationEngine
+import com.example.domain.schedule.DayHours
+import com.example.domain.schedule.PastDayReconciler
+import com.example.domain.schedule.WeeklyHours
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +43,8 @@ class PlannerRepository(
     private val contractDao = database.dailyContractDao()
     private val subscriptionDao = database.calendarSubscriptionDao()
     private val settingsDao = database.appSettingsDao()
+    private val seedLedgerDao = database.seedLedgerDao()
+    private val savedPlaceDao = database.savedPlaceDao()
 
     private val calendarSync = CalendarSyncService(
         taskDao = taskDao,
@@ -107,11 +116,29 @@ class PlannerRepository(
     suspend fun saveRitual(ritual: DailyRitualEntity) =
         ritualDao.insertOrUpdate(ritual)
 
-    suspend fun runAutoScheduleForDate(dateString: String) {
+    /** What an auto-schedule run did, so the caller can explain a day that came back different. */
+    data class AutoScheduleOutcome(
+        val wasDayOff: Boolean,
+        val dayLabel: String,
+        val placedCount: Int,
+        val leftInBacklog: Int
+    )
+
+    suspend fun runAutoScheduleForDate(dateString: String): AutoScheduleOutcome {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
         val backlogTasks = taskDao.getBacklogTasks().firstOrNull() ?: emptyList()
         val habits = habitDao.getAllHabits().firstOrNull() ?: emptyList()
         val settings = settingsDao.getSettings() ?: AppSettingsEntity()
+        val window = WeeklyHours.forDate(dateString, settings)
+
+        // Today is the only day with time already spent. Passing the current minute stops the
+        // scheduler re-placing a missed morning block back into the morning: an hour that has gone
+        // is not an open slot.
+        val earliestStart = if (dateString == SampleDataProvider.getTodayDateString()) {
+            SampleDataProvider.getNowMinutesOfDay()
+        } else {
+            0
+        }
 
         val autoScheduled = AutoSchedulerEngine.autoScheduleDay(
             dateString = dateString,
@@ -119,13 +146,71 @@ class PlannerRepository(
             backlogTasks = backlogTasks,
             habits = habits,
             allowSplitting = true,
-            dayStartMinutes = settings.dayStartMinutes,
-            dayEndMinutes = settings.dayEndMinutes
+            dayStartMinutes = window.start,
+            dayEndMinutes = window.end,
+            earliestStartMinutes = earliestStart,
+            dayOff = window.isDayOff
         )
 
-        // One transaction: the day is never observed empty part-way through the rewrite, and a
-        // failure leaves the previous schedule intact rather than deleting it.
-        taskDao.replaceScheduleForDate(dateString, autoScheduled.map { it.sanitized() })
+        // Blocks the run could not place come back marked as backlog. They belong in the drawer,
+        // not written under this date, or the day would keep a hidden copy of every unplaced task.
+        val (placed, unplaced) = autoScheduled.partition { !it.isBacklog }
+        taskDao.replaceScheduleForDate(dateString, placed.map { it.sanitized() })
+        if (unplaced.isNotEmpty()) {
+            taskDao.insertTasks(unplaced.map { it.copy(isBacklog = true).sanitized() })
+        }
+
+        return AutoScheduleOutcome(
+            wasDayOff = window.isDayOff,
+            dayLabel = WeeklyHours.dayKeyFor(dateString)?.let { WeeklyHours.DAY_LABELS[it] } ?: dateString,
+            placedCount = placed.size,
+            leftInBacklog = unplaced.size
+        )
+    }
+
+    /**
+     * Puts one task on a day, at the nearest genuinely free time to [preferredStartMinutes].
+     *
+     * Returns the minute it landed on, or null when the day has no room -- which the caller says
+     * out loud. The backlog drawer used to write every task to 9:00 AM regardless of what was
+     * already there, so it landed underneath an existing block and read as having disappeared.
+     */
+    suspend fun placeTaskOnDay(
+        task: TaskBlockEntity,
+        dateString: String,
+        preferredStartMinutes: Int? = null
+    ): Int? {
+        val settings = settingsDao.getSettings() ?: AppSettingsEntity()
+        val window = WeeklyHours.forDate(dateString, settings)
+        val dayTasks = (taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList())
+            .filter { it.id != task.id }
+
+        val earliestStart = if (dateString == SampleDataProvider.getTodayDateString()) {
+            SampleDataProvider.getNowMinutesOfDay()
+        } else {
+            0
+        }
+
+        val duration = task.durationMinutes.coerceAtLeast(5)
+        val needed = duration + task.travelTimeMinutes.coerceAtLeast(0)
+        val slots = AutoSchedulerEngine.findAvailableSlots(
+            dayTasks, window.start, window.end, earliestStart = earliestStart
+        ).filter { it.duration >= needed }
+
+        val target = preferredStartMinutes ?: window.start
+        val slot = slots.minByOrNull { slot ->
+            // Nearest slot that can actually hold it, measured from where the user asked for it.
+            when {
+                target in slot.start..(slot.end - needed) -> 0
+                target < slot.start -> slot.start - target
+                else -> target - (slot.end - needed)
+            }
+        } ?: return null
+
+        val start = target.coerceIn(slot.start + task.travelTimeMinutes.coerceAtLeast(0), slot.end - duration)
+        updateTask(task.copy(isBacklog = false, hasFixedTime = true, dateString = dateString, startTimeMinutes = start))
+        recalculateTravelBuffersForDate(dateString)
+        return start
     }
 
     suspend fun recalculateTravelBuffersForDate(dateString: String) {
@@ -141,7 +226,94 @@ class PlannerRepository(
         taskDao.insertTasks(withBuffers.map { it.sanitized() })
     }
 
+    /**
+     * Marks every block on a day that has already passed as done.
+     *
+     * Deliberately pays nothing: see [PastDayReconciler]. Returns how many rows were settled, so
+     * a caller can skip telling the user about a no-op.
+     */
+    suspend fun settlePastDays(): Int {
+        val all = taskDao.getAllTasks().firstOrNull() ?: return 0
+        val settled = PastDayReconciler.settle(all, SampleDataProvider.getTodayDateString())
+        if (settled.isNotEmpty()) taskDao.insertTasks(settled)
+        return settled.size
+    }
+
     // --- Gamification: Timmy ---
+
+    /**
+     * Grants seeds for an event that has not paid out before.
+     *
+     * The ledger insert is what makes this safe to call from a button handler: the primary key is
+     * the event, so the second call for the same event inserts nothing and returns false. Returns
+     * true only when this call is the one that actually paid.
+     */
+    suspend fun awardSeedsOnce(eventKey: String, count: Int, reason: String): Boolean {
+        val inserted = seedLedgerDao.recordIfNew(
+            SeedLedgerEntity(
+                eventKey = eventKey,
+                seedsAwarded = count,
+                reason = reason,
+                awardedAtMillis = System.currentTimeMillis()
+            )
+        )
+        if (inserted == -1L) return false
+
+        val profile = mascotDao.getProfile() ?: MascotProfileEntity(id = 0)
+        mascotDao.upsert(GamificationEngine.grantSeeds(profile, count))
+        return true
+    }
+
+    /**
+     * Takes back an award when the thing that earned it is undone.
+     *
+     * Returns how many seeds were reclaimed. Spent seeds cannot be un-spent, so the balance is
+     * floored at zero rather than going negative -- undoing a task after buying a hat costs the
+     * hat nothing.
+     */
+    suspend fun revokeSeeds(eventKey: String): Int {
+        val entry = seedLedgerDao.find(eventKey) ?: return 0
+        seedLedgerDao.forget(eventKey)
+        val profile = mascotDao.getProfile() ?: return 0
+        mascotDao.upsert(
+            profile.copy(
+                seedsAvailable = (profile.seedsAvailable - entry.seedsAwarded).coerceAtLeast(0),
+                totalSeedsHarvested = (profile.totalSeedsHarvested - entry.seedsAwarded).coerceAtLeast(0)
+            )
+        )
+        return entry.seedsAwarded
+    }
+
+    // --- Saved places ---
+
+    fun observeSavedPlaces(): Flow<List<SavedPlaceEntity>> = savedPlaceDao.observeAll()
+
+    suspend fun getSavedPlacesOnce(): List<SavedPlaceEntity> = savedPlaceDao.getAll()
+
+    /** Whether the address resolved, so the UI can be honest about what travel times will work. */
+    data class SavePlaceOutcome(val id: Long, val wasGeocoded: Boolean)
+
+    suspend fun saveSavedPlace(label: String, address: String, existingId: Long = 0L): SavePlaceOutcome {
+        // Geocoded once, here, so every block that names this place inherits real coordinates
+        // instead of re-resolving a free-text string on each edit.
+        val resolved = if (address.isNotBlank()) {
+            OpenStreetMapGeocodingService.resolveLocation(address)
+        } else {
+            null
+        }
+        val id = savedPlaceDao.upsert(
+            SavedPlaceEntity(
+                id = existingId,
+                label = label,
+                address = resolved?.formattedAddress ?: address,
+                latitude = resolved?.latitude,
+                longitude = resolved?.longitude
+            )
+        )
+        return SavePlaceOutcome(id = if (existingId != 0L) existingId else id, wasGeocoded = resolved != null)
+    }
+
+    suspend fun deleteSavedPlace(id: Long) = savedPlaceDao.deleteById(id)
 
     fun observeMascotProfile(): Flow<MascotProfileEntity?> = mascotDao.observeProfile()
 
@@ -195,5 +367,26 @@ class PlannerRepository(
     suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
         val current = settingsDao.getSettings() ?: AppSettingsEntity()
         settingsDao.upsert(transform(current))
+    }
+
+    /**
+     * Edits the week's working hours through the parsed form, so callers never touch the CSV.
+     *
+     * [dayStartMinutes]/[dayEndMinutes] are kept in step with Monday, since they remain the
+     * fallback for anything that has not been told about per-day hours.
+     */
+    suspend fun updateWeeklyHours(
+        transform: (Map<String, DayHours>) -> Map<String, DayHours>
+    ) {
+        val current = settingsDao.getSettings() ?: AppSettingsEntity()
+        val updated = transform(WeeklyHours.parse(current))
+        val monday = updated["MON"]
+        settingsDao.upsert(
+            current.copy(
+                weeklyHoursCsv = WeeklyHours.format(updated),
+                dayStartMinutes = monday?.start ?: current.dayStartMinutes,
+                dayEndMinutes = monday?.end ?: current.dayEndMinutes
+            )
+        )
     }
 }

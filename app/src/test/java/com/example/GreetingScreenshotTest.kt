@@ -133,14 +133,17 @@ class GreetingScreenshotTest {
         tap("nav_tab_settings")
         capture("5_settings_screen")
 
-        // Connected-calendars hub, opened from Today's header (the settings entry point sits
-        // below the fold in a lazy list, so it isn't composed for the test to reach).
+        // Connected-calendars hub, opened from Today's overflow menu (the settings entry point
+        // sits below the fold in a lazy list, so it isn't composed for the test to reach).
         tap("nav_tab_today")
+        tap("btn_today_overflow")
+        capture("5b_today_overflow_menu")
         tap("btn_top_sync_hub")
         capture("6_sync_hub")
         tap("btn_close_sync_hub")
 
-        // Habits: routed off Today rather than the nav, so it needs its own path here.
+        // Habits: routed off Today's overflow rather than the nav, so it needs its own path here.
+        tap("btn_today_overflow")
         tap("btn_open_habits")
         capture("7_habits_screen")
     }

@@ -23,6 +23,9 @@ import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.AccessoryCatalog
 import com.example.domain.gamification.GamificationEngine
+import com.example.domain.gamification.SeedEconomy
+import com.example.domain.schedule.DayHours
+import com.example.domain.schedule.WeeklyHours
 import com.example.domain.onboarding.HabitChoice
 import com.example.domain.onboarding.HabitPresets
 import com.example.domain.onboarding.OnboardingDraft
@@ -117,23 +120,13 @@ class PlannerViewModel(
                     settings, subscriptions -> ConfigSnapshot(settings, subscriptions)
                 }
             ) { core, config -> core to config }
-                .combine(_uiState) { (core, config), state -> Triple(core, config, state) }
-                .combine(_nowTick) { triple, now -> triple to now }
-                .collect { (triple, now) ->
-                    val (core, config, state) = triple
-                    val dateFiltered = core.allTasks.filter { it.dateString == state.selectedDate && !it.isBacklog }
-                    val backlog = core.allTasks.filter { it.isBacklog }
-                    val currentRitual = core.rituals.find { it.dateString == state.selectedDate }
-                        ?: DailyRitualEntity(dateString = state.selectedDate)
-
+                .combine(_nowTick) { pair, now -> pair to now }
+                .collect { (pair, now) ->
+                    val (core, config) = pair
                     val todayDateString = SampleDataProvider.getTodayDateString()
                     val nowMinutes = SampleDataProvider.getNowMinutesOfDay()
                     val todayTasks = core.allTasks.filter { it.dateString == todayDateString && !it.isBacklog }
                     val todayRitual = core.rituals.find { it.dateString == todayDateString }
-
-                    // Only defensively lock imminent blocks when actually viewing today's schedule.
-                    val evalMinutes = if (state.selectedDate == todayDateString) nowMinutes else -1
-                    val defensivelyLocked = AutoSchedulerEngine.evaluateDefensiveLocks(dateFiltered, evalMinutes)
 
                     val mood = GamificationEngine.evaluateMood(todayTasks, core.mascotProfile, nowMinutes, now)
                     val moodContext = GamificationEngine.buildMoodContext(todayTasks, nowMinutes)
@@ -141,32 +134,75 @@ class PlannerViewModel(
                     val contract = GamificationEngine.evaluateContract(todayTasks, todayRitual)
                     val energy = GamificationEngine.currentEnergy(core.mascotProfile, now)
 
-                    _uiState.value = state.copy(
-                        allTasks = core.allTasks,
-                        scheduledTasks = defensivelyLocked,
-                        backlogTasks = backlog,
-                        habits = core.habits,
-                        allRituals = core.rituals,
-                        currentRitual = currentRitual,
-                        todayDateString = todayDateString,
-                        currentMinuteOfDay = nowMinutes,
-                        mascotProfile = core.mascotProfile,
-                        mascotMood = mood,
-                        moodContext = moodContext,
-                        currentEnergy = energy,
-                        harmony = harmony,
-                        contractProgress = contract,
-                        todaysContractRow = core.todaysContractRow,
-                        settings = config.settings ?: state.settings,
-                        settingsLoaded = state.settingsLoaded || config.settings != null,
-                        calendarSubscriptions = config.subscriptions
-                    )
+                    // Merged into whatever the state is *now*, rather than into a snapshot taken
+                    // when this emission was assembled.
+                    //
+                    // This used to `combine` with `_uiState` and write back `state.copy(...)`. Any
+                    // UI-state change made while a database emission was in flight was silently
+                    // undone by that write -- which is why saving a task cleared the form but left
+                    // it on screen: `saveTask` closed the dialog, and the insert's own emission,
+                    // carrying a snapshot from before the close, immediately reopened it.
+                    _uiState.update { state ->
+                        val dateFiltered = core.allTasks
+                            .filter { it.dateString == state.selectedDate && !it.isBacklog }
+                        // Only defensively lock imminent blocks when actually viewing today.
+                        val evalMinutes = if (state.selectedDate == todayDateString) nowMinutes else -1
+                        state.copy(
+                            allTasks = core.allTasks,
+                            scheduledTasks = AutoSchedulerEngine.evaluateDefensiveLocks(dateFiltered, evalMinutes),
+                            backlogTasks = core.allTasks.filter { it.isBacklog },
+                            habits = core.habits,
+                            allRituals = core.rituals,
+                            currentRitual = core.rituals.find { r -> r.dateString == state.selectedDate }
+                                ?: DailyRitualEntity(dateString = state.selectedDate),
+                            todayDateString = todayDateString,
+                            currentMinuteOfDay = nowMinutes,
+                            mascotProfile = core.mascotProfile,
+                            mascotMood = mood,
+                            moodContext = moodContext,
+                            currentEnergy = energy,
+                            harmony = harmony,
+                            contractProgress = contract,
+                            todaysContractRow = core.todaysContractRow,
+                            settings = config.settings ?: state.settings,
+                            settingsLoaded = state.settingsLoaded || config.settings != null,
+                            calendarSubscriptions = config.subscriptions
+                        )
+                    }
                 }
         }
+
+        // Saved places, observed separately: they change rarely and nothing derived depends on them.
+        viewModelScope.launch {
+            repository.observeSavedPlaces().collect { places ->
+                _uiState.update { it.copy(savedPlaces = places) }
+            }
+        }
+
+        // Settle any day that finished while the app was closed. Runs once at startup rather than
+        // on every emission, since it writes.
+        launchSafely { repository.settlePastDays() }
     }
 
+    /**
+     * Moves the schedule to another day.
+     *
+     * The day's blocks are re-derived here rather than waiting for the database to emit again.
+     * The observer no longer re-runs when UI state changes -- that feedback loop is what let a
+     * stale snapshot reopen the task form -- so nothing else would refresh the list, and tapping
+     * a different date showed the previous day's blocks until the next write happened to land.
+     */
     fun setSelectedDate(dateString: String) {
-        _uiState.update { it.copy(selectedDate = dateString) }
+        _uiState.update { state ->
+            val forDay = state.allTasks.filter { it.dateString == dateString && !it.isBacklog }
+            val evalMinutes = if (dateString == state.todayDateString) state.currentMinuteOfDay else -1
+            state.copy(
+                selectedDate = dateString,
+                scheduledTasks = AutoSchedulerEngine.evaluateDefensiveLocks(forDay, evalMinutes),
+                currentRitual = state.allRituals.find { it.dateString == dateString }
+                    ?: DailyRitualEntity(dateString = dateString)
+            )
+        }
     }
 
     fun setSelectedTimeFilter(filter: String) {
@@ -183,6 +219,17 @@ class PlannerViewModel(
 
     fun setSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    /**
+     * Clears the search term.
+     *
+     * Closing the search bar used to leave the query in state, so the list stayed filtered to a
+     * term with nothing on screen still showing it -- the day looked half-empty with no visible
+     * cause. Dismissing the search dismisses the filter.
+     */
+    fun clearSearch() {
+        _uiState.update { it.copy(searchQuery = "") }
     }
 
     fun showSnackbar(message: String) {
@@ -203,10 +250,20 @@ class PlannerViewModel(
                 actualMinutesSpent = if (completingNow && task.actualMinutesSpent == 0) task.durationMinutes else task.actualMinutesSpent
             )
             repository.updateTask(updated)
+
+            // Finishing a block pays once. Ticking, unticking and re-ticking used to pay every
+            // time round, which made the seed economy a tap-counter. Unticking gives the seed
+            // back and clears the ledger entry, so genuinely doing the work later still earns --
+            // the accounting follows the block's state rather than the number of taps.
+            val key = SeedEconomy.taskCompleted(task.id)
             if (completingNow) {
-                awardSeeds(1, "Nice work! +1 seed for finishing '${task.title}' 🌻")
+                awardSeeds(key, SeedEconomy.Payout.TASK_COMPLETED, "Nice work! +1 seed for finishing '${task.title}' 🌻")
             } else {
-                showSnackbar("Marked pending: ${task.title}")
+                val refunded = repository.revokeSeeds(key)
+                showSnackbar(
+                    if (refunded > 0) "Marked pending: ${task.title} (seed returned)"
+                    else "Marked pending: ${task.title}"
+                )
             }
         }
     }
@@ -229,17 +286,37 @@ class PlannerViewModel(
 
     fun saveTask(task: TaskBlockEntity) {
         launchSafely {
-            if (task.id == 0L) {
-                repository.insertTask(task)
-                showSnackbar("Added task: ${task.title}")
+            // Closed first. Saving is the user's last act in this form, and everything after this
+            // is bookkeeping they should not have to watch -- the dialog used to stay up through a
+            // geocode and a buffer recalculation, looking like the save had not taken.
+            _uiState.update { it.copy(isAddTaskDialogOpen = false, taskToEdit = null) }
+
+            val saved = if (task.id == 0L) {
+                task.copy(id = repository.insertTask(task))
             } else {
                 repository.updateTask(task)
-                showSnackbar("Updated task: ${task.title}")
+                task
             }
-            if (!task.isBacklog) {
-                repository.recalculateTravelBuffersForDate(task.dateString)
+
+            if (saved.isBacklog) {
+                showSnackbar("Saved '${saved.title}' to your unscheduled list.")
+                return@launchSafely
             }
-            _uiState.update { it.copy(isAddTaskDialogOpen = false, taskToEdit = null) }
+
+            if (!saved.hasFixedTime) {
+                // The user asked Timely to find the time. Doing it now, on save, is what makes
+                // "no time" a real option rather than a promise redeemed on some later button press.
+                val placedAt = repository.placeTaskOnDay(saved, saved.dateString)
+                showSnackbar(
+                    if (placedAt != null) "Added '${saved.title}' at ${formatMinutesToTime(placedAt)}"
+                    else "'${saved.title}' saved — no room left on ${friendlyDay(saved.dateString)}, so it's in your unscheduled list."
+                )
+                if (placedAt == null) repository.updateTask(saved.copy(isBacklog = true))
+                return@launchSafely
+            }
+
+            repository.recalculateTravelBuffersForDate(saved.dateString)
+            showSnackbar(if (task.id == 0L) "Added '${saved.title}'" else "Updated '${saved.title}'")
         }
     }
 
@@ -253,16 +330,24 @@ class PlannerViewModel(
         }
     }
 
-    fun scheduleBacklogTask(task: TaskBlockEntity, targetStartTime: Int) {
+    /**
+     * Places a backlog item onto the selected day.
+     *
+     * [targetStartTime] is a preference, not an instruction. The drawer's Schedule button used to
+     * hard-code 9:00 AM for every task, which dropped it on top of whatever was already there --
+     * so it appeared to vanish, and the next Auto-Schedule found no room and returned it to the
+     * backlog. The repository now finds the nearest genuinely open slot to the requested time,
+     * and says so if the day is full rather than pretending it worked.
+     */
+    fun scheduleBacklogTask(task: TaskBlockEntity, targetStartTime: Int? = null) {
         launchSafely {
-            val updated = task.copy(
-                isBacklog = false,
-                dateString = _uiState.value.selectedDate,
-                startTimeMinutes = targetStartTime
-            )
-            repository.updateTask(updated)
-            repository.recalculateTravelBuffersForDate(_uiState.value.selectedDate)
-            showSnackbar("Scheduled '${task.title}' at ${formatMinutesToTime(targetStartTime)}")
+            val date = _uiState.value.selectedDate
+            val placedAt = repository.placeTaskOnDay(task, date, targetStartTime)
+            if (placedAt == null) {
+                showSnackbar("No room left on ${friendlyDay(date)} — try another day or shorten it.")
+                return@launchSafely
+            }
+            showSnackbar("Scheduled '${task.title}' at ${formatMinutesToTime(placedAt)}")
         }
     }
 
@@ -282,8 +367,14 @@ class PlannerViewModel(
             repository.updateTask(updated)
             repository.recalculateTravelBuffersForDate(_uiState.value.selectedDate)
             repository.recalculateTravelBuffersForDate(tomorrow)
-            // Anti-Guilt Protection: proactively rescheduling instead of ghosting a block is rewarded, not punished.
-            awardSeeds(1, "Responsible reschedule — +1 seed. '${task.title}' moved to tomorrow.")
+            // Anti-Guilt Protection: proactively rescheduling instead of ghosting a block is
+            // rewarded, not punished -- but keyed on block-and-destination, so bouncing the same
+            // task back and forth between two days does not print seeds.
+            awardSeeds(
+                SeedEconomy.taskRescheduled(task.id, tomorrow),
+                SeedEconomy.Payout.RESCHEDULED,
+                "Responsible reschedule — +1 seed. '${task.title}' moved to tomorrow."
+            )
         }
     }
 
@@ -292,8 +383,16 @@ class PlannerViewModel(
     fun runAutoSchedule() {
         launchSafely {
             val currentDate = _uiState.value.selectedDate
-            repository.runAutoScheduleForDate(currentDate)
-            awardSeeds(1, "✨ Auto-scheduled with circadian windows & travel buffers! +1 seed")
+            val outcome = repository.runAutoScheduleForDate(currentDate)
+            if (outcome.wasDayOff) {
+                showSnackbar("${outcome.dayLabel} is a day off — only personal blocks were placed.")
+            }
+            // Once per day, not once per press: the button used to mint a seed on every tap.
+            awardSeeds(
+                SeedEconomy.dayAutoScheduled(currentDate),
+                SeedEconomy.Payout.DAY_AUTO_SCHEDULED,
+                "✨ Day laid out around your energy and travel — +1 seed"
+            )
         }
     }
 
@@ -301,7 +400,9 @@ class PlannerViewModel(
         launchSafely {
             val currentDate = _uiState.value.selectedDate
             repository.recalculateTravelBuffersForDate(currentDate)
-            awardSeeds(1, "🚗 Travel buffers auto-inserted! +1 seed")
+            // No seed: re-running a calculation is not an accomplishment, and paying for it was
+            // one more button that minted currency on every press.
+            showSnackbar("🚗 Travel time worked back into the day.")
         }
     }
 
@@ -364,7 +465,11 @@ class PlannerViewModel(
             )
             repository.saveRitual(updated)
             _uiState.update { it.copy(isMorningKickoffOpen = false) }
-            awardSeeds(1, "☀️ Morning plan locked in — +1 seed. Let's conquer the day! ⚡")
+            awardSeeds(
+                SeedEconomy.morningKickoff(today),
+                SeedEconomy.Payout.RITUAL,
+                "☀️ Morning plan locked in — +1 seed."
+            )
         }
     }
 
@@ -383,7 +488,11 @@ class PlannerViewModel(
             )
             repository.saveRitual(updated)
             _uiState.update { it.copy(isEveningWrapupOpen = false) }
-            showSnackbar("🌙 Evening Wrap-up complete! Score: $calcScore%")
+            awardSeeds(
+                SeedEconomy.eveningWrapup(today),
+                SeedEconomy.Payout.RITUAL,
+                "🌙 Wrapped up — $calcScore% of the day done. +1 seed"
+            )
         }
     }
 
@@ -476,7 +585,11 @@ class PlannerViewModel(
                     actualMinutesSpent = activeTask.actualMinutesSpent + logActualMinutes
                 )
                 repository.updateTask(updated)
-                awardSeeds(1, "Logged $logActualMinutes mins to '${activeTask.title}' — +1 seed 🌻")
+                awardSeeds(
+                    SeedEconomy.focusLogged(activeTask.id),
+                    SeedEconomy.Payout.FOCUS_LOGGED,
+                    "Logged $logActualMinutes mins to '${activeTask.title}' — +1 seed 🌻"
+                )
             }
         }
         resetFocusTimer()
@@ -575,10 +688,14 @@ class PlannerViewModel(
         val added = outcomes.sumOf { it.added }
         val updated = outcomes.sumOf { it.updated }
         val removed = outcomes.sumOf { it.removed }
+        val duplicates = outcomes.sumOf { it.suppressedDuplicates }
         val parts = buildList {
             if (added > 0) add("$added new")
             if (updated > 0) add("$updated updated")
             if (removed > 0) add("$removed removed")
+            // Worth saying out loud: otherwise connecting a second calendar that shares meetings
+            // with the first looks like it imported nothing.
+            if (duplicates > 0) add("$duplicates already on your schedule")
         }
         val base = if (parts.isEmpty()) "Calendars up to date ✅" else "Synced: ${parts.joinToString(", ")}"
         return if (failed.isEmpty()) base else "$base · ${failed.size} feed${plural(failed.size)} failed"
@@ -766,8 +883,9 @@ class PlannerViewModel(
             // nothing was set up.
             if (!skipped) {
                 awardSeeds(
-                    ONBOARDING_SEED_REWARD,
-                    "🌻 +$ONBOARDING_SEED_REWARD seeds for getting Timmy set up. Go feed him."
+                    SeedEconomy.ONBOARDING,
+                    SeedEconomy.Payout.ONBOARDING,
+                    "🌻 +${SeedEconomy.Payout.ONBOARDING} seeds for getting Timmy set up. Go feed him."
                 )
             }
 
@@ -785,19 +903,14 @@ class PlannerViewModel(
     // --- Preferences (all persisted to the database, all change real behaviour) ---
 
     /**
-     * Stores the working day exactly as chosen. The old clamp forced the end at least an hour
-     * after the start, which silently rewrote the window for anyone on a night shift or an early
-     * start -- the picker looked like it had ignored them.
+     * Sets one window for every day of the week -- the bulk answer, used by first-run setup.
+     *
+     * Stored exactly as chosen. The old clamp forced the end at least an hour after the start,
+     * which silently rewrote the window for anyone on a night shift. Per-day edits go through
+     * [setDayHours] instead.
      */
     fun setWorkdayWindow(startMinutes: Int, endMinutes: Int) {
-        launchSafely {
-            repository.updateSettings {
-                it.copy(
-                    dayStartMinutes = startMinutes.coerceIn(0, 1439),
-                    dayEndMinutes = endMinutes.coerceIn(0, 1439)
-                )
-            }
-        }
+        applyHoursToWholeWeek(startMinutes.coerceIn(0, 1439), endMinutes.coerceIn(0, 1439))
     }
 
     fun setDefaultFocusMinutes(minutes: Int) {
@@ -969,22 +1082,100 @@ class PlannerViewModel(
                     rewardClaimed = true
                 )
             )
-            awardSeeds(3, "🏆 Heist Complete! Golden Seed Drop — +3 seeds")
+            awardSeeds(
+                SeedEconomy.contractCleared(today),
+                SeedEconomy.Payout.CONTRACT_CLEARED,
+                "🏆 All three cleared — Golden Seed Drop, +3 seeds"
+            )
         }
     }
 
-    private fun awardSeeds(count: Int, message: String) {
-        launchSafely {
-            val updated = GamificationEngine.grantSeeds(_uiState.value.mascotProfile, count)
-            repository.saveMascotProfile(updated)
-            showSnackbar(message)
-        }
+    /**
+     * Pays out for something that happened, at most once ever.
+     *
+     * [eventKey] names the event rather than the button, and the repository records it in a ledger
+     * whose primary key is that name. A second call for the same key changes nothing and says
+     * nothing -- so a user hammering Auto-Schedule, or toggling a checkbox, earns exactly what the
+     * first press earned. See [SeedEconomy].
+     */
+    private suspend fun awardSeeds(eventKey: String, count: Int, message: String) {
+        val granted = repository.awardSeedsOnce(eventKey, count, message)
+        if (granted) showSnackbar(message)
     }
 
     override fun onCleared() {
         super.onCleared()
         FocusAudioSynthesizer.stopSound()
     }
+
+    // --- Saved places ---
+
+    /**
+     * Adds or renames a place the user goes often. Geocoding happens once, here, rather than on
+     * every block that mentions it -- which is what makes "Home" usable as a travel origin.
+     */
+    fun saveSavedPlace(label: String, address: String, existingId: Long = 0L) {
+        launchSafely {
+            val cleanLabel = label.trim()
+            if (cleanLabel.isEmpty()) {
+                showSnackbar("Give the place a name, like Home or Gym.")
+                return@launchSafely
+            }
+            val outcome = repository.saveSavedPlace(cleanLabel, address.trim(), existingId)
+            showSnackbar(
+                if (outcome.wasGeocoded) "Saved $cleanLabel — Timely can measure travel from here."
+                else "Saved $cleanLabel. Couldn't find that address on the map, so travel times need entering by hand."
+            )
+        }
+    }
+
+    fun deleteSavedPlace(id: Long) {
+        launchSafely {
+            repository.deleteSavedPlace(id)
+            showSnackbar("Place removed.")
+        }
+    }
+
+    // --- Working hours ---
+
+    /** Sets one weekday's window, leaving the rest of the week alone. */
+    fun setDayHours(dayKey: String, startMinutes: Int, endMinutes: Int) {
+        launchSafely {
+            repository.updateWeeklyHours { hours ->
+                hours + (dayKey to DayHours.Working(startMinutes, endMinutes))
+            }
+        }
+    }
+
+    /** Marks a weekday off, or back on. A day off still takes personal blocks -- see [WeeklyHours]. */
+    fun setDayOff(dayKey: String, isOff: Boolean) {
+        launchSafely {
+            repository.updateWeeklyHours { hours ->
+                val current = hours[dayKey] ?: return@updateWeeklyHours hours
+                hours + (dayKey to if (isOff) {
+                    DayHours.Off(current.start, current.end)
+                } else {
+                    DayHours.Working(current.start, current.end)
+                })
+            }
+        }
+    }
+
+    /** Applies one window to every day of the week, for people who genuinely keep the same hours. */
+    fun applyHoursToWholeWeek(startMinutes: Int, endMinutes: Int) {
+        launchSafely {
+            repository.updateWeeklyHours { hours ->
+                hours.mapValues { (_, day) ->
+                    if (day.isDayOff) DayHours.Off(startMinutes, endMinutes)
+                    else DayHours.Working(startMinutes, endMinutes)
+                }
+            }
+        }
+    }
+
+    /** "Saturday", or the raw date if it cannot be parsed. */
+    private fun friendlyDay(dateString: String): String =
+        WeeklyHours.dayKeyFor(dateString)?.let { WeeklyHours.DAY_LABELS[it] } ?: dateString
 
     private fun formatMinutesToTime(minutes: Int): String {
         val hours = (minutes / 60) % 24
@@ -995,8 +1186,8 @@ class PlannerViewModel(
     }
 
     companion object {
-        /** Paid once, when setup is completed rather than skipped. */
-        const val ONBOARDING_SEED_REWARD = 5
+        /** Paid once, when setup is completed rather than skipped. See [SeedEconomy]. */
+        const val ONBOARDING_SEED_REWARD = SeedEconomy.Payout.ONBOARDING
     }
 }
 
