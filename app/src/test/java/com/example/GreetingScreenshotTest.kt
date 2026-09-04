@@ -1,5 +1,7 @@
 package com.example
 
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -33,13 +35,37 @@ class GreetingScreenshotTest {
         composeTestRule.onRoot().captureRoboImage(filePath = "src/test/screenshots/$name.png")
     }
 
+    /**
+     * Waits for a tagged node to exist, then acts on it.
+     *
+     * `waitForIdle` settles composition and animations, but it does not cover the round trip this
+     * app makes on nearly every action: a write to Room, a Flow emission, a StateFlow update, and
+     * only then a recomposition. A tap issued immediately after the previous one can therefore
+     * land before the screen it targets exists -- which is machine-speed dependent, so it passes
+     * locally and fails on a CI runner.
+     *
+     * The failure also names the tag. A bare `performClick` on a missing node throws an
+     * AssertionError whose message says nothing about which node was missing, which makes a CI-only
+     * failure very hard to place.
+     */
+    private fun awaitNode(testTag: String): SemanticsNodeInteraction {
+        try {
+            composeTestRule.waitUntil(timeoutMillis = NODE_TIMEOUT_MILLIS) {
+                composeTestRule.onAllNodesWithTag(testTag).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("No node tagged '$testTag' appeared within ${NODE_TIMEOUT_MILLIS}ms", e)
+        }
+        return composeTestRule.onNodeWithTag(testTag)
+    }
+
     private fun tap(testTag: String) {
-        composeTestRule.onNodeWithTag(testTag).performClick()
+        awaitNode(testTag).performClick()
         composeTestRule.waitForIdle()
     }
 
     private fun type(testTag: String, text: String) {
-        composeTestRule.onNodeWithTag(testTag).performTextInput(text)
+        awaitNode(testTag).performTextInput(text)
         composeTestRule.waitForIdle()
     }
 
@@ -75,9 +101,9 @@ class GreetingScreenshotTest {
         // Finishing writes to the database and the gate only flips once that comes back through
         // the flow, which waitForIdle does not cover -- so wait for the app's nav to actually exist.
         tap("onboarding_primary")
-        composeTestRule.waitUntil(timeoutMillis = 10_000) {
-            composeTestRule.onAllNodesWithTag("nav_tab_today").fetchSemanticsNodes().isNotEmpty()
-        }
+        // Finishing setup writes to the database; the gate only flips once that returns through
+        // the flow. awaitNode covers this for every subsequent step too.
+        awaitNode("nav_tab_today")
         capture("1_today_screen")
 
         // The task editor, which is where a block is actually created. Captured because the Save
@@ -119,3 +145,6 @@ class GreetingScreenshotTest {
         capture("7_habits_screen")
     }
 }
+
+/** How long a screen gets to appear before the step is considered genuinely broken. */
+private const val NODE_TIMEOUT_MILLIS = 10_000L
