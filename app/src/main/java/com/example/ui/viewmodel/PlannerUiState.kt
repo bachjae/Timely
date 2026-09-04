@@ -7,6 +7,7 @@ import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.HamsterMood
@@ -44,11 +45,15 @@ data class PlannerUiState(
     val settingsLoaded: Boolean = false,
     val isSyncing: Boolean = false,
     val lastSyncSummary: String = "",
+    /** Calendars found on this phone, populated after READ_CALENDAR is granted. */
+    val deviceCalendars: List<DeviceCalendarReader.DeviceCalendar> = emptyList(),
+    /** True once we have actually looked, so an empty list can mean "none" rather than "not yet". */
+    val deviceCalendarsScanned: Boolean = false,
 
     // First-run setup
     val onboarding: OnboardingDraft = OnboardingDraft(),
 
-    // Timmy the Butler -- gamification state, all derived from real calendar data
+    // Timmy -- gamification state, all derived from real calendar data
     val todayDateString: String = "",
     val mascotProfile: MascotProfileEntity = MascotProfileEntity(id = 0),
     val mascotMood: HamsterMood = HamsterMood.FLOW_HAPPY,

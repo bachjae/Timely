@@ -114,12 +114,16 @@ object GamificationEngine {
 
     fun xpRequiredForLevel(level: Int): Int = 100 + (level - 1) * 40
 
+    /**
+     * How well Timmy knows you, not how senior he is. He is a companion who keeps an eye on the
+     * day and speaks up -- the ladder measures the relationship, not a rank in service.
+     */
     fun rankTitleForLevel(level: Int): String = when {
-        level >= 10 -> "Executive Partner"
-        level >= 7 -> "Chief of Staff"
-        level >= 4 -> "Senior Butler"
-        level >= 2 -> "Junior Butler"
-        else -> "Intern Butler"
+        level >= 10 -> "Constant Companion"
+        level >= 7 -> "Trusted Companion"
+        level >= 4 -> "Sidekick"
+        level >= 2 -> "Buddy"
+        else -> "New Friend"
     }
 
     // --------------------------------------------------------------------------------

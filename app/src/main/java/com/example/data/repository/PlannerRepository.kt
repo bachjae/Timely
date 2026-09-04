@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.content.Context
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CalendarSubscriptionEntity
@@ -10,13 +11,22 @@ import com.example.data.local.MascotProfileEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
+import com.example.domain.engine.DeviceCalendarReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
-class PlannerRepository(private val database: AppDatabase) {
+/**
+ * @param appContext application context, needed to read the phone's own calendars through the
+ *   platform's CalendarProvider. Always pass the application context, never an Activity -- the
+ *   repository outlives any screen.
+ */
+class PlannerRepository(
+    private val database: AppDatabase,
+    private val appContext: Context
+) {
 
     private val taskDao = database.taskBlockDao()
     private val habitDao = database.habitDao()
@@ -26,7 +36,13 @@ class PlannerRepository(private val database: AppDatabase) {
     private val subscriptionDao = database.calendarSubscriptionDao()
     private val settingsDao = database.appSettingsDao()
 
-    private val calendarSync = CalendarSyncService(taskDao, subscriptionDao)
+    private val calendarSync = CalendarSyncService(
+        taskDao = taskDao,
+        subscriptionDao = subscriptionDao,
+        fetchDeviceCalendar = { calendarId, from, to ->
+            DeviceCalendarReader.readEvents(appContext, calendarId, from, to)
+        }
+    )
 
     init {
         // A new install starts genuinely empty -- onboarding and the user's own calendar
@@ -110,18 +126,18 @@ class PlannerRepository(private val database: AppDatabase) {
 
     suspend fun recalculateTravelBuffersForDate(dateString: String) {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
-        val adjusted = AutoSchedulerEngine.calculateAndInsertTravelBuffersWithGeocoding(currentTasks)
+        val adjusted = AutoSchedulerEngine.insertTravelBuffers(currentTasks)
         taskDao.insertTasks(adjusted)
     }
 
     suspend fun shiftDelayedEvent(delayedTaskId: Long, extendedMinutes: Int, dateString: String) {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
         val shifted = AutoSchedulerEngine.shiftScheduleForDelayedEvent(delayedTaskId, extendedMinutes, currentTasks)
-        val withBuffers = AutoSchedulerEngine.calculateAndInsertTravelBuffersWithGeocoding(shifted)
+        val withBuffers = AutoSchedulerEngine.insertTravelBuffers(shifted)
         taskDao.insertTasks(withBuffers)
     }
 
-    // --- Gamification: Timmy the Butler ---
+    // --- Gamification: Timmy ---
 
     fun observeMascotProfile(): Flow<MascotProfileEntity?> = mascotDao.observeProfile()
 
@@ -139,6 +155,21 @@ class PlannerRepository(private val database: AppDatabase) {
 
     suspend fun connectCalendar(url: String, label: String? = null): CalendarSyncService.SyncOutcome =
         calendarSync.subscribeAndSync(url, label)
+
+    /** True when the user has granted read access to the phone's calendars. */
+    fun hasDeviceCalendarPermission(): Boolean = DeviceCalendarReader.hasPermission(appContext)
+
+    /** The calendars already on this phone, ready to be ticked in a picker. */
+    suspend fun listDeviceCalendars(): List<DeviceCalendarReader.DeviceCalendar> =
+        DeviceCalendarReader.listCalendars(appContext)
+
+    suspend fun connectDeviceCalendar(
+        calendar: DeviceCalendarReader.DeviceCalendar
+    ): CalendarSyncService.SyncOutcome = calendarSync.connectDeviceCalendarAndSync(
+        deviceCalendarId = calendar.id,
+        label = calendar.displayName,
+        accountName = calendar.subtitle
+    )
 
     suspend fun syncAllCalendars(): List<CalendarSyncService.SyncOutcome> = calendarSync.syncAll()
 

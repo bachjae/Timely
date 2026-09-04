@@ -305,9 +305,12 @@ fun AnalyticsScreen(
 
         // Planned vs Actual Comparison Gauge
         item {
+            // The real figures, whatever they are. These were floored at 180 and 160 minutes,
+            // so a day with nothing scheduled and nothing logged reported 2h 40m of focus
+            // against a 3h plan -- neither of which had happened.
             PlannedVsActualGauge(
-                plannedMinutes = plannedFocusMinutes.coerceAtLeast(180),
-                actualMinutes = actualFocusMinutes.coerceAtLeast(160)
+                plannedMinutes = plannedFocusMinutes,
+                actualMinutes = actualFocusMinutes
             )
         }
 

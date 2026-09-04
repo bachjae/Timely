@@ -58,6 +58,12 @@ interface CalendarSubscriptionDao {
     @Query("SELECT * FROM calendar_subscriptions WHERE url = :url LIMIT 1")
     suspend fun findByUrl(url: String): CalendarSubscriptionEntity?
 
+    @Query(
+        "SELECT * FROM calendar_subscriptions " +
+            "WHERE sourceType = 'DEVICE' AND deviceCalendarId = :deviceCalendarId LIMIT 1"
+    )
+    suspend fun findByDeviceCalendarId(deviceCalendarId: Long): CalendarSubscriptionEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(subscription: CalendarSubscriptionEntity): Long
 

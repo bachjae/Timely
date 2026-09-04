@@ -51,7 +51,8 @@ class GreetingScreenshotTest {
         tap("onboarding_primary")
         capture("0b_onboarding_calendar")
 
-        // Skip the feed: the test has no network, and skipping is the path most first runs take.
+        // Skip connecting: the test grants no calendar permission and has no network, and
+        // skipping is the path plenty of first runs take anyway.
         tap("onboarding_skip")
         capture("0c_onboarding_hours")
 
@@ -78,6 +79,15 @@ class GreetingScreenshotTest {
             composeTestRule.onAllNodesWithTag("nav_tab_today").fetchSemanticsNodes().isNotEmpty()
         }
         capture("1_today_screen")
+
+        // The task editor, which is where a block is actually created. Captured because the Save
+        // button used to render below the bottom of the screen with no way to scroll to it.
+        tap("fab_add_task")
+        type("input_task_title", "Review the design doc")
+        capture("1b_add_task_dialog")
+        tap("btn_more_options")
+        capture("1c_add_task_more_options")
+        tap("btn_cancel_task")
 
         tap("nav_tab_calendar")
         capture("2_calendar_screen")

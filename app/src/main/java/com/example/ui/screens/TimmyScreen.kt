@@ -258,7 +258,7 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                     )
                 }
 
-                ButlerLedgerCard(uiState)
+                CompanionLedgerCard(uiState)
             }
         }
     }
@@ -369,7 +369,7 @@ private fun TimmySpeechBubble(text: String, modifier: Modifier = Modifier) {
  * progress, lifetime seeds, and how today's schedule is actually holding together.
  */
 @Composable
-private fun ButlerLedgerCard(uiState: PlannerUiState) {
+private fun CompanionLedgerCard(uiState: PlannerUiState) {
     val profile = uiState.mascotProfile
     val xpProgress = if (profile.xpToNextLevel > 0) {
         (profile.currentXp.toFloat() / profile.xpToNextLevel).coerceIn(0f, 1f)
@@ -379,7 +379,7 @@ private fun ButlerLedgerCard(uiState: PlannerUiState) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 18.dp)
-            .testTag("butler_ledger"),
+            .testTag("companion_ledger"),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         shape = RoundedCornerShape(20.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)

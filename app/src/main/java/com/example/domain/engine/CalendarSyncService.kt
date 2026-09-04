@@ -8,17 +8,33 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 /**
- * Keeps subscribed .ics calendar feeds reconciled with the local schedule.
+ * Keeps connected calendars reconciled with the local schedule.
+ *
+ * Two kinds of calendar arrive here and are treated identically once fetched: one the phone
+ * already syncs (read through [DeviceCalendarReader]) and one subscribed by .ics URL. Both produce
+ * the same event shape, so there is a single reconciliation path rather than two.
  *
  * A re-sync is not a re-import: events are matched to the rows they previously produced by their
- * RFC 5545 UID, so running it twice never duplicates a block. Edits made on the calendar's side
- * (moved, renamed, cancelled) flow in; work the user did on this side (completing a block, pinning
- * it, logging real minutes against it) is preserved on top.
+ * UID, so running it twice never duplicates a block. Edits made on the calendar's side (moved,
+ * renamed, cancelled) flow in; work the user did on this side (completing a block, pinning it,
+ * logging real minutes against it) is preserved on top.
  */
 class CalendarSyncService(
     private val taskDao: TaskBlockDao,
     private val subscriptionDao: CalendarSubscriptionDao,
-    /** Injectable so tests can drive reconciliation off a fixed feed instead of the network. */
+    /**
+     * Reads one of the phone's own calendars over a time window. Injectable so tests need no
+     * ContentProvider. Defaults to failing, so a service built without a device reader reports
+     * device calendars as unreadable rather than crashing.
+     */
+    private val fetchDeviceCalendar: suspend (Long, Long, Long) -> IcsCalendarImporter.ImportResult =
+        { _, _, _ ->
+            IcsCalendarImporter.ImportResult.Failure("No calendar access on this device.")
+        },
+    /**
+     * Injectable so tests can drive reconciliation off a fixed feed instead of the network. Kept
+     * last so the common test form -- a trailing lambda supplying the feed -- still reads well.
+     */
     private val fetchFeed: suspend (String) -> IcsCalendarImporter.ImportResult =
         IcsCalendarImporter::fetchAndParse
 ) {
@@ -44,7 +60,29 @@ class CalendarSyncService(
         val existing = subscriptionDao.findByUrl(url)
         val subscription = existing ?: CalendarSubscriptionEntity(
             url = url,
-            label = label?.takeIf { it.isNotBlank() } ?: deriveLabel(url)
+            label = label?.takeIf { it.isNotBlank() } ?: deriveLabel(url),
+            sourceType = CalendarSubscriptionEntity.SOURCE_ICS
+        )
+        val id = if (existing != null) existing.id else subscriptionDao.upsert(subscription)
+        return syncOne(subscription.copy(id = id))
+    }
+
+    /**
+     * Connects one of the phone's own calendars and pulls it in. Connecting the same calendar
+     * twice reuses the existing subscription rather than making a duplicate.
+     */
+    suspend fun connectDeviceCalendarAndSync(
+        deviceCalendarId: Long,
+        label: String,
+        accountName: String
+    ): SyncOutcome {
+        val existing = subscriptionDao.findByDeviceCalendarId(deviceCalendarId)
+        val subscription = existing ?: CalendarSubscriptionEntity(
+            url = "",
+            label = label.ifBlank { "Calendar" },
+            sourceType = CalendarSubscriptionEntity.SOURCE_DEVICE,
+            deviceCalendarId = deviceCalendarId,
+            accountName = accountName
         )
         val id = if (existing != null) existing.id else subscriptionDao.upsert(subscription)
         return syncOne(subscription.copy(id = id))
@@ -72,7 +110,14 @@ class CalendarSyncService(
 
     suspend fun syncOne(subscription: CalendarSubscriptionEntity): SyncOutcome {
         val now = System.currentTimeMillis()
-        return when (val result = fetchFeed(subscription.url)) {
+        val windowStartMillis = now - PAST_WINDOW_MILLIS
+        val windowEndMillis = now + FUTURE_WINDOW_MILLIS
+        val fetched = if (subscription.sourceType == CalendarSubscriptionEntity.SOURCE_DEVICE) {
+            fetchDeviceCalendar(subscription.deviceCalendarId, windowStartMillis, windowEndMillis)
+        } else {
+            fetchFeed(subscription.url)
+        }
+        return when (val result = fetched) {
             is IcsCalendarImporter.ImportResult.Failure -> {
                 subscriptionDao.upsert(
                     subscription.copy(lastSyncedAtMillis = now, lastErrorMessage = result.message)
@@ -81,8 +126,8 @@ class CalendarSyncService(
             }
 
             is IcsCalendarImporter.ImportResult.Success -> {
-                val windowStart = now - PAST_WINDOW_MILLIS
-                val windowEnd = now + FUTURE_WINDOW_MILLIS
+                val windowStart = windowStartMillis
+                val windowEnd = windowEndMillis
                 val incoming = IcsCalendarImporter.toTaskBlocks(result.events, windowStart, windowEnd)
                     .map { it.copy(calendarSubscriptionId = subscription.id) }
                 val outcome = reconcile(subscription, incoming, windowStart, windowEnd)

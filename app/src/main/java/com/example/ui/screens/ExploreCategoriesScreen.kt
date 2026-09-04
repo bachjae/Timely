@@ -129,13 +129,17 @@ fun ExploreCategoriesScreen(
                             style = MaterialTheme.typography.displayLarge.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold),
                             color = DarkCharcoal
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Routines the scheduler slots for you",
+                            // Shortened so it fits beside the button instead of wrapping into it.
+                            text = "Slotted for you automatically",
                             style = MaterialTheme.typography.bodyMedium,
                             color = OnLightNeutral
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.width(16.dp))
 
                 Button(
                     onClick = { viewModel.setAddHabitVisible(true) },

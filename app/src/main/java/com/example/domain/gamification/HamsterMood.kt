@@ -15,7 +15,7 @@ enum class HamsterMood(val displayName: String) {
 
 /** A single dialogue line Timmy can say for a given mood -- rotated by a stable per-day seed. */
 fun HamsterMood.dialogueFor(context: MoodContext): String = when (this) {
-    HamsterMood.HUNGRY -> "My tummy is rumbling... we knocked out ${context.completedCount} block${if (context.completedCount == 1) "" else "s"} today, can your butler get a sunflower seed?"
+    HamsterMood.HUNGRY -> "My tummy is rumbling... we knocked out ${context.completedCount} block${if (context.completedCount == 1) "" else "s"} today, spare a sunflower seed?"
     HamsterMood.ANGRY_OVERDUE -> {
         val title = context.overdueTaskTitle ?: "that block"
         "$title is ${humanizeMinutes(context.overdueMinutes)} overdue! Are we doing it, or should I reshuffle the rest of the day?"
