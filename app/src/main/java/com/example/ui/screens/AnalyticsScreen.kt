@@ -50,6 +50,7 @@ import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
 import com.example.ui.theme.OnLightNeutral
+import com.example.ui.theme.OnAccentSolid
 import com.example.ui.theme.OnLimeContainer
 import com.example.ui.theme.SoftLavender
 import com.example.ui.viewmodel.PlannerUiState
@@ -128,14 +129,16 @@ fun AnalyticsScreen(
                         contentDescription = null,
                         modifier = Modifier.size(36.dp)
                     )
-                    Column {
+                    // A short title keeps this on one line; at 26sp anything longer wrapped and
+                    // collided with the export button.
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Analytics & Trends",
+                            text = "Analytics",
                             style = MaterialTheme.typography.displayLarge.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold),
                             color = DarkCharcoal
                         )
                         Text(
-                            text = "Time expenditure, focus scores & weekly audits",
+                            text = "Focus scores & weekly audits",
                             style = MaterialTheme.typography.bodyMedium,
                             color = OnLightNeutral
                         )
@@ -239,7 +242,7 @@ fun AnalyticsScreen(
                         ) {
                             Text(
                                 text = "Avg $avgCompletionPct%",
-                                color = OnLimeContainer,
+                                color = OnAccentSolid,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
@@ -332,7 +335,7 @@ fun AnalyticsScreen(
                                     .background(LimeChartreuse),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = OnLimeContainer, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.DirectionsCar, contentDescription = null, tint = OnAccentSolid, modifier = Modifier.size(16.dp))
                             }
                             Column {
                                 Text(
@@ -356,7 +359,7 @@ fun AnalyticsScreen(
                         ) {
                             Text(
                                 text = "96% On-Time",
-                                color = OnLimeContainer,
+                                color = OnAccentSolid,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }

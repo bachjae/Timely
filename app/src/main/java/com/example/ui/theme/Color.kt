@@ -110,9 +110,13 @@ val OnDarkCharcoal = Color.White
 val LightNeutralCard = Color(0xFFFFFFFF) // Cards are plain white + soft shadow, per the new design
 val OnLightNeutral = Slate700
 
+// LimeChartreuse is the *solid* accent fill; LimeContainer is its pale tint. They need different
+// on-colors -- OnLimeContainer (the accent itself) is only legible on the pale tint, so anything
+// sitting on the solid fill must use OnAccentSolid instead.
 val LimeChartreuse = AccentIndigo
 val LimeContainer = AccentIndigoBg
 val OnLimeContainer = AccentIndigo
+val OnAccentSolid = Color.White
 val SoftLavender = AccentIndigoBg
 val LavenderAccent = AccentIndigo
 val LavenderContainer = AccentIndigoBg

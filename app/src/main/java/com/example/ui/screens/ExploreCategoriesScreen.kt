@@ -58,6 +58,7 @@ import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
 import com.example.ui.theme.OnLightNeutral
+import com.example.ui.theme.OnAccentSolid
 import com.example.ui.theme.OnLimeContainer
 import com.example.ui.theme.SoftLavender
 import com.example.ui.viewmodel.PlannerUiState
@@ -118,7 +119,7 @@ fun ExploreCategoriesScreen(
 
                 Button(
                     onClick = { viewModel.setAddHabitVisible(true) },
-                    colors = ButtonDefaults.buttonColors(containerColor = LimeChartreuse, contentColor = OnLimeContainer),
+                    colors = ButtonDefaults.buttonColors(containerColor = LimeChartreuse, contentColor = OnAccentSolid),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)

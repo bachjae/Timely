@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -171,10 +175,15 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Timmy speaks: the bubble sits above him with its tail pointing down at his head,
+                // so the line reads as him saying it rather than as a caption about him.
+                TimmySpeechBubble(
+                    text = uiState.mascotMood.dialogueFor(uiState.moodContext),
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+
                 Box(
-                    modifier = Modifier
-                        .padding(top = 8.dp)
-                        .onGloballyPositioned { timmyBounds = it.boundsInRoot() }
+                    modifier = Modifier.onGloballyPositioned { timmyBounds = it.boundsInRoot() }
                 ) {
                     AnimatedContent(targetState = feedFrame ?: uiState.mascotMood, label = "timmy_mood_art") { state ->
                         val res = when (state) {
@@ -187,30 +196,6 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                             modifier = Modifier.size(148.dp)
                         )
                     }
-                }
-
-                Text(
-                    text = uiState.mascotMood.displayName,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Slate900,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
-
-                Card(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(18.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-                ) {
-                    Text(
-                        text = "\"${uiState.mascotMood.dialogueFor(uiState.moodContext)}\"",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Slate900,
-                        modifier = Modifier.padding(16.dp),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                    )
                 }
 
                 // Autopilot Energy
@@ -323,6 +308,56 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                 painter = painterResource(id = R.drawable.icon_seed),
                 contentDescription = "Seed",
                 modifier = Modifier.size(26.dp)
+            )
+        }
+    }
+}
+
+/**
+ * A rounded speech bubble with a tail that points down at whatever follows it. Drawn rather than
+ * styled with a card so the tail carries the same fill and shadow as the body.
+ */
+@Composable
+private fun TimmySpeechBubble(text: String, modifier: Modifier = Modifier) {
+    val bubbleColor = Color.White
+    val tailWidth = 26.dp
+    val tailHeight = 13.dp
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = bubbleColor,
+            shadowElevation = 4.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("timmy_speech_bubble")
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Slate900,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
+            )
+        }
+
+        // The tail. Its top edge overlaps the bubble by a hair so the two read as one shape.
+        Canvas(
+            modifier = Modifier
+                .offset(y = (-1).dp)
+                .size(width = tailWidth, height = tailHeight)
+        ) {
+            drawPath(
+                path = Path().apply {
+                    moveTo(0f, 0f)
+                    lineTo(size.width, 0f)
+                    lineTo(size.width / 2f, size.height)
+                    close()
+                },
+                color = bubbleColor
             )
         }
     }

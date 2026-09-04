@@ -36,8 +36,11 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
+import com.example.ui.theme.OnAccentSolid
 import com.example.ui.theme.OnLightNeutral
 import com.example.ui.theme.OnLimeContainer
+import com.example.ui.theme.Slate100
+import com.example.ui.theme.Slate500
 import com.example.ui.theme.SoftLavender
 
 data class BarChartItem(
@@ -61,10 +64,14 @@ fun PillBarChart(
     ) {
         items.forEach { item ->
             val animatedHeightFraction by animateFloatAsState(
-                targetValue = item.percentage.coerceIn(0.1f, 1f),
+                // A trace floor keeps an empty day visible as a column, without reading as real progress.
+                targetValue = item.percentage.coerceIn(0.03f, 1f),
                 animationSpec = tween(durationMillis = 800),
                 label = "bar_height"
             )
+
+            // A short bar can't hold its own label, so low values print above the fill instead.
+            val labelFitsInside = animatedHeightFraction > 0.22f
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -73,30 +80,51 @@ fun PillBarChart(
                     .fillMaxHeight()
                     .width(36.dp)
             ) {
-                // Background Track with Solid Pastel Pill (Zero Gradient)
-                Box(
+                // The track needs its own tint: on a near-white card an unfilled column was
+                // invisible, so a low-scoring week read as an empty panel rather than a chart.
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .width(28.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(LightNeutralCard),
-                    contentAlignment = Alignment.BottomCenter
+                        .background(Slate100),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    // Unfilled remainder: carries the label when the bar is too short for it.
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .fillMaxHeight(animatedHeightFraction)
+                            .weight((1f - animatedHeightFraction).coerceAtLeast(0.001f)),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        if (!labelFitsInside) {
+                            Text(
+                                text = "${(item.percentage * 100).toInt()}%",
+                                color = Slate500,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(animatedHeightFraction.coerceAtLeast(0.001f))
                             .clip(RoundedCornerShape(14.dp))
                             .background(LimeChartreuse),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                        Text(
-                            text = "${(item.percentage * 100).toInt()}%",
-                            color = OnLimeContainer,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
+                        if (labelFitsInside) {
+                            Text(
+                                text = "${(item.percentage * 100).toInt()}%",
+                                color = OnAccentSolid,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
                     }
                 }
 

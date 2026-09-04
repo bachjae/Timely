@@ -42,6 +42,7 @@ import com.example.ui.mascot.TimmyPortrait
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
+import com.example.ui.theme.OnAccentSolid
 import com.example.ui.theme.OnLightNeutral
 import com.example.ui.viewmodel.NavigationTab
 import com.example.ui.viewmodel.PlannerUiState
@@ -300,7 +301,7 @@ fun SettingsScreen(
                             .background(LimeChartreuse)
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Text("Export", color = DarkCharcoal, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Export", color = OnAccentSolid, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

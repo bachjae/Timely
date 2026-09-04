@@ -42,6 +42,7 @@ import com.example.data.local.TaskBlockEntity
 import com.example.ui.theme.DarkCharcoal
 import com.example.ui.theme.LightNeutralCard
 import com.example.ui.theme.LimeChartreuse
+import com.example.ui.theme.OnAccentSolid
 import com.example.ui.theme.OnLimeContainer
 
 @Composable
@@ -88,7 +89,7 @@ fun BacklogDockDrawer(
                     ) {
                         Text(
                             text = "${backlogTasks.size}",
-                            color = OnLimeContainer,
+                            color = OnAccentSolid,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -231,12 +232,12 @@ private fun BacklogItemCard(
                         Icon(
                             imageVector = Icons.Filled.CalendarToday,
                             contentDescription = "Place",
-                            tint = OnLimeContainer,
+                            tint = OnAccentSolid,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
                             text = "Schedule",
-                            color = OnLimeContainer,
+                            color = OnAccentSolid,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
                         )
                     }
