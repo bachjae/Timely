@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -39,17 +41,24 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelTimeManager
@@ -66,6 +75,7 @@ import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
 import com.example.ui.schedule.VisibleHourRange
+import com.example.ui.schedule.DragReschedule
 import com.example.ui.viewmodel.NavigationTab
 import com.example.ui.viewmodel.PlannerUiState
 import com.example.ui.viewmodel.PlannerViewModel
@@ -73,6 +83,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun TimeBlockedCalendarScreen(
@@ -514,6 +525,7 @@ fun TimeBlockedCalendarScreen(
                 onMoveToBacklog = { task -> viewModel.moveTaskToBacklog(task) },
                 onEdit = { task -> viewModel.openAddTaskDialog(task) },
                 onDelete = { task -> viewModel.deleteTask(task) },
+                onRescheduleTo = { task, minutes -> viewModel.rescheduleTaskTo(task, minutes) },
                 maskTitles = uiState.settings.privacyMaskingEnabled
             )
         }
@@ -527,6 +539,7 @@ private fun HourlySlotRow(
     currentMinute: Int?,
     tasks: List<TaskBlockEntity>,
     onSlotClick: () -> Unit,
+    onRescheduleTo: (TaskBlockEntity, Int) -> Unit,
     onToggleCompletion: (TaskBlockEntity) -> Unit,
     onTogglePin: (TaskBlockEntity) -> Unit,
     onToggleDefensiveLock: (TaskBlockEntity) -> Unit,
@@ -612,19 +625,24 @@ private fun HourlySlotRow(
                         if (task.travelTimeMinutes > 0) {
                             TravelLegRow(task)
                         }
-                        TaskBlockCard(
+                        DraggableBlock(
                             task = task,
-                            onToggleCompletion = { onToggleCompletion(task) },
-                            onTogglePin = { onTogglePin(task) },
-                            onToggleDefensiveLock = { onToggleDefensiveLock(task) },
-                            onStartFocus = { onStartFocus(task) },
-                            onMeetingRanLong = { extra -> onMeetingRanLong(task, extra) },
-                            onDeferToTomorrow = { onDeferToTomorrow(task) },
-                            onMoveToBacklog = { onMoveToBacklog(task) },
-                            onEdit = { onEdit(task) },
-                            onDelete = { onDelete(task) },
-                            maskTitle = maskTitles
-                        )
+                            onRescheduleTo = { minutes -> onRescheduleTo(task, minutes) }
+                        ) {
+                            TaskBlockCard(
+                                task = task,
+                                onToggleCompletion = { onToggleCompletion(task) },
+                                onTogglePin = { onTogglePin(task) },
+                                onToggleDefensiveLock = { onToggleDefensiveLock(task) },
+                                onStartFocus = { onStartFocus(task) },
+                                onMeetingRanLong = { extra -> onMeetingRanLong(task, extra) },
+                                onDeferToTomorrow = { onDeferToTomorrow(task) },
+                                onMoveToBacklog = { onMoveToBacklog(task) },
+                                onEdit = { onEdit(task) },
+                                onDelete = { onDelete(task) },
+                                maskTitle = maskTitles
+                            )
+                        }
                     }
                 }
             } else {
@@ -661,6 +679,91 @@ private fun HourlySlotRow(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Wraps a block so it can be picked up and moved to another time.
+ *
+ * Long-press to lift, drag to move. A long press rather than a plain drag because the grid is
+ * inside a vertically scrolling list, and a bare drag gesture would fight the scroll — pressing
+ * first is what tells the two apart.
+ *
+ * A pinned block refuses to move: the pin is a promise that Auto-Schedule will not move it, and a
+ * gesture that quietly overrode that would make the pin meaningless. Everything else lifts.
+ */
+@Composable
+private fun DraggableBlock(
+    task: TaskBlockEntity,
+    onRescheduleTo: (Int) -> Unit,
+    content: @Composable () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val pxPerHour = with(density) { DragReschedule.DP_PER_HOUR.dp.toPx() }
+
+    var dragPx by remember(task.id) { mutableFloatStateOf(0f) }
+    var isDragging by remember(task.id) { mutableStateOf(false) }
+
+    val proposedStart = DragReschedule.startForDrag(
+        originalStartMinutes = task.startTimeMinutes,
+        dragPx = dragPx,
+        pxPerHour = pxPerHour,
+        durationMinutes = task.durationMinutes
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (isDragging) 1f else 0f)
+            .offset { IntOffset(0, dragPx.roundToInt()) }
+            .pointerInput(task.id, task.isPinned) {
+                if (task.isPinned) return@pointerInput
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        isDragging = true
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        dragPx += amount.y
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        val landedOn = DragReschedule.startForDrag(
+                            task.startTimeMinutes, dragPx, pxPerHour, task.durationMinutes
+                        )
+                        dragPx = 0f
+                        if (DragReschedule.isRealMove(task.startTimeMinutes, landedOn)) {
+                            onRescheduleTo(landedOn)
+                        }
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        dragPx = 0f
+                    }
+                )
+            }
+    ) {
+        content()
+
+        // The time it will land on, following the finger. Dragging without this is guesswork.
+        if (isDragging) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 10.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = Slate900
+            ) {
+                Text(
+                    text = TravelTimeManager.formatMinutesToTime(proposedStart),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
             }
         }
     }

@@ -23,8 +23,12 @@ import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.AccessoryCatalog
 import com.example.domain.gamification.GamificationEngine
+import com.example.domain.companion.DaySummary
+import com.example.domain.companion.PairingCode
+import com.example.domain.companion.SharedCompanion
 import com.example.domain.gamification.SeedEconomy
 import com.example.domain.schedule.DayHours
+import com.example.widget.TimmyWidgetProvider
 import com.example.domain.schedule.WeeklyHours
 import com.example.domain.onboarding.HabitChoice
 import com.example.domain.onboarding.HabitPresets
@@ -95,6 +99,16 @@ class PlannerViewModel(
     /** Ticks once a minute so mood/energy/harmony re-evaluate against the real clock even with no DB writes. */
     private val _nowTick = MutableStateFlow(System.currentTimeMillis())
 
+    /**
+     * The date the past-day settle has already run for.
+     *
+     * Settling once at startup was not enough. A phone keeps a process alive for days, so someone
+     * who never force-quits the app crossed midnight with yesterday's blocks still sitting there
+     * unticked -- the very thing settling exists to prevent. The minute tick re-runs it the moment
+     * the date rolls over.
+     */
+    private var settledForDate: String? = null
+
     init {
         viewModelScope.launch {
             while (true) {
@@ -125,6 +139,13 @@ class PlannerViewModel(
                     val (core, config) = pair
                     val todayDateString = SampleDataProvider.getTodayDateString()
                     val nowMinutes = SampleDataProvider.getNowMinutesOfDay()
+
+                    // A new day has begun since the last pass: settle whatever yesterday left open.
+                    if (settledForDate != todayDateString) {
+                        settledForDate = todayDateString
+                        launchSafely { repository.settlePastDays() }
+                    }
+
                     val todayTasks = core.allTasks.filter { it.dateString == todayDateString && !it.isBacklog }
                     val todayRitual = core.rituals.find { it.dateString == todayDateString }
 
@@ -133,6 +154,11 @@ class PlannerViewModel(
                     val harmony = GamificationEngine.computeHarmonyScore(todayTasks, todayRitual)
                     val contract = GamificationEngine.evaluateContract(todayTasks, todayRitual)
                     val energy = GamificationEngine.currentEnergy(core.mascotProfile, now)
+
+                    // Timmy's face on the home screen tracks the same data as his face in the
+                    // app. Without this the launcher would only catch up on its own half-hourly
+                    // poll, so ticking a block off left the widget visibly stale.
+                    TimmyWidgetProvider.refresh(getApplication())
 
                     // Merged into whatever the state is *now*, rather than into a snapshot taken
                     // when this emission was assembled.
@@ -179,9 +205,23 @@ class PlannerViewModel(
             }
         }
 
-        // Settle any day that finished while the app was closed. Runs once at startup rather than
-        // on every emission, since it writes.
+        // Settle any day that finished while the app was closed. The observer re-runs this
+        // whenever the date changes underneath a running app.
         launchSafely { repository.settlePastDays() }
+
+        // A shared Timmy, if one is paired.
+        viewModelScope.launch {
+            repository.observeCompanionPairing().collect { pairing ->
+                _uiState.update {
+                    it.copy(
+                        pairingCode = pairing?.pairingCode.orEmpty(),
+                        partnerName = pairing?.partnerName.orEmpty(),
+                        companionSyncReachesPartner = repository.canReachCompanionPartner
+                    )
+                }
+                if (pairing != null) refreshSharedCompanion()
+            }
+        }
     }
 
     /**
@@ -348,6 +388,23 @@ class PlannerViewModel(
                 return@launchSafely
             }
             showSnackbar("Scheduled '${task.title}' at ${formatMinutesToTime(placedAt)}")
+        }
+    }
+
+    /**
+     * Moves a block to a new time on the same day, from a drag on the calendar.
+     *
+     * The block becomes fixed-time by definition: the user has just said, with their finger,
+     * exactly when they want it. Travel is re-fitted afterwards, since moving a block changes
+     * whether the journey to it still fits.
+     */
+    fun rescheduleTaskTo(task: TaskBlockEntity, startMinutes: Int) {
+        launchSafely {
+            repository.updateTask(
+                task.copy(startTimeMinutes = startMinutes.coerceIn(0, 1439), hasFixedTime = true)
+            )
+            repository.recalculateTravelBuffersForDate(task.dateString)
+            showSnackbar("Moved '${task.title}' to ${formatMinutesToTime(startMinutes)}")
         }
     }
 
@@ -1106,6 +1163,83 @@ class PlannerViewModel(
     override fun onCleared() {
         super.onCleared()
         FocusAudioSynthesizer.stopSound()
+    }
+
+    // --- Shared Timmy ---
+
+    /**
+     * Starts sharing, or joins someone who already has.
+     *
+     * Both people end up holding the same code; whoever generated it reads it out. The code is
+     * normalised on the way in, because "was that an O or a zero" should never be why this fails.
+     */
+    fun pairCompanion(rawCode: String, myName: String) {
+        launchSafely {
+            val code = PairingCode.normalise(rawCode)
+            if (!PairingCode.isValid(code)) {
+                showSnackbar("That code needs ${PairingCode.LENGTH} characters.")
+                return@launchSafely
+            }
+            repository.pairCompanion(code, myName.trim().ifBlank { "You" })
+                .onSuccess {
+                    showSnackbar("Sharing Timmy under $code.")
+                    refreshSharedCompanion()
+                }
+                .onFailure { showSnackbar("Couldn't set that up. Try again.") }
+        }
+    }
+
+    fun generatePairingCode(): String = PairingCode.generate()
+
+    fun unpairCompanion() {
+        launchSafely {
+            val code = _uiState.value.pairingCode
+            if (code.isBlank()) return@launchSafely
+            repository.unpairCompanion(code)
+            _uiState.update { it.copy(sharedState = null, pairingCode = "", partnerName = "") }
+            showSnackbar("Timmy is yours alone again.")
+        }
+    }
+
+    /**
+     * Publishes today's progress and reads back the partner's.
+     *
+     * The summary carries counts and a score, never titles: sharing a companion should not mean
+     * sharing a calendar.
+     */
+    fun refreshSharedCompanion() {
+        launchSafely {
+            val state = _uiState.value
+            if (state.pairingCode.isBlank()) return@launchSafely
+
+            val todayTasks = state.allTasks.filter {
+                it.dateString == state.todayDateString && !it.isBacklog
+            }
+            val mine = DaySummary(
+                displayName = "You",
+                dateString = state.todayDateString,
+                completedCount = todayTasks.count { it.isCompleted },
+                totalCount = todayTasks.size,
+                overdueCount = todayTasks.count {
+                    !it.isCompleted &&
+                        (it.startTimeMinutes + it.durationMinutes) < state.currentMinuteOfDay - 30
+                },
+                harmonyScore = state.harmony.total,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+
+            repository.syncCompanion(mine)
+                .onSuccess { partner ->
+                    _uiState.update {
+                        it.copy(
+                            sharedState = SharedCompanion.evaluate(
+                                mine, partner, System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+                .onFailure { showSnackbar("Couldn't reach your partner's Timmy.") }
+        }
     }
 
     // --- Saved places ---

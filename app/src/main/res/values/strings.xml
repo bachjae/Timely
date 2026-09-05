@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Timely</string>
+    <string name="widget_timmy_description">Timmy</string>
+    <string name="widget_description">Timmy and how your day is going.</string>
 </resources>

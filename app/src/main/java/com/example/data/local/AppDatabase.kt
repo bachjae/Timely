@@ -15,9 +15,10 @@ import androidx.room.RoomDatabase
         CalendarSubscriptionEntity::class,
         AppSettingsEntity::class,
         SeedLedgerEntity::class,
-        SavedPlaceEntity::class
+        SavedPlaceEntity::class,
+        CompanionPairingEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -30,6 +31,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun appSettingsDao(): AppSettingsDao
     abstract fun seedLedgerDao(): SeedLedgerDao
     abstract fun savedPlaceDao(): SavedPlaceDao
+    abstract fun companionPairingDao(): CompanionPairingDao
 
     companion object {
         @Volatile

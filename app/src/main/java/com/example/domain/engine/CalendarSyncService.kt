@@ -169,6 +169,15 @@ class CalendarSyncService(
         // suppressed, and the imported copy losing to it is the right way round.
         val fromOtherCalendars = taskDao.getImportedTasksExcludingSubscription(subscription.id)
 
+        // Locations the user has already set, indexed by the series they belong to. A weekly gym
+        // session should be addressed once, not every week -- so a new occurrence inherits the
+        // place from any earlier occurrence of the same event.
+        val locationsBySeries = taskDao.getTasksWithLocation()
+            .mapNotNull { row ->
+                ActivityMatcher.seriesKeyOf(row.externalUid, row.title)?.let { it to row }
+            }
+            .toMap()
+
         var added = 0
         var updated = 0
         var suppressed = 0
@@ -183,18 +192,22 @@ class CalendarSyncService(
                     suppressed++
                     continue
                 }
-                toWrite += event
+                toWrite += event.withInferredCategory().withRememberedLocation(locationsBySeries)
                 added++
                 continue
             }
-            // Carry the calendar's authoritative fields onto the row, keeping everything the user owns.
+            // Carry the calendar's authoritative fields onto the row, keeping everything the user
+            // owns. A location the user set by hand outranks a blank one from the feed: most
+            // calendar events carry no location at all, and overwriting theirs with "" every sync
+            // is how the address they typed kept disappearing.
             val merged = previous.copy(
                 title = event.title,
                 description = event.description,
                 dateString = event.dateString,
                 startTimeMinutes = event.startTimeMinutes,
                 durationMinutes = event.durationMinutes,
-                location = event.location
+                location = event.location.ifBlank { previous.location },
+                category = previous.category
             )
             if (merged != previous) {
                 toWrite += merged
@@ -220,6 +233,45 @@ class CalendarSyncService(
             updated = updated,
             removed = stale.size,
             suppressedDuplicates = suppressed
+        )
+    }
+
+    /**
+     * Gives an imported event a category from its title.
+     *
+     * Everything arrived as the entity default, "Work", so the scheduler treated a gym session as
+     * work -- which meant it was skipped on a day off, counted in meeting load, and never
+     * recognised as the exercise the user had already planned.
+     */
+    private fun TaskBlockEntity.withInferredCategory(): TaskBlockEntity {
+        val inferred = ActivityMatcher.inferCategory(title) ?: return this
+        return copy(category = inferred, energyLevel = energyLevelFor(inferred))
+    }
+
+    private fun energyLevelFor(category: String): String = when (category) {
+        "Deep Work" -> "HIGH_DEEP"
+        "Work" -> "MEDIUM_COLLAB"
+        "Exercise", "Health" -> "EVENING_ROUTINE"
+        "Home", "Relationship" -> "EVENING_ROUTINE"
+        else -> "LOW_SHALLOW"
+    }
+
+    /** Inherits the place from an earlier occurrence of the same repeating event. */
+    private fun TaskBlockEntity.withRememberedLocation(
+        locationsBySeries: Map<String, TaskBlockEntity>
+    ): TaskBlockEntity {
+        if (location.isNotBlank()) return this
+        val series = ActivityMatcher.seriesKeyOf(externalUid, title) ?: return this
+        val remembered = locationsBySeries[series] ?: return this
+        return copy(
+            location = remembered.location,
+            latitude = remembered.latitude,
+            longitude = remembered.longitude,
+            formattedAddress = remembered.formattedAddress,
+            travelMode = remembered.travelMode,
+            originLocation = remembered.originLocation,
+            travelTimeMinutes = remembered.travelTimeMinutes,
+            distanceKm = remembered.distanceKm
         )
     }
 

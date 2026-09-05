@@ -69,6 +69,15 @@ interface TaskBlockDao {
      */
     @Query("SELECT * FROM task_blocks WHERE calendarSubscriptionId != 0 AND calendarSubscriptionId != :subscriptionId")
     suspend fun getImportedTasksExcludingSubscription(subscriptionId: Long): List<TaskBlockEntity>
+
+    /**
+     * Every block that has a place attached, newest first.
+     *
+     * Used to carry a location the user set on one occurrence of a repeating event onto the rest
+     * of the series, so a weekly gym session is addressed once rather than every week.
+     */
+    @Query("SELECT * FROM task_blocks WHERE location != '' ORDER BY dateString DESC")
+    suspend fun getTasksWithLocation(): List<TaskBlockEntity>
 }
 
 @Dao
@@ -200,4 +209,22 @@ interface SavedPlaceDao {
 
     @Query("DELETE FROM saved_places WHERE id = :id")
     suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface CompanionPairingDao {
+    @Query("SELECT * FROM companion_pairing WHERE isActive = 1 LIMIT 1")
+    fun observeActive(): Flow<CompanionPairingEntity?>
+
+    @Query("SELECT * FROM companion_pairing WHERE isActive = 1 LIMIT 1")
+    suspend fun getActive(): CompanionPairingEntity?
+
+    @Query("SELECT * FROM companion_pairing WHERE pairingCode = :code LIMIT 1")
+    suspend fun find(code: String): CompanionPairingEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(pairing: CompanionPairingEntity)
+
+    @Query("DELETE FROM companion_pairing WHERE pairingCode = :code")
+    suspend fun deleteByCode(code: String)
 }

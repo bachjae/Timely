@@ -3,6 +3,7 @@ package com.example.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,44 +72,58 @@ fun CsvExportDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp)
+                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp)
             ) {
-                // Header
+                // Header.
+                //
+                // The title, its icon and the close button shared one row inside a fixed-width
+                // dialog, so "Export Productivity CSV" at titleLarge had nowhere to go and
+                // collided with the X. The close button now sits on its own line above a title
+                // that has the full width to itself.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(40.dp).testTag("btn_close_csv")
                     ) {
-                        Icon(Icons.Filled.FileDownload, contentDescription = "CSV Export", tint = DarkCharcoal)
-                        Text(
-                            text = "Export Productivity CSV",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = DarkCharcoal
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = DarkCharcoal)
+                        Icon(Icons.Filled.Close, contentDescription = "Close", tint = OnLightNeutral)
                     }
                 }
 
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.FileDownload,
+                        contentDescription = null,
+                        tint = DarkCharcoal,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Export your data",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = DarkCharcoal
+                    )
+                }
+
                 Text(
-                    text = "Offline audit logs with planned vs actual durations, categories, and habit streaks for data analysis.",
+                    text = "Every block and habit as a spreadsheet — planned against actual time, " +
+                        "categories and streaks. It never leaves your phone unless you send it somewhere.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = OnLightNeutral,
-                    modifier = Modifier.padding(vertical = 4.dp)
+                    modifier = Modifier.padding(top = 8.dp)
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // CSV Preview Box
+                // Preview
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(200.dp)
+                        .height(180.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(LightNeutralCard)
                         .padding(12.dp)
@@ -118,51 +133,61 @@ fun CsvExportDialog(
                         text = csvContent,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
+                        lineHeight = 16.sp,
                         color = DarkCharcoal
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                // Actions: Copy to Clipboard
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // Actions, stacked. Side by side, each button had half a narrow dialog for an
+                // icon plus a label, so both captions were on the edge of truncating.
+                Button(
+                    onClick = {
+                        // Hands the CSV to whatever the user picked -- Drive, email, Files.
+                        // This button used to claim it had "Saved CSV to local encrypted document
+                        // vault", which was not a thing that existed: nothing was written anywhere.
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/csv"
+                            putExtra(Intent.EXTRA_TITLE, "timely-export.csv")
+                            putExtra(Intent.EXTRA_SUBJECT, "Timely export")
+                            putExtra(Intent.EXTRA_TEXT, csvContent)
+                        }
+                        runCatching {
+                            context.startActivity(Intent.createChooser(share, "Export your data"))
+                        }.onFailure {
+                            onShowSnackbar("Nothing on this phone can receive a file.")
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkCharcoal, contentColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("btn_download_csv")
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("AutoPlan Productivity CSV", csvContent)
-                            clipboard.setPrimaryClip(clip)
-                            onShowSnackbar("Copied CSV data to clipboard! 📋")
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("btn_copy_csv"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = DarkCharcoal, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copy CSV", color = DarkCharcoal)
-                    }
+                    Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Send it somewhere", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                }
 
-                    Button(
-                        onClick = {
-                            onShowSnackbar("Saved CSV to local encrypted document vault! 💾")
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = DarkCharcoal, contentColor = Color.White),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("btn_download_csv")
-                    ) {
-                        Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save CSV")
-                    }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Timely export", csvContent))
+                        onShowSnackbar("Copied to the clipboard.")
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("btn_copy_csv"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = DarkCharcoal, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Copy to clipboard", color = DarkCharcoal, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

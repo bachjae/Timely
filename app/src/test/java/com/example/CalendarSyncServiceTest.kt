@@ -208,6 +208,9 @@ class CalendarSyncServiceTest {
         override suspend fun getTasksForSubscription(subscriptionId: Long): List<TaskBlockEntity> =
             tasks.values.filter { it.calendarSubscriptionId == subscriptionId }
 
+        override suspend fun getTasksWithLocation(): List<TaskBlockEntity> =
+            tasks.values.filter { it.location.isNotBlank() }
+
         override suspend fun getImportedTasksExcludingSubscription(subscriptionId: Long): List<TaskBlockEntity> =
             tasks.values.filter { it.calendarSubscriptionId != 0L && it.calendarSubscriptionId != subscriptionId }
 

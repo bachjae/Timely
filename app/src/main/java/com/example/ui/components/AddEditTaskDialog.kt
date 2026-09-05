@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -59,12 +61,14 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import com.example.data.local.SavedPlaceEntity
+import com.example.data.remote.PlaceSearchService
+import com.example.data.remote.PlaceSuggestion
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelEstimate
 import com.example.domain.engine.TravelTimeManager
@@ -130,6 +134,12 @@ fun AddEditTaskDialog(
     var formattedAddress by remember { mutableStateOf(taskToEdit?.formattedAddress) }
     var distanceKm by remember { mutableStateOf(taskToEdit?.distanceKm) }
 
+    // Address search: which field is being searched, and what came back.
+    var searchingField by remember { mutableStateOf<String?>(null) }
+    var suggestions by remember { mutableStateOf<List<PlaceSuggestion>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchedNothing by remember { mutableStateOf(false) }
+
     var showMoreOptions by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var showDurationPicker by remember { mutableStateOf(false) }
@@ -138,6 +148,36 @@ fun AddEditTaskDialog(
 
     // Travel is only worth resolving once there is somewhere to go and somewhere to leave from.
     // Anything short of both is left blank rather than guessed at.
+    // Look up whichever location field is being edited, a beat after typing stops.
+    //
+    // The old design geocoded the raw text and silently took the first hit, so "Gym" resolved to
+    // somebody's gym on another continent with nothing on screen to say so. Candidates are shown
+    // and the user picks; only then does the block carry coordinates.
+    LaunchedEffect(searchingField, location, originLocation) {
+        val query = when (searchingField) {
+            "destination" -> location
+            "origin" -> originLocation
+            else -> null
+        }
+        if (query == null || query.isBlank()) {
+            suggestions = emptyList()
+            searchedNothing = false
+            return@LaunchedEffect
+        }
+        // A saved place is already resolved; there is nothing to search for.
+        if (savedPlaces.any { it.label.equals(query.trim(), ignoreCase = true) }) {
+            suggestions = emptyList()
+            searchedNothing = false
+            return@LaunchedEffect
+        }
+        delay(ADDRESS_SEARCH_DEBOUNCE_MILLIS)
+        isSearching = true
+        val found = PlaceSearchService.search(query)
+        isSearching = false
+        suggestions = found
+        searchedNothing = found.isEmpty() && query.trim().length >= 3
+    }
+
     LaunchedEffect(location, originLocation, travelMode, savedPlaces) {
         val destination = location.trim()
         val origin = originLocation.trim()
@@ -176,15 +216,25 @@ fun AddEditTaskDialog(
         if (!durationChosen) durationMinutes = typicalDurationFor(category)
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    // A full-screen overlay in the normal composition, not a Dialog.
+    //
+    // `Dialog` puts the content in its own window, and that window is sized to its content rather
+    // than to the screen -- `usePlatformDefaultWidth = false` frees the width but not the height.
+    // A form taller than the display therefore measured against constraints larger than the
+    // screen: the Save header stayed put but the body ran off the bottom with no scroll range,
+    // which is why the button and the lower half of the form could not be reached. Rendered here,
+    // it gets the real window constraints and real insets, exactly like the focus session does.
+    BackHandler(onBack = onDismiss)
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
 
                 // --- Header: never scrolls, so Save is always one tap away ---
                 Row(
@@ -374,9 +424,31 @@ fun AddEditTaskDialog(
                             icon = Icons.Filled.LocationOn,
                             placeholder = "Add a location",
                             value = location,
-                            onValueChange = { location = it },
+                            onValueChange = {
+                                location = it
+                                searchingField = "destination"
+                                // The typed text no longer describes the pinned point.
+                                latitude = null
+                                longitude = null
+                                formattedAddress = null
+                            },
                             testTag = "input_task_location"
                         )
+                        if (searchingField == "destination") {
+                            AddressSuggestions(
+                                suggestions = suggestions,
+                                isSearching = isSearching,
+                                foundNothing = searchedNothing,
+                                onPick = { picked ->
+                                    location = picked.fullAddress
+                                    latitude = picked.latitude
+                                    longitude = picked.longitude
+                                    formattedAddress = picked.fullAddress
+                                    suggestions = emptyList()
+                                    searchingField = null
+                                }
+                            )
+                        }
                         // Places the user has named, one tap away. Typing a full address into
                         // every block is what stops travel times ever being used.
                         if (savedPlaces.isNotEmpty()) {
@@ -392,9 +464,24 @@ fun AddEditTaskDialog(
                                 icon = Icons.Filled.DirectionsCar,
                                 placeholder = "Travelling from…",
                                 value = originLocation,
-                                onValueChange = { originLocation = it },
+                                onValueChange = {
+                                    originLocation = it
+                                    searchingField = "origin"
+                                },
                                 testTag = "input_task_origin"
                             )
+                            if (searchingField == "origin") {
+                                AddressSuggestions(
+                                    suggestions = suggestions,
+                                    isSearching = isSearching,
+                                    foundNothing = searchedNothing,
+                                    onPick = { picked ->
+                                        originLocation = picked.fullAddress
+                                        suggestions = emptyList()
+                                        searchingField = null
+                                    }
+                                )
+                            }
                             if (savedPlaces.isNotEmpty()) {
                                 PlaceChips(
                                     places = savedPlaces,
@@ -514,8 +601,7 @@ fun AddEditTaskDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp).navigationBarsPadding())
-                }
+                Spacer(modifier = Modifier.height(16.dp).navigationBarsPadding())
             }
         }
     }
@@ -533,6 +619,85 @@ fun AddEditTaskDialog(
         )
     }
 }
+
+/**
+ * The places the search came back with, or an honest line saying it found none.
+ *
+ * Nothing is resolved until one of these is tapped, so the app cannot quietly attach the wrong
+ * coordinates to a block.
+ */
+@Composable
+private fun AddressSuggestions(
+    suggestions: List<PlaceSuggestion>,
+    isSearching: Boolean,
+    foundNothing: Boolean,
+    onPick: (PlaceSuggestion) -> Unit
+) {
+    when {
+        isSearching -> {
+            Text(
+                text = "Searching…",
+                style = MaterialTheme.typography.labelMedium,
+                color = Slate500,
+                modifier = Modifier.padding(start = 60.dp, end = 20.dp, bottom = 12.dp)
+            )
+        }
+
+        foundNothing -> {
+            Text(
+                text = "No place found by that name. Try a street and town, or save it under " +
+                    "Your places in Settings.",
+                style = MaterialTheme.typography.labelMedium,
+                color = Slate500,
+                modifier = Modifier.padding(start = 60.dp, end = 20.dp, bottom = 12.dp)
+            )
+        }
+
+        suggestions.isNotEmpty() -> {
+            Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                suggestions.forEach { suggestion ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(suggestion) }
+                            .padding(start = 60.dp, end = 20.dp, top = 10.dp, bottom = 10.dp)
+                            .testTag("suggestion_${suggestion.label}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            tint = Slate400,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = suggestion.label,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Slate900,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (suggestion.detail.isNotBlank()) {
+                                Text(
+                                    text = suggestion.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate500,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** How long typing has to stop before a lookup is worth making. */
+private const val ADDRESS_SEARCH_DEBOUNCE_MILLIS = 450L
 
 /**
  * Expands a saved place's name into the address it was geocoded from.

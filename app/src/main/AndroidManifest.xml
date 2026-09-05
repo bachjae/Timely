@@ -32,6 +32,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          Timmy on the home screen. Home-screen only: Android has no general lock-screen widget
+          API, so there is nothing to declare for one.
+        -->
+        <receiver
+            android:name=".widget.TimmyWidgetProvider"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/timmy_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

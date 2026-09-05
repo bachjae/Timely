@@ -30,6 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.companion.PairingCode
 import com.example.domain.gamification.AccessoryCatalog
 import com.example.domain.gamification.AccessorySlot
 import com.example.domain.gamification.GamificationEngine
@@ -67,6 +69,7 @@ import com.example.ui.mascot.AccessoryArt
 import com.example.ui.mascot.TimmyArt
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.AccentIndigoBg
+import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
 import com.example.ui.theme.Slate450
@@ -317,7 +320,194 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                     )
                 }
 
+                SharedTimmyCard(uiState, viewModel)
+
                 CompanionLedgerCard(uiState)
+            }
+        }
+    }
+}
+
+/**
+ * Sharing Timmy with someone else.
+ *
+ * The point of a shared companion is that neither person can carry the other: Timmy is only as
+ * happy as whoever is having the worse day, so abandoning your own plan is visible to someone who
+ * will notice. The rules for that live in [SharedCompanion] and are the same wherever the
+ * partner's day comes from.
+ *
+ * What is *not* built yet is the transport. Two phones cannot share anything without something in
+ * between, and Timely has no accounts and no server -- so this says so plainly rather than leaving
+ * someone waiting for a partner who cannot arrive. Everything else is real: the pairing, the
+ * storage, the joint mood.
+ */
+@Composable
+private fun SharedTimmyCard(uiState: PlannerUiState, viewModel: PlannerViewModel) {
+    var enteredCode by remember { mutableStateOf("") }
+    val isPaired = uiState.pairingCode.isNotBlank()
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 18.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White)
+            .padding(16.dp)
+            .testTag("shared_timmy_card")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("🤝", fontSize = 16.sp)
+            Text(
+                text = "Share Timmy",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Slate900
+            )
+        }
+
+        Text(
+            text = "Look after one Timmy together. He's only as happy as whichever of you is " +
+                "having the worse day — so you both have to keep up.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Slate500,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (isPaired) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = Slate100
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "Your code",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Slate500
+                    )
+                    Text(
+                        text = uiState.pairingCode,
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 4.sp
+                        ),
+                        color = Slate900,
+                        modifier = Modifier.testTag("text_pairing_code")
+                    )
+                    Text(
+                        text = if (uiState.partnerName.isNotBlank()) {
+                            "Shared with ${uiState.partnerName}"
+                        } else {
+                            "Read it out to whoever's joining you."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Slate500,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+
+            uiState.sharedState?.let { shared ->
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = TimmyArt.forMood(shared.mood)),
+                        contentDescription = null,
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = shared.summary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Slate900
+                        )
+                        Text(
+                            text = "Together: ${shared.jointHarmony}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate500
+                        )
+                    }
+                }
+            }
+
+            if (!uiState.companionSyncReachesPartner) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Timely can't reach another phone yet — it has no server and no " +
+                        "accounts, by design. Your side is being kept ready, and the moment " +
+                        "sharing has somewhere to go, this starts working with no setup.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate450
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Stop sharing",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = AccentIndigo,
+                modifier = Modifier
+                    .clickable { viewModel.unpairCompanion() }
+                    .testTag("btn_unpair_companion")
+            )
+        } else {
+            OutlinedTextField(
+                value = enteredCode,
+                onValueChange = { enteredCode = PairingCode.normalise(it) },
+                label = { Text("Their code") },
+                placeholder = { Text("6 characters") },
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("input_pairing_code")
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = PairingCode.isValid(enteredCode)) {
+                            viewModel.pairCompanion(enteredCode, "You")
+                        }
+                        .testTag("btn_join_companion"),
+                    color = if (PairingCode.isValid(enteredCode)) AccentIndigo else Slate200
+                ) {
+                    Text(
+                        text = "Join",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 13.dp),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (PairingCode.isValid(enteredCode)) Color.White else Slate500,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { viewModel.pairCompanion(viewModel.generatePairingCode(), "You") }
+                        .testTag("btn_create_companion"),
+                    color = Slate100
+                ) {
+                    Text(
+                        text = "Create a code",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 13.dp),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = Slate900,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         }
     }

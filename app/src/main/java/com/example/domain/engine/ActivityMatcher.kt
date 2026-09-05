@@ -107,6 +107,66 @@ object ActivityMatcher {
     }
 
     /**
+     * The series a block belongs to, for an event that repeats.
+     *
+     * A device calendar gives each occurrence its own UID (`device:<eventId>:<startMillis>`), so
+     * the event id alone identifies the series. An .ics feed reuses one UID across a recurrence,
+     * so the UID is already the series. A locally-created block has no UID and falls back to its
+     * activity, which is what makes "set the location once" work for a weekly gym session the
+     * user typed in themselves.
+     *
+     * Returns null when there is nothing stable to key on -- an untitled one-off.
+     */
+    fun seriesKeyOf(externalUid: String, title: String): String? {
+        val uid = externalUid.trim()
+        if (uid.startsWith(DEVICE_UID_PREFIX)) {
+            // device:<eventId>:<startMillis> -- drop the occurrence, keep the event.
+            val eventId = uid.removePrefix(DEVICE_UID_PREFIX).substringBefore(':')
+            if (eventId.isNotBlank()) return "$DEVICE_UID_PREFIX$eventId"
+        }
+        if (uid.isNotBlank()) return uid
+        return activityKey(title).takeIf { it.isNotEmpty() }?.let { "activity:$it" }
+    }
+
+    private const val DEVICE_UID_PREFIX = "device:"
+
+    /**
+     * The category an event title implies.
+     *
+     * Imported calendar events all arrived as "Work", because that is the entity default and a
+     * feed carries no notion of Timely's categories. That made every gym session look like work
+     * to the scheduler, the day-off filter and the analytics alike.
+     *
+     * Returns null when the title says nothing useful, so the caller keeps whatever it had rather
+     * than being handed a guess dressed up as a fact.
+     */
+    fun inferCategory(title: String): String? = when (activityKey(title)) {
+        "gym", "run", "walk", "cycle", "swim", "yoga" -> "Exercise"
+        "meditate" -> "Health"
+        "read", "journal" -> "Home"
+        "study" -> "Deep Work"
+        "lunch" -> "Essential"
+        "standup", "1:1", "call" -> "Work"
+        else -> inferFromKeywords(title)
+    }
+
+    /** Words that name a kind of commitment without naming an activity. */
+    private fun inferFromKeywords(title: String): String? {
+        val text = title.lowercase()
+        return when {
+            listOf("doctor", "dentist", "gp", "clinic", "appointment", "therapy", "physio")
+                .any { text.contains(it) } -> "Health"
+            listOf("meeting", "sync", "review", "interview", "client", "standup", "sprint", "demo")
+                .any { text.contains(it) } -> "Work"
+            listOf("dinner", "birthday", "date", "drinks", "party", "wedding", "family")
+                .any { text.contains(it) } -> "Relationship"
+            listOf("clean", "laundry", "shopping", "groceries", "chores", "repair")
+                .any { text.contains(it) } -> "Home"
+            else -> null
+        }
+    }
+
+    /**
      * True when [dayTasks] already covers [habitTitle] -- the check that stops a "Workout" habit
      * being added to a day that already has "Gym" on it.
      */

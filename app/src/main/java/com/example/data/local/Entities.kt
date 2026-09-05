@@ -268,3 +268,36 @@ data class SavedPlaceEntity(
     /** Ordering in the picker; most-used first is a later refinement. */
     val sortOrder: Int = 0
 )
+
+/**
+ * A shared-Timmy pairing, and the last day each side published.
+ *
+ * One row per pairing code. Both sides' summaries live here because the local implementation of
+ * [com.example.domain.companion.CompanionSync] has nowhere else to put them; a networked
+ * implementation would fill `partner*` from the wire instead, and nothing else would change.
+ */
+@Entity(tableName = "companion_pairing")
+data class CompanionPairingEntity(
+    @PrimaryKey
+    val pairingCode: String,
+    val myName: String = "",
+    val partnerName: String = "",
+    val isActive: Boolean = true,
+    val createdAtMillis: Long = 0L,
+
+    /** My most recent published day. */
+    val myDateString: String = "",
+    val myCompleted: Int = 0,
+    val myTotal: Int = 0,
+    val myOverdue: Int = 0,
+    val myHarmony: Int = 0,
+    val myUpdatedAtMillis: Long = 0L,
+
+    /** The partner's most recent day, as last received. */
+    val partnerDateString: String = "",
+    val partnerCompleted: Int = 0,
+    val partnerTotal: Int = 0,
+    val partnerOverdue: Int = 0,
+    val partnerHarmony: Int = 0,
+    val partnerUpdatedAtMillis: Long = 0L
+)

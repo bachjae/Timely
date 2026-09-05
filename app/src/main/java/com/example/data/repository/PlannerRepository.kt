@@ -12,11 +12,16 @@ import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.SeedLedgerEntity
 import com.example.data.local.sanitized
 import com.example.data.local.TaskBlockEntity
-import com.example.data.remote.OpenStreetMapGeocodingService
+import com.example.data.remote.PlaceSearchService
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.gamification.GamificationEngine
+import com.example.data.local.CompanionPairingEntity
+import com.example.domain.companion.CompanionStore
+import com.example.domain.companion.CompanionSync
+import com.example.domain.companion.DaySummary
+import com.example.domain.companion.LocalCompanionSync
 import com.example.domain.schedule.DayHours
 import com.example.domain.schedule.PastDayReconciler
 import com.example.domain.schedule.WeeklyHours
@@ -45,6 +50,79 @@ class PlannerRepository(
     private val settingsDao = database.appSettingsDao()
     private val seedLedgerDao = database.seedLedgerDao()
     private val savedPlaceDao = database.savedPlaceDao()
+    private val companionDao = database.companionPairingDao()
+
+    /**
+     * Shared-Timmy storage, kept behind [CompanionStore] so the sync implementation never touches
+     * Room directly -- which is what lets a networked one replace it without changes here.
+     */
+    private val companionStore = object : CompanionStore {
+        override suspend fun saveMySummary(code: String, summary: DaySummary) {
+            val existing = companionDao.find(code) ?: CompanionPairingEntity(
+                pairingCode = code,
+                createdAtMillis = System.currentTimeMillis()
+            )
+            companionDao.upsert(
+                existing.copy(
+                    myName = summary.displayName,
+                    myDateString = summary.dateString,
+                    myCompleted = summary.completedCount,
+                    myTotal = summary.totalCount,
+                    myOverdue = summary.overdueCount,
+                    myHarmony = summary.harmonyScore,
+                    myUpdatedAtMillis = summary.updatedAtMillis
+                )
+            )
+        }
+
+        override suspend fun readPartnerSummary(code: String): DaySummary? {
+            val row = companionDao.find(code) ?: return null
+            if (row.partnerName.isBlank() || row.partnerUpdatedAtMillis == 0L) return null
+            return DaySummary(
+                displayName = row.partnerName,
+                dateString = row.partnerDateString,
+                completedCount = row.partnerCompleted,
+                totalCount = row.partnerTotal,
+                overdueCount = row.partnerOverdue,
+                harmonyScore = row.partnerHarmony,
+                updatedAtMillis = row.partnerUpdatedAtMillis
+            )
+        }
+
+        override suspend fun savePairing(code: String, myName: String) {
+            val existing = companionDao.find(code)
+            companionDao.upsert(
+                (existing ?: CompanionPairingEntity(
+                    pairingCode = code,
+                    createdAtMillis = System.currentTimeMillis()
+                )).copy(myName = myName, isActive = true)
+            )
+        }
+
+        override suspend fun readPartnerName(code: String): String? =
+            companionDao.find(code)?.partnerName?.takeIf { it.isNotBlank() }
+
+        override suspend fun clearPairing(code: String) = companionDao.deleteByCode(code)
+    }
+
+    /** The only implementation today keeps everything on this device -- see [CompanionSync]. */
+    private val companionSync: CompanionSync = LocalCompanionSync(companionStore)
+
+    val canReachCompanionPartner: Boolean get() = companionSync.canReachPartner
+
+    fun observeCompanionPairing(): Flow<CompanionPairingEntity?> = companionDao.observeActive()
+
+    suspend fun pairCompanion(code: String, myName: String): Result<String?> =
+        companionSync.pair(code, myName)
+
+    suspend fun unpairCompanion(code: String): Result<Unit> = companionSync.unpair(code)
+
+    /** Publishes today's progress for a paired partner, and reads back whatever they published. */
+    suspend fun syncCompanion(summary: DaySummary): Result<DaySummary?> {
+        val pairing = companionDao.getActive() ?: return Result.success(null)
+        companionSync.publish(pairing.pairingCode, summary).getOrElse { return Result.failure(it) }
+        return companionSync.fetchPartner(pairing.pairingCode, summary.displayName)
+    }
 
     private val calendarSync = CalendarSyncService(
         taskDao = taskDao,
@@ -296,16 +374,12 @@ class PlannerRepository(
     suspend fun saveSavedPlace(label: String, address: String, existingId: Long = 0L): SavePlaceOutcome {
         // Geocoded once, here, so every block that names this place inherits real coordinates
         // instead of re-resolving a free-text string on each edit.
-        val resolved = if (address.isNotBlank()) {
-            OpenStreetMapGeocodingService.resolveLocation(address)
-        } else {
-            null
-        }
+        val resolved = if (address.isNotBlank()) PlaceSearchService.resolveBest(address) else null
         val id = savedPlaceDao.upsert(
             SavedPlaceEntity(
                 id = existingId,
                 label = label,
-                address = resolved?.formattedAddress ?: address,
+                address = resolved?.fullAddress ?: address,
                 latitude = resolved?.latitude,
                 longitude = resolved?.longitude
             )

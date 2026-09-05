@@ -12,6 +12,7 @@ import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.HamsterMood
+import com.example.domain.companion.SharedState
 import com.example.domain.gamification.MoodContext
 import com.example.domain.onboarding.OnboardingDraft
 
@@ -74,6 +75,13 @@ data class PlannerUiState(
     ),
     val todaysContractRow: DailyContractEntity? = null,
     val timmyPageTab: TimmyPageTab = TimmyPageTab.MOOD,
+
+    // Shared Timmy. `sharedState` is null until a pairing exists.
+    val pairingCode: String = "",
+    val partnerName: String = "",
+    val sharedState: SharedState? = null,
+    /** False while the only sync implementation is the on-device one -- see CompanionSync. */
+    val companionSyncReachesPartner: Boolean = false,
     val recentSeedGain: Int? = null, // transient -- one-shot toast/animation trigger, cleared after consumption
 
     // Dialogs & Modals
