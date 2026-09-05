@@ -168,6 +168,14 @@ data class OnboardingDraft(
     val selectedDeviceCalendarIds: Set<Long> = emptySet(),
     /** True once the user has opened the "paste a link instead" path, which is the rarer case. */
     val showLinkEntry: Boolean = false,
+    /**
+     * What the user decided to call their companion.
+     *
+     * Asked at the *end* of setup rather than the start: by then they have watched him react to
+     * their first task, so the name lands on something they have met rather than on an icon.
+     * Blank means they skipped it and he keeps the default.
+     */
+    val companionName: String = "",
     /** How many device calendars were actually connected, for the summary screen to report. */
     val connectedCalendarCount: Int = 0
 ) {

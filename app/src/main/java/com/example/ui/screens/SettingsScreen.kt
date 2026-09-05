@@ -76,6 +76,7 @@ fun SettingsScreen(
 ) {
     val settings = uiState.settings
     val weekHours = remember(settings) { WeeklyHours.parse(settings) }
+    val settingsName = uiState.mascotProfile.name
     // Which weekday and which edge of its window the time picker is open for, if any.
     var editingDay by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var newPlaceLabel by remember { mutableStateOf("") }
@@ -336,7 +337,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(14.dp))
                 SettingsSwitchRow(
                     title = "${uiState.mascotProfile.name}'s nudges",
-                    subtitle = "Let Timmy speak up about an overdue block or a schedule collision.",
+                    subtitle = "Let ${settingsName} speak up about an overdue block or a schedule collision.",
                     checked = settings.moodNudgesEnabled,
                     enabled = settings.notificationsEnabled,
                     onCheckedChange = { viewModel.setMoodNudgesEnabled(it) },
@@ -403,36 +404,45 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = OnLightNeutral
                 )
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Label above, full-width button below.
+                //
+                // These shared a `SpaceBetween` row: an unconstrained two-line label on the left
+                // and a pill on the right, with nothing reserving room for either. The label ran
+                // into the pill and the pill's own word wrapped mid-button. Stacked, neither can
+                // squeeze the other.
+                Text(
+                    "Export as CSV",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = DarkCharcoal
+                )
+                Text(
+                    "Take your planned-versus-actual history with you.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OnLightNeutral,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
                 Spacer(modifier = Modifier.height(12.dp))
-                Row(
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { viewModel.triggerExportCsv() }
-                        .testTag("settings_export_row")
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .testTag("settings_export_row"),
+                    color = LimeChartreuse
                 ) {
-                    Column {
-                        Text(
-                            "Export as CSV",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = DarkCharcoal
-                        )
-                        Text(
-                            "Take your planned-vs-actual history with you.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OnLightNeutral
-                        )
-                    }
-                    Box(
+                    Text(
+                        text = "Export",
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(LimeChartreuse)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text("Export", color = OnAccentSolid, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                            .fillMaxWidth()
+                            .padding(vertical = 13.dp),
+                        color = OnAccentSolid,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }

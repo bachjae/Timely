@@ -2,6 +2,7 @@ package com.example.domain.engine
 
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.OpenStreetMapGeocodingService
+import com.example.data.remote.ResolvedLocation
 import java.util.Locale
 
 data class CommuteTrip(
@@ -38,7 +39,16 @@ sealed interface TravelEstimate {
         val durationIsMeasured: Boolean,
         val destinationLatitude: Double,
         val destinationLongitude: Double,
-        val destinationAddress: String
+        val destinationAddress: String,
+        /**
+         * True when the measured journey is implausibly long for a day's schedule.
+         *
+         * The UI shows both resolved addresses and makes the user confirm before this is held open
+         * in the day, because the usual cause is one endpoint having resolved somewhere else
+         * entirely -- and silently reserving six hours for it wrecks the schedule.
+         */
+        val needsConfirmation: Boolean = false,
+        val originAddress: String = ""
     ) : TravelEstimate
 
     data class Unavailable(val reason: String) : TravelEstimate
@@ -60,6 +70,18 @@ object TravelTimeManager {
      */
     private const val WALKING_KMH = 4.8
     private const val CYCLING_KMH = 15.0
+
+    /**
+     * Beyond this, a routed journey is almost certainly a geocoding accident rather than a commute.
+     *
+     * The failure this guards against is real and was reported: a 20-minute trip came back as 600
+     * miles and 6h30m, and the scheduler dutifully held six and a half hours open. That happens
+     * when one endpoint resolves to a same-named place in another country -- the router is right,
+     * it is the pair of points that is wrong. A result this large is reported as needing
+     * confirmation rather than applied silently.
+     */
+    const val IMPLAUSIBLE_MINUTES = 180
+    const val IMPLAUSIBLE_KM = 200.0
 
     fun getTravelModeEmoji(mode: String): String = when (mode.uppercase()) {
         "DRIVING" -> "🚗"
@@ -89,7 +111,9 @@ object TravelTimeManager {
     suspend fun estimateRoute(
         origin: String,
         destination: String,
-        mode: String = "DRIVING"
+        mode: String = "DRIVING",
+        originPoint: GeoPoint? = null,
+        destinationPoint: GeoPoint? = null
     ): TravelEstimate {
         val from = origin.trim()
         val to = destination.trim()
@@ -106,9 +130,16 @@ object TravelTimeManager {
             )
         }
 
-        val originLocation = OpenStreetMapGeocodingService.resolveLocation(from)
+        // Coordinates the user actually chose beat the text they typed.
+        //
+        // This used to geocode both strings every time, even when the user had just picked an exact
+        // address from the search list -- so a precise choice was thrown away and re-resolved, and
+        // a name like "Gym" could land on a different continent. When a point is known, it is used.
+        val originLocation = originPoint?.asResolved(from)
+            ?: OpenStreetMapGeocodingService.resolveLocation(from)
             ?: return TravelEstimate.Unavailable("Couldn't find \"$from\" on the map.")
-        val destinationLocation = OpenStreetMapGeocodingService.resolveLocation(to)
+        val destinationLocation = destinationPoint?.asResolved(to)
+            ?: OpenStreetMapGeocodingService.resolveLocation(to)
             ?: return TravelEstimate.Unavailable("Couldn't find \"$to\" on the map.")
 
         val route = OpenStreetMapGeocodingService.routeBetween(originLocation, destinationLocation)
@@ -130,9 +161,23 @@ object TravelTimeManager {
             durationIsMeasured = measured,
             destinationLatitude = destinationLocation.latitude,
             destinationLongitude = destinationLocation.longitude,
-            destinationAddress = destinationLocation.formattedAddress
+            destinationAddress = destinationLocation.formattedAddress,
+            // A journey this size is far more likely to be the wrong pin than a real commute.
+            needsConfirmation = minutes > IMPLAUSIBLE_MINUTES || route.distanceKm > IMPLAUSIBLE_KM,
+            originAddress = originLocation.formattedAddress
         )
     }
+
+    /** A point the user has already pinned, so it never needs looking up again. */
+    data class GeoPoint(val latitude: Double, val longitude: Double, val label: String = "")
+
+    private fun GeoPoint.asResolved(query: String) = ResolvedLocation(
+        query = query,
+        formattedAddress = label.ifBlank { query },
+        latitude = latitude,
+        longitude = longitude,
+        isGeocoded = true
+    )
 
     /** Formats a road distance as "3.2 mi (5.1 km)", or in feet when it is a short walk. */
     fun formatDistance(distanceKm: Double): String {

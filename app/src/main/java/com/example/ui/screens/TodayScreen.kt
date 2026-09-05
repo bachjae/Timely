@@ -110,7 +110,7 @@ fun TodayScreen(
     viewModel: PlannerViewModel,
     modifier: Modifier = Modifier
 ) {
-    var searchBarVisible by remember { mutableStateOf(false) }
+    val searchBarVisible = uiState.isSearchOpen
     var overflowOpen by remember { mutableStateOf(false) }
     var viewMode by remember { mutableStateOf("LIST") } // "LIST" or "TIMELINE"
     val coroutineScope = rememberCoroutineScope()
@@ -244,12 +244,9 @@ fun TodayScreen(
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
-                            onClick = {
-                                searchBarVisible = !searchBarVisible
-                                // Closing the bar drops the term with it. Leaving it behind
-                                // filtered the day to a search nothing on screen still showed.
-                                if (!searchBarVisible) viewModel.clearSearch()
-                            },
+                            // Closing the bar drops the term with it, and both live in one place
+                            // so leaving the tab cannot separate them.
+                            onClick = { viewModel.setSearchOpen(!searchBarVisible) },
                             modifier = Modifier
                                 .size(44.dp)
                                 .testTag("btn_top_search")

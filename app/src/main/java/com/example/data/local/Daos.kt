@@ -228,3 +228,54 @@ interface CompanionPairingDao {
     @Query("DELETE FROM companion_pairing WHERE pairingCode = :code")
     suspend fun deleteByCode(code: String)
 }
+
+@Dao
+interface DayWagerDao {
+    @Query("SELECT * FROM day_wagers WHERE dateString = :dateString LIMIT 1")
+    suspend fun find(dateString: String): DayWagerEntity?
+
+    @Query("SELECT * FROM day_wagers WHERE dateString = :dateString LIMIT 1")
+    fun observe(dateString: String): Flow<DayWagerEntity?>
+
+    @Query("SELECT * FROM day_wagers WHERE isSettled = 0 AND dateString < :beforeDate")
+    suspend fun unsettledBefore(beforeDate: String): List<DayWagerEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(wager: DayWagerEntity)
+}
+
+@Dao
+interface EarnedBadgeDao {
+    @Query("SELECT * FROM earned_badges ORDER BY earnedAtMillis DESC")
+    fun observeAll(): Flow<List<EarnedBadgeEntity>>
+
+    @Query("SELECT badgeId FROM earned_badges")
+    suspend fun earnedIds(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun award(badge: EarnedBadgeEntity): Long
+}
+
+@Dao
+interface HabitatItemDao {
+    @Query("SELECT * FROM habitat_items")
+    fun observeAll(): Flow<List<HabitatItemEntity>>
+
+    @Query("SELECT itemId FROM habitat_items")
+    suspend fun ownedIds(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: HabitatItemEntity)
+}
+
+@Dao
+interface DailyQuestDao {
+    @Query("SELECT * FROM daily_quests WHERE dateString = :dateString LIMIT 1")
+    fun observe(dateString: String): Flow<DailyQuestEntity?>
+
+    @Query("SELECT * FROM daily_quests WHERE dateString = :dateString LIMIT 1")
+    suspend fun find(dateString: String): DailyQuestEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(quests: DailyQuestEntity)
+}

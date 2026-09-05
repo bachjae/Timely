@@ -97,6 +97,30 @@ data class MascotProfileEntity(
     val xpToNextLevel: Int = 100,
     val seedsAvailable: Int = 0,
     val totalSeedsHarvested: Int = 0,
+    /**
+     * The rare currency. Golden seeds come only from real milestones -- a cleared week, a badge --
+     * and buy nothing but cosmetics.
+     *
+     * Two currencies because one cannot do both jobs. Ordinary seeds are earned constantly and
+     * spent on things that keep the day running (a streak freeze, a wager stake); if hats came out
+     * of the same pot, every cosmetic purchase would be a decision to go unprotected tomorrow.
+     */
+    val goldenSeeds: Int = 0,
+    val totalGoldenSeedsHarvested: Int = 0,
+
+    /** Consecutive days with a plan that was actually finished. See `StreakEngine`. */
+    val currentStreakDays: Int = 0,
+    val bestStreakDays: Int = 0,
+    /** The last date counted toward the streak, so a day is never counted twice. */
+    val lastStreakDate: String = "",
+    /**
+     * Freezes bought with seeds. One is spent automatically on a missed day rather than losing the
+     * streak: a streak you can lose in one bad evening is a streak people quit over.
+     */
+    val streakFreezes: Int = 0,
+
+    /** False until the user has given Timmy his name, which is asked at the end of setup. */
+    val hasBeenNamed: Boolean = false,
     val autopilotEnergy: Float = 0.5f, // 0f..1f, value as-of lastFedTimestamp (decays with time -- see GamificationEngine)
     val lastFedTimestamp: Long = 0L,
     val equippedAccessoriesCsv: String = "acc_glasses_default",
@@ -292,6 +316,7 @@ data class CompanionPairingEntity(
     val myOverdue: Int = 0,
     val myHarmony: Int = 0,
     val myUpdatedAtMillis: Long = 0L,
+    val myStreakDays: Int = 0,
 
     /** The partner's most recent day, as last received. */
     val partnerDateString: String = "",
@@ -299,5 +324,56 @@ data class CompanionPairingEntity(
     val partnerTotal: Int = 0,
     val partnerOverdue: Int = 0,
     val partnerHarmony: Int = 0,
-    val partnerUpdatedAtMillis: Long = 0L
+    val partnerUpdatedAtMillis: Long = 0L,
+    val partnerStreakDays: Int = 0,
+    val partnerStreakFreezes: Int = 0,
+    /** Kept days this week, for the shared weekly goal. */
+    val partnerKeptDaysThisWeek: Int = 0
+)
+
+/**
+ * A day the user staked seeds on clearing.
+ *
+ * One row per date. The stake is taken when the wager is placed, not when it settles, so the cost
+ * is felt at the moment of over-planning -- which is the entire point.
+ */
+@Entity(tableName = "day_wagers")
+data class DayWagerEntity(
+    @PrimaryKey
+    val dateString: String,
+    val stakedSeeds: Int,
+    /** How many blocks were on the day when the wager was placed. Padding it later is cheating. */
+    val blocksAtStake: Int,
+    val placedAtMillis: Long = 0L,
+    val isSettled: Boolean = false,
+    val wasWon: Boolean = false
+)
+
+/** A badge the user has earned, with the day they earned it. */
+@Entity(tableName = "earned_badges")
+data class EarnedBadgeEntity(
+    @PrimaryKey
+    val badgeId: String,
+    val earnedOnDate: String,
+    val earnedAtMillis: Long = 0L
+)
+
+/** A piece of furniture bought for Timmy's room. */
+@Entity(tableName = "habitat_items")
+data class HabitatItemEntity(
+    @PrimaryKey
+    val itemId: String,
+    val purchasedAtMillis: Long = 0L,
+    val isPlaced: Boolean = true
+)
+
+/** Which quests were drawn for a day, and which are done. */
+@Entity(tableName = "daily_quests")
+data class DailyQuestEntity(
+    @PrimaryKey
+    val dateString: String,
+    /** Comma-separated quest ids, in the order they were drawn. */
+    val questIdsCsv: String,
+    val claimedIdsCsv: String = "",
+    val allClaimedRewarded: Boolean = false
 )

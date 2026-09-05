@@ -23,10 +23,18 @@ import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.AccessoryCatalog
 import com.example.domain.gamification.GamificationEngine
+import com.example.domain.companion.CompanionAction
 import com.example.domain.companion.DaySummary
 import com.example.domain.companion.PairingCode
 import com.example.domain.companion.SharedCompanion
+import com.example.domain.engine.TravelTimeManager
+import com.example.domain.gamification.DailyQuests
+import com.example.domain.gamification.DayWager
+import com.example.domain.gamification.Encouragement
+import com.example.domain.gamification.HabitatCatalog
+import com.example.domain.gamification.QuestContext
 import com.example.domain.gamification.SeedEconomy
+import com.example.domain.gamification.StreakEngine
 import com.example.domain.schedule.DayHours
 import com.example.widget.TimmyWidgetProvider
 import com.example.domain.schedule.WeeklyHours
@@ -154,6 +162,15 @@ class PlannerViewModel(
                     val harmony = GamificationEngine.computeHarmonyScore(todayTasks, todayRitual)
                     val contract = GamificationEngine.evaluateContract(todayTasks, todayRitual)
                     val energy = GamificationEngine.currentEnergy(core.mascotProfile, now)
+                    val quests = DailyQuests.evaluate(
+                        todayDateString,
+                        QuestContext(
+                            tasks = todayTasks,
+                            ritual = todayRitual,
+                            nowMinutes = nowMinutes,
+                            travelMinutes = TravelTimeManager.getTotalTravelMinutes(todayTasks)
+                        )
+                    )
 
                     // Timmy's face on the home screen tracks the same data as his face in the
                     // app. Without this the launcher would only catch up on its own half-hourly
@@ -190,6 +207,8 @@ class PlannerViewModel(
                             harmony = harmony,
                             contractProgress = contract,
                             todaysContractRow = core.todaysContractRow,
+                            questProgress = quests,
+                            encouragement = Encouragement.forDate(todayDateString),
                             settings = config.settings ?: state.settings,
                             settingsLoaded = state.settingsLoaded || config.settings != null,
                             calendarSubscriptions = config.subscriptions
@@ -208,6 +227,41 @@ class PlannerViewModel(
         // Settle any day that finished while the app was closed. The observer re-runs this
         // whenever the date changes underneath a running app.
         launchSafely { repository.settlePastDays() }
+
+        // Progression: badges, the habitat, quest claims and today's wager.
+        viewModelScope.launch {
+            repository.observeEarnedBadges().collect { badges ->
+                _uiState.update { state -> state.copy(earnedBadgeIds = badges.map { it.badgeId }.toSet()) }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeHabitat().collect { items ->
+                _uiState.update { state -> state.copy(ownedHabitatIds = items.map { it.itemId }.toSet()) }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeQuests(SampleDataProvider.getTodayDateString()).collect { row ->
+                _uiState.update {
+                    it.copy(
+                        claimedQuestIds = row?.claimedIdsCsv
+                            ?.split(",")?.filter { id -> id.isNotBlank() }?.toSet().orEmpty()
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeWager(SampleDataProvider.getTodayDateString()).collect { wager ->
+                _uiState.update { it.copy(todaysWager = wager) }
+            }
+        }
+
+        // Close out any finished day: advance the streak, settle a wager, hand out badges.
+        launchSafely {
+            repository.closeFinishedDays().forEach { showSnackbar(it) }
+            repository.awardNewBadges().forEach { badge ->
+                showSnackbar("${badge.emoji} ${badge.title} — ${badge.detail}. +${badge.goldenSeeds} golden 🌟")
+            }
+        }
 
         // A shared Timmy, if one is paired.
         viewModelScope.launch {
@@ -270,6 +324,11 @@ class PlannerViewModel(
      */
     fun clearSearch() {
         _uiState.update { it.copy(searchQuery = "") }
+    }
+
+    /** Opens or closes the search bar. Closing always drops the term with it. */
+    fun setSearchOpen(open: Boolean) {
+        _uiState.update { it.copy(isSearchOpen = open, searchQuery = if (open) it.searchQuery else "") }
     }
 
     fun showSnackbar(message: String) {
@@ -938,11 +997,15 @@ class PlannerViewModel(
             // Setup is real work -- it is where the schedule, the habits and the calendars come
             // from -- so it pays like any other finished block. Skipping it does not, because
             // nothing was set up.
+            // The name is theirs, so it is written whether or not they completed every step.
+            val chosenName = _uiState.value.onboarding.companionName.trim()
+            if (chosenName.isNotEmpty()) repository.nameCompanion(chosenName)
+
             if (!skipped) {
                 awardSeeds(
                     SeedEconomy.ONBOARDING,
                     SeedEconomy.Payout.ONBOARDING,
-                    "🌻 +${SeedEconomy.Payout.ONBOARDING} seeds for getting Timmy set up. Go feed him."
+                    "🌻 +${SeedEconomy.Payout.ONBOARDING} seeds for getting him set up. Go feed him."
                 )
             }
 
@@ -1084,8 +1147,11 @@ class PlannerViewModel(
                 equipAccessory(accessoryId)
                 return@launchSafely
             }
-            if (profile.seedsAvailable < item.seedPrice) {
-                showSnackbar("Need ${item.seedPrice - profile.seedsAvailable} more seeds for ${item.displayName} 🌻")
+            if (profile.goldenSeeds < item.goldenPrice) {
+                showSnackbar(
+                    "Need ${item.goldenPrice - profile.goldenSeeds} more golden seed" +
+                        "${if (item.goldenPrice - profile.goldenSeeds == 1) "" else "s"} for ${item.displayName} 🌟"
+                )
                 return@launchSafely
             }
             val newUnlocked = unlocked + accessoryId
@@ -1093,7 +1159,7 @@ class PlannerViewModel(
                 .filterNot { AccessoryCatalog.byId(it)?.slot == item.slot }
                 .toSet() + accessoryId
             val updated = profile.copy(
-                seedsAvailable = profile.seedsAvailable - item.seedPrice,
+                goldenSeeds = profile.goldenSeeds - item.goldenPrice,
                 unlockedAccessoriesCsv = AccessoryCatalog.toCsv(newUnlocked),
                 equippedAccessoriesCsv = AccessoryCatalog.toCsv(newEquipped)
             )
@@ -1122,30 +1188,11 @@ class PlannerViewModel(
         }
     }
 
-    /** Claims today's "Heist Complete" reward once all 3 Daily Contract objectives are done. */
-    fun claimContractReward() {
-        launchSafely {
-            val today = _uiState.value.todayDateString
-            val progress = _uiState.value.contractProgress
-            if (!progress.allDone) return@launchSafely
-            val existing = repository.getContractOnce(today)
-            if (existing?.rewardClaimed == true) return@launchSafely
-            repository.saveContract(
-                DailyContractEntity(
-                    dateString = today,
-                    morningAnchorDone = progress.morningAnchorDone,
-                    zeroOverlapsDone = progress.zeroOverlapsDone,
-                    afternoonTriageDone = progress.afternoonTriageDone,
-                    rewardClaimed = true
-                )
-            )
-            awardSeeds(
-                SeedEconomy.contractCleared(today),
-                SeedEconomy.Payout.CONTRACT_CLEARED,
-                "🏆 All three cleared — Golden Seed Drop, +3 seeds"
-            )
-        }
-    }
+    // The "Heist Complete" claim is gone with the fixed Daily Contract it belonged to. Its three
+    // objectives never changed, so nobody read them after a couple of days; rotating quests
+    // replaced them and carry their own claim. The contract's progress still feeds the three chips
+    // on the home hero, which are a summary rather than a reward.
+
 
     /**
      * Pays out for something that happened, at most once ever.
@@ -1165,6 +1212,67 @@ class PlannerViewModel(
         FocusAudioSynthesizer.stopSound()
     }
 
+    // --- Progression ---
+
+    fun claimQuest(questId: String) {
+        launchSafely {
+            val seeds = repository.claimQuest(_uiState.value.todayDateString, questId)
+            if (seeds > 0) {
+                showSnackbar("+$seeds seed${if (seeds == 1) "" else "s"} 🌻")
+                repository.awardNewBadges().forEach { badge ->
+                    showSnackbar("${badge.emoji} ${badge.title} unlocked — +${badge.goldenSeeds} golden 🌟")
+                }
+            }
+        }
+    }
+
+    fun buyStreakFreeze() {
+        launchSafely {
+            val bought = repository.buyStreakFreeze()
+            showSnackbar(
+                if (bought) "Freeze banked. One bad day won't cost you the streak."
+                else "Not enough seeds — a freeze is ${StreakEngine.FREEZE_COST_SEEDS}."
+            )
+        }
+    }
+
+    fun buyHabitatItem(itemId: String) {
+        launchSafely {
+            val item = HabitatCatalog.byId(itemId) ?: return@launchSafely
+            val bought = repository.buyHabitatItem(itemId)
+            showSnackbar(
+                if (bought) "${item.emoji} ${item.name} added to the room."
+                else "${item.name} costs ${item.seedPrice} seeds."
+            )
+        }
+    }
+
+    /** Stakes seeds on clearing a day. Refuses out loud rather than adjusting the bet silently. */
+    fun placeWager(stake: Int) {
+        launchSafely {
+            val state = _uiState.value
+            val date = state.selectedDate
+            val blocks = state.allTasks.count { it.dateString == date && !it.isBacklog }
+            when (val result = repository.placeWager(date, stake, blocks)) {
+                is DayWager.PlaceResult.Placed ->
+                    showSnackbar("$stake seeds staked on $date. Clear it and you get ${stake * DayWager.PAYOUT_MULTIPLIER} back.")
+                is DayWager.PlaceResult.Refused -> showSnackbar(result.reason)
+            }
+        }
+    }
+
+    /** Records the name typed on the final setup step. Written when setup completes. */
+    fun setCompanionName(name: String) {
+        updateDraft { it.copy(companionName = name.take(24)) }
+    }
+
+    fun nameCompanion(name: String) {
+        launchSafely {
+            repository.nameCompanion(name)
+            showSnackbar("Say hello to ${name.trim().ifBlank { "Timmy" }}.")
+        }
+    }
+
     // --- Shared Timmy ---
 
     /**
@@ -1182,7 +1290,7 @@ class PlannerViewModel(
             }
             repository.pairCompanion(code, myName.trim().ifBlank { "You" })
                 .onSuccess {
-                    showSnackbar("Sharing Timmy under $code.")
+                    showSnackbar("Sharing ${_uiState.value.mascotProfile.name} under $code.")
                     refreshSharedCompanion()
                 }
                 .onFailure { showSnackbar("Couldn't set that up. Try again.") }
@@ -1191,13 +1299,38 @@ class PlannerViewModel(
 
     fun generatePairingCode(): String = PairingCode.generate()
 
+    /**
+     * Pokes the partner's companion. Costs a seed, so it cannot become spam.
+     *
+     * The seed is only spent if the message actually goes; with no transport built the send fails
+     * and the user keeps it, which is why the failure is reported rather than swallowed.
+     */
+    fun nudgePartner(message: String) {
+        launchSafely {
+            repository.sendCompanionAction(CompanionAction.Nudge(message))
+                .onSuccess { showSnackbar("Sent. ${_uiState.value.partnerName} will see it.") }
+                .onFailure { showSnackbar(it.message ?: "Couldn't send that.") }
+        }
+    }
+
+    /** Spends your own seeds to hand the partner a streak freeze. */
+    fun rescuePartner() {
+        launchSafely {
+            repository.sendCompanionAction(CompanionAction.Rescue)
+                .onSuccess {
+                    showSnackbar("You covered ${_uiState.value.partnerName}'s day. They'll know.")
+                }
+                .onFailure { showSnackbar(it.message ?: "Couldn't send that.") }
+        }
+    }
+
     fun unpairCompanion() {
         launchSafely {
             val code = _uiState.value.pairingCode
             if (code.isBlank()) return@launchSafely
             repository.unpairCompanion(code)
             _uiState.update { it.copy(sharedState = null, pairingCode = "", partnerName = "") }
-            showSnackbar("Timmy is yours alone again.")
+            showSnackbar("${_uiState.value.mascotProfile.name} is yours alone again.")
         }
     }
 
@@ -1218,6 +1351,8 @@ class PlannerViewModel(
             val mine = DaySummary(
                 displayName = "You",
                 dateString = state.todayDateString,
+                streakDays = state.mascotProfile.currentStreakDays,
+                streakFreezes = state.mascotProfile.streakFreezes,
                 completedCount = todayTasks.count { it.isCompleted },
                 totalCount = todayTasks.size,
                 overdueCount = todayTasks.count {
@@ -1230,15 +1365,20 @@ class PlannerViewModel(
 
             repository.syncCompanion(mine)
                 .onSuccess { partner ->
+                    val goal = repository.sharedGoalProgress()
                     _uiState.update {
                         it.copy(
                             sharedState = SharedCompanion.evaluate(
                                 mine, partner, System.currentTimeMillis()
+                            ),
+                            sharedGoal = goal,
+                            canRescuePartner = SharedCompanion.canRescue(
+                                partner, it.mascotProfile.seedsAvailable
                             )
                         )
                     }
                 }
-                .onFailure { showSnackbar("Couldn't reach your partner's Timmy.") }
+                .onFailure { showSnackbar("Couldn't reach your partner's companion.") }
         }
     }
 

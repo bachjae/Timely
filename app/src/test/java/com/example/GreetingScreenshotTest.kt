@@ -124,8 +124,8 @@ class GreetingScreenshotTest {
         tap("timmy_tab_wardrobe")
         capture("3b_timmy_wardrobe")
 
-        tap("timmy_tab_contract")
-        capture("3c_timmy_contract")
+        tap("timmy_tab_quests")
+        capture("3c_timmy_quests")
 
         tap("nav_tab_stats")
         capture("4_analytics_screen")

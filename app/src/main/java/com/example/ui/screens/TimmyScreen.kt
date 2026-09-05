@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -60,13 +61,19 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.companion.CompanionAction
 import com.example.domain.companion.PairingCode
 import com.example.domain.gamification.AccessoryCatalog
+import com.example.domain.gamification.StreakEngine
+import com.example.domain.gamification.DayWager
+import com.example.domain.gamification.BadgeCatalog
+import com.example.domain.gamification.HabitatCatalog
 import com.example.domain.gamification.AccessorySlot
 import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.dialogueFor
 import com.example.ui.mascot.AccessoryArt
 import com.example.ui.mascot.TimmyArt
+import com.example.ui.mascot.TimmyWithAccessories
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.AccentIndigoBg
 import com.example.ui.theme.Slate100
@@ -155,7 +162,7 @@ fun TimmyScreen(
         when (uiState.timmyPageTab) {
             TimmyPageTab.MOOD -> MoodTabContent(uiState, viewModel)
             TimmyPageTab.WARDROBE -> WardrobeTabContent(uiState, viewModel)
-            TimmyPageTab.CONTRACT -> ContractTabContent(uiState, viewModel)
+            TimmyPageTab.QUESTS -> QuestsTabContent(uiState, viewModel)
         }
     }
 }
@@ -213,15 +220,16 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
 
                 // Tapping Timmy himself feeds him too -- the obvious thing to try.
                 AnimatedContent(targetState = feedFrame ?: uiState.mascotMood, label = "timmy_mood_art") { state ->
-                    val res = when (state) {
-                        is TimmyArt.FeedFrame -> state.drawableRes
-                        else -> TimmyArt.forMood(uiState.mascotMood)
-                    }
-                    Image(
-                        painter = painterResource(id = res),
-                        contentDescription = if (hasSeeds) "Feed Timmy" else "Timmy",
+                    // Wearing what he owns. Every screen used to draw a bare mood image, so
+                    // buying a hat changed nothing you could see.
+                    TimmyWithAccessories(
+                        mood = uiState.mascotMood,
+                        equippedIds = AccessoryCatalog.parseIdSet(
+                            uiState.mascotProfile.equippedAccessoriesCsv
+                        ),
+                        size = 148.dp,
+                        baseDrawableOverride = (state as? TimmyArt.FeedFrame)?.drawableRes,
                         modifier = Modifier
-                            .size(148.dp)
                             .clickable(enabled = hasSeeds, onClick = feed)
                             .testTag("timmy_portrait")
                     )
@@ -256,7 +264,7 @@ private fun MoodTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel)
                     )
                     Text(
                         text = if (uiState.currentEnergy >= 0.5f) {
-                            "Charged. Timmy's keeping an eye on the day."
+                            "Charged. ${uiState.mascotProfile.name} is keeping an eye on the day."
                         } else {
                             "Running low — a seed tops him back up."
                         },
@@ -361,14 +369,14 @@ private fun SharedTimmyCard(uiState: PlannerUiState, viewModel: PlannerViewModel
         ) {
             Text("🤝", fontSize = 16.sp)
             Text(
-                text = "Share Timmy",
+                text = "Share ${uiState.mascotProfile.name}",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = Slate900
             )
         }
 
         Text(
-            text = "Look after one Timmy together. He's only as happy as whichever of you is " +
+            text = "Look after one ${uiState.mascotProfile.name} together. He's only as happy as whichever of you is " +
                 "having the worse day — so you both have to keep up.",
             style = MaterialTheme.typography.bodySmall,
             color = Slate500,
@@ -432,6 +440,91 @@ private fun SharedTimmyCard(uiState: PlannerUiState, viewModel: PlannerViewModel
                             text = "Together: ${shared.jointHarmony}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = Slate500
+                        )
+                    }
+                }
+            }
+
+            // The week you're both pulling on.
+            uiState.sharedGoal?.let { goal ->
+                Spacer(modifier = Modifier.height(14.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AccentIndigoBg)
+                        .padding(14.dp)
+                ) {
+                    Text(
+                        text = "🏆 ${goal.goal.title}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Slate900
+                    )
+                    Text(
+                        text = goal.describe(uiState.partnerName.ifBlank { "They" }),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate500,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    Text(
+                        text = "🌟 ${goal.goal.goldenSeedsEach} golden seeds each — neither of you " +
+                            "can get it alone.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Slate450,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+            }
+
+            // Things you can do *to* their companion. A shared score is not a co-op game; being
+            // able to poke someone, and to spend your own seeds covering their bad day, is.
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            viewModel.nudgePartner(CompanionAction.Nudge.SUGGESTIONS.random())
+                        }
+                        .testTag("btn_nudge_partner"),
+                    color = Slate100
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "👉 Nudge",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Slate900
+                        )
+                        Text(
+                            text = "🌻 ${CompanionAction.Nudge.COST_SEEDS}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate450
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = uiState.canRescuePartner) { viewModel.rescuePartner() }
+                        .testTag("btn_rescue_partner"),
+                    color = if (uiState.canRescuePartner) AccentIndigoBg else Slate100
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "🛟 Rescue",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (uiState.canRescuePartner) Slate900 else Slate450
+                        )
+                        Text(
+                            text = if (uiState.canRescuePartner) {
+                                "🌻 ${CompanionAction.Rescue.COST_SEEDS} — save their streak"
+                            } else {
+                                "Their streak is safe"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate450
                         )
                     }
                 }
@@ -658,6 +751,19 @@ private fun WardrobeTabContent(uiState: PlannerUiState, viewModel: PlannerViewMo
         contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        // Both purses, side by side. Ordinary seeds run the day-to-day; golden ones come only
+        // from milestones and buy nothing but the wardrobe -- keeping them apart is what stops a
+        // hat competing with tomorrow's streak freeze.
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CurrencyChip("🌻", profile.seedsAvailable, "Seeds", "Quests, blocks, wagers", Modifier.weight(1f))
+                CurrencyChip("🌟", profile.goldenSeeds, "Golden", "Badges & cleared days", Modifier.weight(1f))
+            }
+        }
+
         AccessorySlot.entries.forEach { slot ->
             val items = AccessoryCatalog.all.filter { it.slot == slot }
             item {
@@ -714,7 +820,7 @@ private fun WardrobeTabContent(uiState: PlannerUiState, viewModel: PlannerViewMo
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                             Text(
-                                text = if (isEquipped) "Equipped" else if (isUnlocked) "Unlocked" else "🌻 ${item.seedPrice}",
+                                text = if (isEquipped) "Equipped" else if (isUnlocked) "Unlocked" else "🌟 ${item.goldenPrice}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isEquipped) AccentIndigo else Slate500
                             )
@@ -723,59 +829,395 @@ private fun WardrobeTabContent(uiState: PlannerUiState, viewModel: PlannerViewMo
                 }
             }
         }
+
+        item { HabitatSection(uiState, viewModel) }
     }
 }
 
 @Composable
-private fun ContractTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel) {
-    val progress = uiState.contractProgress
-    val alreadyClaimed = uiState.todaysContractRow?.rewardClaimed == true
+private fun QuestsTabContent(uiState: PlannerUiState, viewModel: PlannerViewModel) {
+    val profile = uiState.mascotProfile
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 140.dp)
+        contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Streak, and what protects it.
         item {
-            Text(
-                text = "Today's Heist",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                color = Slate900,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            Text(
-                text = "Clear all 3 objectives for a Golden Seed Drop.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Slate500,
-                modifier = Modifier.padding(top = 2.dp, bottom = 16.dp)
-            )
-        }
-
-        item {
-            ContractRow("Execute the morning anchor block before noon", progress.morningAnchorDone)
-            ContractRow("Zero overlap collisions — travel buffers honored", progress.zeroOverlapsDone)
-            ContractRow("Triage or complete all afternoon blocks", progress.afternoonTriageDone)
-        }
-
-        item {
-            Spacer(modifier = Modifier.height(20.dp))
-            Button(
-                onClick = { viewModel.claimContractReward() },
-                enabled = progress.allDone && !alreadyClaimed,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("btn_claim_contract"),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo, contentColor = Color.White)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Slate900)
+                    .padding(18.dp)
+                    .testTag("streak_card")
             ) {
                 Text(
-                    text = when {
-                        alreadyClaimed -> "Reward Claimed ✓"
-                        progress.allDone -> "Claim Golden Seed Drop 🌟"
-                        else -> "${progress.completedCount}/3 objectives complete"
-                    },
-                    fontWeight = FontWeight.Bold
+                    text = "🔥 ${profile.currentStreakDays}",
+                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
+                    color = Color.White
                 )
+                Text(
+                    text = StreakEngine.describe(profile),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+                if (profile.bestStreakDays > profile.currentStreakDays) {
+                    Text(
+                        text = "Best: ${profile.bestStreakDays} days",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { viewModel.buyStreakFreeze() }
+                        .testTag("btn_buy_freeze"),
+                    color = Color.White.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "❄️ Buy a freeze · ${StreakEngine.FREEZE_COST_SEEDS} seeds",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White
+                    )
+                }
+                Text(
+                    text = "A freeze is spent automatically on a day you miss, so one bad evening " +
+                        "doesn't cost you the run.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+        }
+
+        // Today's three quests.
+        item {
+            Text(
+                text = "Today's three",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Slate900
+            )
+        }
+
+        items(uiState.questProgress, key = { it.quest.id }) { progress ->
+            val claimed = progress.quest.id in uiState.claimedQuestIds
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White)
+                    .clickable(enabled = progress.isComplete && !claimed) {
+                        viewModel.claimQuest(progress.quest.id)
+                    }
+                    .padding(16.dp)
+                    .testTag("quest_${progress.quest.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (claimed || progress.isComplete) AccentIndigo else Slate200),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (claimed || progress.isComplete) {
+                        Text("✓", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = progress.quest.title,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Slate900
+                    )
+                    Text(
+                        text = progress.quest.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Slate500
+                    )
+                }
+                Text(
+                    text = when {
+                        claimed -> "Claimed"
+                        progress.isComplete -> "Claim +${progress.quest.rewardSeeds}"
+                        else -> "🌻 ${progress.quest.rewardSeeds}"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (progress.isComplete && !claimed) AccentIndigo else Slate450
+                )
+            }
+        }
+
+        item {
+            Text(
+                text = "Clear all three for a golden seed. New three tomorrow.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Slate450
+            )
+        }
+
+        // Stake seeds on the day.
+        item {
+            WagerCard(uiState, viewModel)
+        }
+
+        // Badges earned.
+        item {
+            Text(
+                text = "Badges",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Slate900,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
+
+        items(BadgeCatalog.ALL.chunked(2)) { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { badge ->
+                    val earned = badge.id in uiState.earnedBadgeIds
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (earned) Color.White else Slate100)
+                            .padding(14.dp)
+                            .testTag("badge_${badge.id}")
+                    ) {
+                        Text(
+                            text = if (earned) badge.emoji else "🔒",
+                            fontSize = 20.sp
+                        )
+                        Text(
+                            text = badge.title,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (earned) Slate900 else Slate450,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        Text(
+                            text = badge.detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate450
+                        )
+                        Text(
+                            text = "🌟 ${badge.goldenSeeds}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (earned) AccentIndigo else Slate450,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** One purse, labelled with what fills it and what it spends on. */
+@Composable
+private fun CurrencyChip(
+    emoji: String,
+    amount: Int,
+    label: String,
+    source: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White)
+            .padding(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(emoji, fontSize = 16.sp)
+            Text(
+                text = "$amount",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = Slate900
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = Slate900
+        )
+        Text(
+            text = source,
+            style = MaterialTheme.typography.labelSmall,
+            color = Slate450,
+            maxLines = 2
+        )
+    }
+}
+
+/**
+ * Furniture for the room.
+ *
+ * Ordinary seeds go here. A hat is a moment; a room that fills up over months is what makes the
+ * fourth month feel different from the first week, and it is visibly the user's own rather than a
+ * number that happens to be large.
+ */
+@Composable
+private fun HabitatSection(uiState: PlannerUiState, viewModel: PlannerViewModel) {
+    val owned = uiState.ownedHabitatIds
+
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 20.dp)) {
+        Text(
+            text = "${uiState.mascotProfile.name}'s room",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = Slate900
+        )
+        Text(
+            text = HabitatCatalog.describeProgress(owned),
+            style = MaterialTheme.typography.bodySmall,
+            color = Slate500,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+
+        HabitatCatalog.ALL.chunked(2).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                row.forEach { item ->
+                    val isOwned = item.id in owned
+                    val affordable = uiState.mascotProfile.seedsAvailable >= item.seedPrice
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isOwned) AccentIndigoBg else Color.White)
+                            .clickable(enabled = !isOwned) { viewModel.buyHabitatItem(item.id) }
+                            .padding(14.dp)
+                            .testTag("habitat_${item.id}")
+                    ) {
+                        Text(text = item.emoji, fontSize = 22.sp)
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Slate900,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                        Text(
+                            text = item.detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate500,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (isOwned) "In the room" else "🌻 ${item.seedPrice}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = when {
+                                isOwned -> AccentIndigo
+                                affordable -> Slate900
+                                else -> Slate450
+                            },
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                }
+                if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/**
+ * Staking seeds on clearing the day.
+ *
+ * The stake leaves the dish when the bet is placed, not when it settles, which is the point: the
+ * cost lands at the moment of over-planning rather than at the moment of failing.
+ */
+@Composable
+private fun WagerCard(uiState: PlannerUiState, viewModel: PlannerViewModel) {
+    val wager = uiState.todaysWager
+    val blocks = uiState.scheduledTasks.size
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White)
+            .padding(18.dp)
+            .testTag("wager_card")
+    ) {
+        Text(
+            text = "🎲 Back yourself",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = Slate900
+        )
+
+        when {
+            wager != null && wager.isSettled -> Text(
+                text = if (wager.wasWon) {
+                    "You cleared it. ${wager.stakedSeeds * DayWager.PAYOUT_MULTIPLIER} seeds came back."
+                } else {
+                    "Didn't quite land it. ${wager.stakedSeeds} seeds gone."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = Slate500,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+
+            wager != null -> Text(
+                text = "${wager.stakedSeeds} seeds staked on clearing ${wager.blocksAtStake} " +
+                    "blocks. Settles when the day is over.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Slate500,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+
+            blocks < DayWager.MIN_BLOCKS_TO_WAGER -> Text(
+                text = "Plan at least ${DayWager.MIN_BLOCKS_TO_WAGER} blocks and you can bet on " +
+                    "clearing them.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Slate500,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+
+            else -> {
+                Text(
+                    text = "Stake seeds on finishing today's $blocks blocks. Clear them and you " +
+                        "get double back — miss, and they're gone. It keeps the plan honest.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Slate500,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DayWager.STAKE_OPTIONS.forEach { stake ->
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.placeWager(stake) }
+                                .testTag("btn_wager_$stake"),
+                            color = Slate100
+                        ) {
+                            Text(
+                                text = "🌻 $stake",
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Slate900,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
             }
         }
     }

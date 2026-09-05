@@ -38,6 +38,14 @@ interface CompanionSync {
     suspend fun pair(code: String, myName: String): Result<String?>
 
     suspend fun unpair(code: String): Result<Unit>
+
+    /**
+     * Sends a nudge or a rescue to the paired partner.
+     *
+     * Both cost the sender seeds, which the caller deducts -- this only carries the action. A
+     * failure here means the action did not reach them, so the seeds should not be spent.
+     */
+    suspend fun send(code: String, action: CompanionAction, fromName: String): Result<Unit>
 }
 
 /**
@@ -66,6 +74,16 @@ class LocalCompanionSync(
         }
 
     override suspend fun unpair(code: String): Result<Unit> = runCatching { store.clearPairing(code) }
+
+    /**
+     * Fails, honestly.
+     *
+     * There is nowhere for a nudge to go on a device-only implementation, and quietly returning
+     * success would charge the user a seed for a message nobody receives. The caller reports the
+     * failure and keeps their seeds.
+     */
+    override suspend fun send(code: String, action: CompanionAction, fromName: String): Result<Unit> =
+        Result.failure(IllegalStateException("No way to reach another phone yet."))
 }
 
 /** Where a [LocalCompanionSync] keeps what it knows. Implemented over Room by the repository. */

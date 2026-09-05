@@ -107,10 +107,41 @@ fun TimmyStatusHero(
                 }
             }
 
+            // What the number is actually asking for.
+            //
+            // A bare percentage told the user nothing: someone who finishes every block but never
+            // does a ritual and never schedules rest sits at exactly 63% forever with no hint that
+            // the other two levers exist. The score now names its own biggest gap and prices it.
+            harmony.nextStep?.let { step ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("→", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+                    Text(
+                        text = step.action,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "+${step.pointsAvailable}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color(0xFF3FE0A0)
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp)
+                    .padding(top = 12.dp)
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {

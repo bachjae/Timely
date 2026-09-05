@@ -16,9 +16,23 @@ import com.example.data.remote.PlaceSearchService
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.DeviceCalendarReader
+import com.example.data.local.DailyQuestEntity
+import com.example.data.local.DayWagerEntity
+import com.example.data.local.EarnedBadgeEntity
+import com.example.data.local.HabitatItemEntity
+import com.example.domain.gamification.Badge
+import com.example.domain.gamification.BadgeCatalog
+import com.example.domain.gamification.BadgeContext
+import com.example.domain.gamification.DailyQuests
+import com.example.domain.gamification.DayWager
 import com.example.domain.gamification.GamificationEngine
+import com.example.domain.gamification.HabitatCatalog
+import com.example.domain.gamification.StreakEngine
 import com.example.data.local.CompanionPairingEntity
+import com.example.domain.companion.CompanionAction
 import com.example.domain.companion.CompanionStore
+import com.example.domain.companion.SharedGoal
+import com.example.domain.companion.SharedGoalProgress
 import com.example.domain.companion.CompanionSync
 import com.example.domain.companion.DaySummary
 import com.example.domain.companion.LocalCompanionSync
@@ -51,6 +65,10 @@ class PlannerRepository(
     private val seedLedgerDao = database.seedLedgerDao()
     private val savedPlaceDao = database.savedPlaceDao()
     private val companionDao = database.companionPairingDao()
+    private val wagerDao = database.dayWagerDao()
+    private val badgeDao = database.earnedBadgeDao()
+    private val habitatDao = database.habitatItemDao()
+    private val questDao = database.dailyQuestDao()
 
     /**
      * Shared-Timmy storage, kept behind [CompanionStore] so the sync implementation never touches
@@ -70,7 +88,8 @@ class PlannerRepository(
                     myTotal = summary.totalCount,
                     myOverdue = summary.overdueCount,
                     myHarmony = summary.harmonyScore,
-                    myUpdatedAtMillis = summary.updatedAtMillis
+                    myUpdatedAtMillis = summary.updatedAtMillis,
+                    myStreakDays = summary.streakDays
                 )
             )
         }
@@ -85,7 +104,9 @@ class PlannerRepository(
                 totalCount = row.partnerTotal,
                 overdueCount = row.partnerOverdue,
                 harmonyScore = row.partnerHarmony,
-                updatedAtMillis = row.partnerUpdatedAtMillis
+                updatedAtMillis = row.partnerUpdatedAtMillis,
+                streakDays = row.partnerStreakDays,
+                streakFreezes = row.partnerStreakFreezes
             )
         }
 
@@ -116,6 +137,53 @@ class PlannerRepository(
         companionSync.pair(code, myName)
 
     suspend fun unpairCompanion(code: String): Result<Unit> = companionSync.unpair(code)
+
+    /**
+     * Sends a nudge or a rescue, charging the sender only if it actually went.
+     *
+     * The order matters: the transport is tried first, and the seeds come out afterwards. Spending
+     * first and failing to deliver would take payment for nothing.
+     */
+    suspend fun sendCompanionAction(action: CompanionAction): Result<Unit> {
+        val pairing = companionDao.getActive()
+            ?: return Result.failure(IllegalStateException("Nobody paired."))
+        val profile = mascotDao.getProfile() ?: MascotProfileEntity(id = 0)
+        val cost = when (action) {
+            is CompanionAction.Nudge -> CompanionAction.Nudge.COST_SEEDS
+            CompanionAction.Rescue -> CompanionAction.Rescue.COST_SEEDS
+        }
+        if (profile.seedsAvailable < cost) {
+            return Result.failure(IllegalStateException("Not enough seeds — that costs $cost."))
+        }
+
+        return companionSync.send(pairing.pairingCode, action, profile.name)
+            .onSuccess {
+                mascotDao.upsert(profile.copy(seedsAvailable = profile.seedsAvailable - cost))
+            }
+    }
+
+    /**
+     * How far the pair are through the week's shared goal.
+     *
+     * Counted from each side's kept days rather than from a stored total, so it cannot drift out
+     * of step with what actually happened.
+     */
+    suspend fun sharedGoalProgress(): SharedGoalProgress? {
+        val pairing = companionDao.getActive() ?: return null
+        val all = taskDao.getAllTasks().firstOrNull() ?: emptyList()
+        val weekDates = (0..6).map { SampleDataProvider.getDateOffset(-it) }.toSet()
+
+        val myKeptDays = all.filter { !it.isBacklog && it.dateString in weekDates }
+            .groupBy { it.dateString }
+            .count { (_, day) -> day.isNotEmpty() && day.all { it.isCompleted } }
+
+        return SharedGoalProgress(
+            goal = SharedGoal.WEEKLY,
+            myDays = myKeptDays,
+            // The partner's own count, as last received. Zero until they publish one.
+            partnerDays = pairing.partnerKeptDaysThisWeek
+        )
+    }
 
     /** Publishes today's progress for a paired partner, and reads back whatever they published. */
     suspend fun syncCompanion(summary: DaySummary): Result<DaySummary?> {
@@ -362,6 +430,199 @@ class PlannerRepository(
         return entry.seedsAwarded
     }
 
+    // --- Streak, quests, badges, wagers, habitat ---
+
+    /**
+     * Rolls yesterday (and anything older still open) into the streak, and settles any wager on it.
+     *
+     * Runs on the same trigger as past-day settling, so the streak advances even for someone who
+     * never opens the app on the day itself.
+     */
+    suspend fun closeFinishedDays(): List<String> {
+        val today = SampleDataProvider.getTodayDateString()
+        val all = taskDao.getAllTasks().firstOrNull() ?: return emptyList()
+        val messages = mutableListOf<String>()
+
+        val pastDates = all.filter { !it.isBacklog && it.dateString < today }
+            .map { it.dateString }
+            .distinct()
+            .sorted()
+
+        var profile = mascotDao.getProfile() ?: MascotProfileEntity(id = 0)
+        for (date in pastDates) {
+            if (date <= profile.lastStreakDate) continue
+            val dayTasks = all.filter { it.dateString == date && !it.isBacklog }
+            val result = StreakEngine.closeDay(
+                profile = profile,
+                dateString = date,
+                plannedBlocks = dayTasks.size,
+                completedBlocks = dayTasks.count { it.isCompleted }
+            )
+            profile = result.profile
+            when (result.outcome) {
+                StreakEngine.Outcome.FROZEN ->
+                    messages += "A freeze covered $date — your ${profile.currentStreakDays}-day streak is intact."
+                StreakEngine.Outcome.BROKEN ->
+                    messages += "The streak ended on $date. Today starts a new one."
+                else -> Unit
+            }
+        }
+        mascotDao.upsert(profile)
+
+        // Settle wagers on days that are over.
+        for (wager in wagerDao.unsettledBefore(today)) {
+            val dayTasks = all.filter { it.dateString == wager.dateString }
+            val settlement = DayWager.settle(wager, dayTasks)
+            wagerDao.upsert(settlement.wager)
+            if (settlement.seedsReturned > 0) {
+                val current = mascotDao.getProfile() ?: MascotProfileEntity(id = 0)
+                mascotDao.upsert(
+                    current.copy(
+                        seedsAvailable = current.seedsAvailable + settlement.seedsReturned,
+                        totalSeedsHarvested = current.totalSeedsHarvested + settlement.seedsReturned
+                    )
+                )
+            }
+            messages += settlement.message
+        }
+
+        return messages
+    }
+
+    suspend fun buyStreakFreeze(): Boolean {
+        val profile = mascotDao.getProfile() ?: return false
+        val updated = StreakEngine.buyFreeze(profile) ?: return false
+        mascotDao.upsert(updated)
+        return true
+    }
+
+    fun observeWager(dateString: String): Flow<DayWagerEntity?> = wagerDao.observe(dateString)
+
+    suspend fun placeWager(dateString: String, stake: Int, blocksOnDay: Int): DayWager.PlaceResult {
+        val profile = mascotDao.getProfile() ?: MascotProfileEntity(id = 0)
+        val result = DayWager.place(
+            dateString = dateString,
+            stake = stake,
+            seedsAvailable = profile.seedsAvailable,
+            blocksOnDay = blocksOnDay,
+            existing = wagerDao.find(dateString),
+            nowMillis = System.currentTimeMillis()
+        )
+        if (result is DayWager.PlaceResult.Placed) {
+            wagerDao.upsert(result.wager)
+            mascotDao.upsert(profile.copy(seedsAvailable = result.seedsRemaining))
+        }
+        return result
+    }
+
+    fun observeEarnedBadges(): Flow<List<EarnedBadgeEntity>> = badgeDao.observeAll()
+
+    /**
+     * Awards any badge whose condition has newly become true.
+     *
+     * Golden seeds are paid here and only here for badges, and the insert is IGNORE-on-conflict,
+     * so a badge cannot pay twice however often this runs.
+     */
+    suspend fun awardNewBadges(): List<Badge> {
+        val all = taskDao.getAllTasks().firstOrNull() ?: return emptyList()
+        val profile = mascotDao.getProfile() ?: return emptyList()
+        val already = badgeDao.earnedIds().toSet()
+
+        val earned = BadgeCatalog.newlyEarned(
+            BadgeContext(
+                allTasks = all,
+                currentStreakDays = profile.currentStreakDays,
+                bestStreakDays = profile.bestStreakDays,
+                totalSeedsHarvested = profile.totalSeedsHarvested
+            ),
+            already
+        )
+        if (earned.isEmpty()) return emptyList()
+
+        val today = SampleDataProvider.getTodayDateString()
+        var golden = 0
+        for (badge in earned) {
+            val inserted = badgeDao.award(
+                EarnedBadgeEntity(
+                    badgeId = badge.id,
+                    earnedOnDate = today,
+                    earnedAtMillis = System.currentTimeMillis()
+                )
+            )
+            if (inserted != -1L) golden += badge.goldenSeeds
+        }
+        if (golden > 0) {
+            val current = mascotDao.getProfile() ?: MascotProfileEntity(id = 0)
+            mascotDao.upsert(
+                current.copy(
+                    goldenSeeds = current.goldenSeeds + golden,
+                    totalGoldenSeedsHarvested = current.totalGoldenSeedsHarvested + golden
+                )
+            )
+        }
+        return earned
+    }
+
+    fun observeHabitat(): Flow<List<HabitatItemEntity>> = habitatDao.observeAll()
+
+    /** Buys a piece of furniture with ordinary seeds. Returns false when there aren't enough. */
+    suspend fun buyHabitatItem(itemId: String): Boolean {
+        val item = HabitatCatalog.byId(itemId) ?: return false
+        if (itemId in habitatDao.ownedIds()) return true
+        val profile = mascotDao.getProfile() ?: return false
+        if (profile.seedsAvailable < item.seedPrice) return false
+        habitatDao.upsert(HabitatItemEntity(itemId = itemId, purchasedAtMillis = System.currentTimeMillis()))
+        mascotDao.upsert(profile.copy(seedsAvailable = profile.seedsAvailable - item.seedPrice))
+        return true
+    }
+
+    fun observeQuests(dateString: String): Flow<DailyQuestEntity?> = questDao.observe(dateString)
+
+    /**
+     * Claims a finished quest, paying its seeds once.
+     *
+     * The claimed set is stored rather than recomputed, so a quest that later stops being true --
+     * unticking a block, say -- cannot be re-claimed for a second payout.
+     */
+    suspend fun claimQuest(dateString: String, questId: String): Int {
+        val quest = DailyQuests.byId(questId) ?: return 0
+        val row = questDao.find(dateString) ?: DailyQuestEntity(
+            dateString = dateString,
+            questIdsCsv = DailyQuests.drawFor(dateString).joinToString(",") { it.id }
+        )
+        val claimed = row.claimedIdsCsv.split(",").filter { it.isNotBlank() }.toMutableSet()
+        if (!claimed.add(questId)) return 0
+
+        val drawnIds = DailyQuests.drawFor(dateString).map { it.id }.toSet()
+        val allDone = drawnIds.isNotEmpty() && claimed.containsAll(drawnIds)
+
+        questDao.upsert(
+            row.copy(
+                claimedIdsCsv = claimed.joinToString(","),
+                allClaimedRewarded = row.allClaimedRewarded || allDone
+            )
+        )
+
+        val profile = mascotDao.getProfile() ?: MascotProfileEntity(id = 0)
+        val goldenBonus = if (allDone && !row.allClaimedRewarded) DailyQuests.ALL_CLEARED_GOLDEN_SEEDS else 0
+        mascotDao.upsert(
+            profile.copy(
+                seedsAvailable = profile.seedsAvailable + quest.rewardSeeds,
+                totalSeedsHarvested = profile.totalSeedsHarvested + quest.rewardSeeds,
+                goldenSeeds = profile.goldenSeeds + goldenBonus,
+                totalGoldenSeedsHarvested = profile.totalGoldenSeedsHarvested + goldenBonus
+            )
+        )
+        return quest.rewardSeeds
+    }
+
+    /** Names Timmy. Asked once, at the end of setup, then never again unless the user changes it. */
+    suspend fun nameCompanion(name: String) {
+        val profile = mascotDao.getProfile() ?: MascotProfileEntity(id = 0)
+        val clean = name.trim().take(24).ifBlank { "Timmy" }
+        mascotDao.upsert(profile.copy(name = clean, hasBeenNamed = true))
+    }
+
     // --- Saved places ---
 
     fun observeSavedPlaces(): Flow<List<SavedPlaceEntity>> = savedPlaceDao.observeAll()
@@ -404,7 +665,7 @@ class PlannerRepository(
     fun observeCalendarSubscriptions(): Flow<List<CalendarSubscriptionEntity>> = subscriptionDao.observeAll()
 
     suspend fun connectCalendar(url: String, label: String? = null): CalendarSyncService.SyncOutcome =
-        calendarSync.subscribeAndSync(url, label)
+        calendarSync.subscribeAndSync(url, label).also { settlePastDays() }
 
     /** True when the user has granted read access to the phone's calendars. */
     fun hasDeviceCalendarPermission(): Boolean = DeviceCalendarReader.hasPermission(appContext)
@@ -413,15 +674,24 @@ class PlannerRepository(
     suspend fun listDeviceCalendars(): List<DeviceCalendarReader.DeviceCalendar> =
         DeviceCalendarReader.listCalendars(appContext)
 
+    /**
+     * Connects one of the phone's own calendars.
+     *
+     * Settles afterwards because a sync pulls in the last week of events, and those arrive
+     * unticked. Settling only on date rollover left every freshly-imported past event sitting
+     * open -- which is why some blocks were being auto-completed and others were not: it depended
+     * entirely on whether they were imported before or after the day turned over.
+     */
     suspend fun connectDeviceCalendar(
         calendar: DeviceCalendarReader.DeviceCalendar
     ): CalendarSyncService.SyncOutcome = calendarSync.connectDeviceCalendarAndSync(
         deviceCalendarId = calendar.id,
         label = calendar.displayName,
         accountName = calendar.subtitle
-    )
+    ).also { settlePastDays() }
 
-    suspend fun syncAllCalendars(): List<CalendarSyncService.SyncOutcome> = calendarSync.syncAll()
+    suspend fun syncAllCalendars(): List<CalendarSyncService.SyncOutcome> =
+        calendarSync.syncAll().also { settlePastDays() }
 
     suspend fun disconnectCalendar(subscriptionId: Long) = calendarSync.unsubscribe(subscriptionId)
 

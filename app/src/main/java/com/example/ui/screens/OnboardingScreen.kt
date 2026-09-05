@@ -152,7 +152,10 @@ fun OnboardingScreen(
                         OnboardingStep.NOTIFICATIONS -> NotificationsStep(draft, viewModel)
                         OnboardingStep.FIRST_TASK -> FirstTaskStep(draft, viewModel)
                         OnboardingStep.HABITS -> HabitsStep(draft, viewModel)
-                        OnboardingStep.SUMMARY -> SummaryStep(draft)
+                        OnboardingStep.SUMMARY -> SummaryStep(
+                            draft = draft,
+                            onNameChange = { viewModel.setCompanionName(it) }
+                        )
                     }
                 }
             }
@@ -869,7 +872,7 @@ private fun HabitPresetCard(
 }
 
 @Composable
-private fun SummaryStep(draft: OnboardingDraft) {
+private fun SummaryStep(draft: OnboardingDraft, onNameChange: (String) -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -897,6 +900,29 @@ private fun SummaryStep(draft: OnboardingDraft) {
             color = Slate600,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 12.dp)
+        )
+
+        // Naming him, last.
+        //
+        // A companion you named is a different thing from a mascot the app named for you, and
+        // asking here rather than on the welcome screen means the name is given to someone the
+        // user has already watched react to their own schedule.
+        OutlinedTextField(
+            value = draft.companionName,
+            onValueChange = onNameChange,
+            label = { Text("What will you call him?") },
+            placeholder = { Text("Timmy") },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 20.dp)
+                .testTag("input_companion_name")
+        )
+        Text(
+            text = "You can change it any time in Settings.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Slate600,
+            modifier = Modifier.padding(top = 6.dp)
         )
 
         Row(

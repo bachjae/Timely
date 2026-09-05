@@ -16,9 +16,13 @@ import androidx.room.RoomDatabase
         AppSettingsEntity::class,
         SeedLedgerEntity::class,
         SavedPlaceEntity::class,
-        CompanionPairingEntity::class
+        CompanionPairingEntity::class,
+        DayWagerEntity::class,
+        EarnedBadgeEntity::class,
+        HabitatItemEntity::class,
+        DailyQuestEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -32,6 +36,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun seedLedgerDao(): SeedLedgerDao
     abstract fun savedPlaceDao(): SavedPlaceDao
     abstract fun companionPairingDao(): CompanionPairingDao
+    abstract fun dayWagerDao(): DayWagerDao
+    abstract fun earnedBadgeDao(): EarnedBadgeDao
+    abstract fun habitatItemDao(): HabitatItemDao
+    abstract fun dailyQuestDao(): DailyQuestDao
 
     companion object {
         @Volatile

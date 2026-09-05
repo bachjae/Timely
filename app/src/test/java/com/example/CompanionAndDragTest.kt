@@ -79,7 +79,7 @@ class CompanionAndDragTest {
         val state = SharedCompanion.evaluate(mine, theirs, now)
 
         assertEquals("You", state.needsAttentionFrom)
-        assertTrue("got: ${state.summary}", state.summary.contains("holding Timmy back"))
+        assertTrue("got: ${state.summary}", state.summary.contains("holding him back"))
     }
 
     @Test

@@ -29,9 +29,6 @@ object SeedEconomy {
     /** The evening wrap-up, once per day. */
     fun eveningWrapup(dateString: String): String = "evening_wrapup:$dateString"
 
-    /** Clearing all three Daily Contract objectives, once per day. */
-    fun contractCleared(dateString: String): String = "contract:$dateString"
-
     /**
      * Moving a block to another day rather than letting it rot. Keyed by block *and* destination:
      * pushing the same task to tomorrow, then the day after, is two decisions and pays twice;
@@ -50,7 +47,6 @@ object SeedEconomy {
         const val TASK_COMPLETED = 1
         const val DAY_AUTO_SCHEDULED = 1
         const val RITUAL = 1
-        const val CONTRACT_CLEARED = 3
         const val RESCHEDULED = 1
         const val FOCUS_LOGGED = 1
         const val ONBOARDING = 5

@@ -16,7 +16,10 @@ data class DaySummary(
     val totalCount: Int,
     val overdueCount: Int,
     val harmonyScore: Int,
-    val updatedAtMillis: Long
+    val updatedAtMillis: Long,
+    /** So a partner can see a run worth protecting, and offer to protect it. */
+    val streakDays: Int = 0,
+    val streakFreezes: Int = 0
 ) {
     val hasPlan: Boolean get() = totalCount > 0
 
@@ -38,6 +41,85 @@ data class SharedState(
     val needsAttentionFrom: String?,
     val summary: String
 )
+
+/**
+ * Something one person does *to* the other's companion.
+ *
+ * A shared number is not a co-op game. What makes two people keep at it is being able to affect
+ * each other: a poke when someone is drifting, and the ability to spend your own seeds covering
+ * their bad day. Both cost the sender something, which is what stops a nudge becoming spam and
+ * makes a rescue mean anything.
+ */
+sealed interface CompanionAction {
+
+    /** A poke. Costs a seed so it cannot be sent forty times. */
+    data class Nudge(val message: String) : CompanionAction {
+        companion object {
+            const val COST_SEEDS = 1
+
+            /** Suggestions, so nobody has to compose a guilt-trip from scratch. */
+            val SUGGESTIONS = listOf(
+                "Still with me?",
+                "One block. That's all.",
+                "He's looking at me. Do something.",
+                "Come on, we were doing so well.",
+                "Your move.",
+                "I'll wait. He won't."
+            )
+        }
+    }
+
+    /** Spending your own seeds to hand your partner a streak freeze. */
+    data object Rescue : CompanionAction {
+        const val COST_SEEDS = 12
+    }
+}
+
+/**
+ * A week both people have to pull on, for a prize neither can get alone.
+ *
+ * The cosmetic reward is deliberate: a shared score is abstract, but a hat you can only have
+ * because someone else also turned up is a thing you look at.
+ */
+data class SharedGoal(
+    val id: String,
+    val title: String,
+    val detail: String,
+    /** Days each person must keep, inside one week. */
+    val daysEachRequired: Int,
+    val goldenSeedsEach: Int
+) {
+    companion object {
+        val WEEKLY = SharedGoal(
+            id = "shared_week",
+            title = "Both of you, five days",
+            detail = "Five kept days each inside a week, and you both take the prize.",
+            daysEachRequired = 5,
+            goldenSeedsEach = 3
+        )
+    }
+}
+
+/** How far along a shared goal the pair are. */
+data class SharedGoalProgress(
+    val goal: SharedGoal,
+    val myDays: Int,
+    val partnerDays: Int
+) {
+    val isComplete: Boolean
+        get() = myDays >= goal.daysEachRequired && partnerDays >= goal.daysEachRequired
+
+    /** Who still has ground to make up, for a line that says something useful. */
+    fun describe(partnerName: String): String = when {
+        isComplete -> "Done. You both earned it."
+        myDays < goal.daysEachRequired && partnerDays < goal.daysEachRequired ->
+            "You $myDays/${goal.daysEachRequired}, $partnerName $partnerDays/${goal.daysEachRequired}."
+        myDays < goal.daysEachRequired ->
+            "$partnerName has done their part. You're $myDays/${goal.daysEachRequired}."
+        else ->
+            "You've done your part. $partnerName is $partnerDays/${goal.daysEachRequired}."
+    }
+}
 
 /**
  * The rules for a Timmy two people look after together.
@@ -122,7 +204,7 @@ object SharedCompanion {
 
     private fun describe(mine: DaySummary, partner: DaySummary, struggling: DaySummary?): String = when {
         struggling == null && mine.completionFraction >= 1f ->
-            "You've both cleared the day. Timmy is thrilled."
+            "You've both cleared the day. He's thrilled."
         struggling == null ->
             "You're both moving at the same pace."
         struggling.overdueCount > 0 ->
@@ -130,8 +212,23 @@ object SharedCompanion {
         struggling.displayName == partner.displayName ->
             "${partner.displayName} is behind — ${partner.completedCount} of ${partner.totalCount} done."
         else ->
-            "You're the one holding Timmy back today — ${mine.completedCount} of ${mine.totalCount} done."
+            "You're the one holding him back today — ${mine.completedCount} of ${mine.totalCount} done."
     }
 
     private fun plural(count: Int) = if (count == 1) "" else "s"
+
+    /**
+     * Whether a partner's streak is worth rescuing right now.
+     *
+     * Only when they have a run going, nothing banked to save it, and a day that is currently
+     * going badly. Offering a rescue to someone who is fine is noise, and offering one they
+     * cannot use is worse.
+     */
+    fun canRescue(partner: DaySummary?, mySeeds: Int): Boolean {
+        if (partner == null) return false
+        if (mySeeds < CompanionAction.Rescue.COST_SEEDS) return false
+        if (partner.streakDays < 2) return false
+        if (partner.streakFreezes > 0) return false
+        return partner.overdueCount > 0 || (partner.hasPlan && partner.completionFraction < 0.5f)
+    }
 }

@@ -16,6 +16,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import com.example.domain.gamification.AccessoryCatalog
+import com.example.domain.gamification.AccessorySlot
 import com.example.domain.gamification.HamsterMood
 
 /**
@@ -110,4 +115,64 @@ fun TimmyMoodPortrait(
     size: Dp = 64.dp
 ) {
     TimmyPortrait(drawableRes = TimmyArt.forMood(mood), modifier = modifier, size = size)
+}
+
+
+/**
+ * Timmy wearing what he has on.
+ *
+ * The wardrobe stored and priced accessories correctly and drew them in its own grid, but nothing
+ * ever put them on him -- every screen rendered a bare mood drawable, so buying a hat changed
+ * nothing visible. The layers are stacked in slot order over the same box, which is what the
+ * accessory art is drawn for.
+ *
+ * Slot order matters: a desk item sits behind him, a face item over his face, a head item on top.
+ */
+@Composable
+fun TimmyWithAccessories(
+    mood: HamsterMood,
+    equippedIds: Set<String>,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    baseDrawableOverride: Int? = null
+) {
+    val ordered = remember(equippedIds) {
+        equippedIds.mapNotNull { AccessoryCatalog.byId(it) }
+            .sortedBy { item ->
+                when (item.slot) {
+                    AccessorySlot.DESK -> 0
+                    AccessorySlot.FACE -> 1
+                    AccessorySlot.HEAD -> 2
+                }
+            }
+    }
+
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        // Desk items belong behind him rather than painted over his chest.
+        ordered.filter { it.slot == AccessorySlot.DESK }.forEach { item ->
+            AccessoryArt.drawableFor(item.id)?.let { res ->
+                Image(
+                    painter = painterResource(id = res),
+                    contentDescription = null,
+                    modifier = Modifier.size(size)
+                )
+            }
+        }
+
+        Image(
+            painter = painterResource(id = baseDrawableOverride ?: TimmyArt.forMood(mood)),
+            contentDescription = null,
+            modifier = Modifier.size(size)
+        )
+
+        ordered.filter { it.slot != AccessorySlot.DESK }.forEach { item ->
+            AccessoryArt.drawableFor(item.id)?.let { res ->
+                Image(
+                    painter = painterResource(id = res),
+                    contentDescription = null,
+                    modifier = Modifier.size(size)
+                )
+            }
+        }
+    }
 }

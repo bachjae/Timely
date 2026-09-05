@@ -5,13 +5,16 @@ import com.example.data.local.CalendarSubscriptionEntity
 import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
+import com.example.data.local.DayWagerEntity
 import com.example.data.local.MascotProfileEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.engine.FocusAudioSynthesizer
+import com.example.domain.gamification.DailyQuests
 import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.HamsterMood
+import com.example.domain.companion.SharedGoalProgress
 import com.example.domain.companion.SharedState
 import com.example.domain.gamification.MoodContext
 import com.example.domain.onboarding.OnboardingDraft
@@ -76,10 +79,22 @@ data class PlannerUiState(
     val todaysContractRow: DailyContractEntity? = null,
     val timmyPageTab: TimmyPageTab = TimmyPageTab.MOOD,
 
+    // Progression
+    val questProgress: List<DailyQuests.QuestProgress> = emptyList(),
+    val claimedQuestIds: Set<String> = emptySet(),
+    val earnedBadgeIds: Set<String> = emptySet(),
+    val ownedHabitatIds: Set<String> = emptySet(),
+    val todaysWager: DayWagerEntity? = null,
+    /** One line of encouragement for today, stable through the day. */
+    val encouragement: String = "",
+
     // Shared Timmy. `sharedState` is null until a pairing exists.
     val pairingCode: String = "",
     val partnerName: String = "",
     val sharedState: SharedState? = null,
+    val sharedGoal: SharedGoalProgress? = null,
+    /** True when the partner has a run going, nothing to protect it, and a day going badly. */
+    val canRescuePartner: Boolean = false,
     /** False while the only sync implementation is the on-device one -- see CompanionSync. */
     val companionSyncReachesPartner: Boolean = false,
     val recentSeedGain: Int? = null, // transient -- one-shot toast/animation trigger, cleared after consumption
@@ -94,6 +109,14 @@ data class PlannerUiState(
     val generatedCsvContent: String = "",
     val taskToEdit: TaskBlockEntity? = null,
     val searchQuery: String = "",
+    /**
+     * Whether the search bar is open.
+     *
+     * Held here rather than in the screen. Screen-local `remember` is destroyed when the tab
+     * changes, so the bar closed itself while the query stayed in the ViewModel -- the day came
+     * back filtered with nothing on screen explaining why. One owner, one lifetime.
+     */
+    val isSearchOpen: Boolean = false,
     val userMessage: String? = null
 )
 
@@ -106,4 +129,10 @@ enum class NavigationTab {
     SETTINGS
 }
 
-enum class TimmyPageTab { MOOD, WARDROBE, CONTRACT }
+/**
+ * The three faces of the companion screen.
+ *
+ * "Contract" became "Quests": the old fixed three objectives never changed and stopped being read
+ * after a couple of days, so they are drawn from a pool now and the label follows.
+ */
+enum class TimmyPageTab { MOOD, WARDROBE, QUESTS }

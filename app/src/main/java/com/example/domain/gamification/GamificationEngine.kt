@@ -137,7 +137,62 @@ object GamificationEngine {
         val breaks: Int
     ) {
         val total: Int get() = ((adherence * 0.30) + (buffers * 0.25) + (rituals * 0.25) + (breaks * 0.20)).roundToInt()
+
+        /**
+         * The single most valuable thing the user could do next, and what it would take the score to.
+         *
+         * A bare percentage is close to useless: someone who finishes every block but never does a
+         * ritual and never schedules rest sits at exactly 63% forever (30 + 25 + 0 + 8) with no
+         * indication that the other two levers exist. This names the biggest gap and prices it, so
+         * the number becomes an instruction instead of a verdict.
+         *
+         * Returns null when there is nothing worth suggesting -- a full score, or a day with
+         * nothing on it at all.
+         */
+        val nextStep: NextStep?
+            get() {
+                val gaps = listOf(
+                    NextStep(
+                        "Do your evening wrap-up",
+                        RITUAL_WEIGHT,
+                        gain(rituals, RITUAL_WEIGHT)
+                    ).takeIf { rituals < 100 },
+                    NextStep(
+                        "Schedule something restful — a walk, a meal, someone you like",
+                        BREAK_WEIGHT,
+                        gain(breaks, BREAK_WEIGHT)
+                    ).takeIf { breaks < 100 },
+                    NextStep(
+                        "Finish what's left on the day",
+                        ADHERENCE_WEIGHT,
+                        gain(adherence, ADHERENCE_WEIGHT)
+                    ).takeIf { adherence < 100 },
+                    NextStep(
+                        "Give the blocks with a location some travel time",
+                        BUFFER_WEIGHT,
+                        gain(buffers, BUFFER_WEIGHT)
+                    ).takeIf { buffers < 100 }
+                ).filterNotNull()
+
+                return gaps.maxByOrNull { it.pointsAvailable }
+            }
+
+        private fun gain(component: Int, weight: Double): Int =
+            ((100 - component) * weight).roundToInt()
     }
+
+    /** A suggestion the score can make about itself. */
+    data class NextStep(
+        val action: String,
+        val weight: Double,
+        /** How many points of the total this would be worth. */
+        val pointsAvailable: Int
+    )
+
+    private const val ADHERENCE_WEIGHT = 0.30
+    private const val BUFFER_WEIGHT = 0.25
+    private const val RITUAL_WEIGHT = 0.25
+    private const val BREAK_WEIGHT = 0.20
 
     fun computeHarmonyScore(todayTasks: List<TaskBlockEntity>, ritual: DailyRitualEntity?): HarmonyBreakdown {
         val real = todayTasks.filter { !it.isBacklog }

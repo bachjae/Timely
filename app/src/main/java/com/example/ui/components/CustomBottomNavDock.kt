@@ -48,6 +48,8 @@ import com.example.ui.viewmodel.NavigationTab
 fun CustomBottomNavDock(
     currentTab: NavigationTab,
     onTabSelected: (NavigationTab) -> Unit,
+    /** What the user calls their companion -- the centre tab is named after him. */
+    companionName: String = "Timmy",
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -85,7 +87,8 @@ fun CustomBottomNavDock(
                 )
                 NavTimmyItem(
                     isSelected = currentTab == NavigationTab.TIMMY,
-                    onClick = { onTabSelected(NavigationTab.TIMMY) }
+                    onClick = { onTabSelected(NavigationTab.TIMMY) },
+                    companionName = companionName
                 )
                 NavIconItem(
                     title = "Stats",
@@ -152,7 +155,8 @@ private fun NavIconItem(
 @Composable
 private fun NavTimmyItem(
     isSelected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    companionName: String
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Column(
@@ -180,7 +184,7 @@ private fun NavTimmyItem(
         )
         if (isSelected) {
             Text(
-                text = "Timmy",
+                text = companionName,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                 color = Color.White,
                 maxLines = 1

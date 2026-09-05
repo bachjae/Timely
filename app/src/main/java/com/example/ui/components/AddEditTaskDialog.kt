@@ -191,9 +191,15 @@ fun AddEditTaskDialog(
         // place is swapped for the address that place was geocoded from, so the short label the
         // user actually types still produces a real route.
         val estimate = TravelTimeManager.estimateRoute(
-            savedPlaces.addressFor(origin),
-            savedPlaces.addressFor(destination),
-            travelMode
+            origin = savedPlaces.addressFor(origin),
+            destination = savedPlaces.addressFor(destination),
+            mode = travelMode,
+            // The exact points, when we have them: either picked from the search list or stored
+            // against a saved place. Passing these stops the router being handed re-geocoded text.
+            originPoint = savedPlaces.pointFor(origin),
+            destinationPoint = latitude?.let { lat ->
+                longitude?.let { lon -> TravelTimeManager.GeoPoint(lat, lon, destination) }
+            } ?: savedPlaces.pointFor(destination)
         )
         travelState = estimate
         isResolvingTravel = false
@@ -202,7 +208,10 @@ fun AddEditTaskDialog(
             longitude = estimate.destinationLongitude
             formattedAddress = estimate.destinationAddress
             distanceKm = estimate.distanceKm
-            travelTimeMinutes = estimate.durationMinutes
+            // An implausible result is shown but never applied on its own. Silently reserving six
+            // hours because a place name matched somewhere on another continent is how a whole
+            // day gets wrecked without the user touching anything.
+            if (!estimate.needsConfirmation) travelTimeMinutes = estimate.durationMinutes
         }
     }
 
@@ -705,6 +714,13 @@ private const val ADDRESS_SEARCH_DEBOUNCE_MILLIS = 450L
  * Anything that is not a saved place is passed through untouched, so a one-off address typed
  * straight into the field still works.
  */
+private fun List<SavedPlaceEntity>.pointFor(value: String): TravelTimeManager.GeoPoint? {
+    val place = firstOrNull { it.label.equals(value.trim(), ignoreCase = true) } ?: return null
+    val lat = place.latitude ?: return null
+    val lon = place.longitude ?: return null
+    return TravelTimeManager.GeoPoint(lat, lon, place.address.ifBlank { place.label })
+}
+
 private fun List<SavedPlaceEntity>.addressFor(value: String): String {
     val place = firstOrNull { it.label.equals(value.trim(), ignoreCase = true) } ?: return value
     return place.address.ifBlank { value }
@@ -1025,14 +1041,16 @@ private fun TravelSummary(
     onModeChange: (String) -> Unit,
     onTravelTimeChange: (Int) -> Unit
 ) {
-    Column(modifier = Modifier.padding(top = 16.dp, bottom = 16.dp)) {
+    // Tightened throughout. This section had 16.dp above and below plus 12-14.dp between every
+    // element, so a three-line summary occupied most of a phone screen on its own.
+    Column(modifier = Modifier.padding(top = 10.dp, bottom = 10.dp)) {
         Text(
             text = "Getting there",
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             color = Slate600,
             modifier = Modifier.padding(horizontal = 20.dp)
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         ChipStrip(
             options = TravelTimeManager.TRAVEL_MODES.map { it.first },
             selected = travelMode,
@@ -1040,7 +1058,7 @@ private fun TravelSummary(
             onSelect = onModeChange,
             testTagPrefix = "chip_travel_mode"
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         val routed = estimate as? TravelEstimate.Routed
         val message: String = when {
@@ -1054,7 +1072,15 @@ private fun TravelSummary(
                     "${routed.formattedDistance} by road — the time is estimated from that " +
                         "distance, not measured for ${getModeWord(travelMode)}."
                 }
-                "Leave by $departure · about ${formatDuration(routed.durationMinutes)}. $basis"
+                if (routed.needsConfirmation) {
+                    // Named plainly, with both ends shown below, because the user is the only one
+                    // who can tell "I really do drive three hours" from "that pin is wrong".
+                    "That routes as ${routed.formattedDistance}, about " +
+                        "${formatDuration(routed.durationMinutes)}. That looks wrong — check the " +
+                        "two addresses below, or set the time yourself."
+                } else {
+                    "Leave by $departure · ${formatDuration(routed.durationMinutes)} · $basis"
+                }
             }
             estimate is TravelEstimate.Unavailable -> estimate.reason
             else -> "Add where you're coming from and I'll measure the route."
@@ -1066,7 +1092,7 @@ private fun TravelSummary(
                 .padding(horizontal = 20.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(if (routed != null) AccentIndigoBg else Slate100)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -1080,26 +1106,37 @@ private fun TravelSummary(
         }
 
         if (routed != null) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = routed.destinationAddress,
+                // Both ends, not just the destination. When a route comes back absurd it is
+                // because one of these resolved somewhere unexpected, and the only way to see
+                // that is to be shown what was actually used.
+                text = if (routed.needsConfirmation && routed.originAddress.isNotBlank()) {
+                    "${routed.originAddress}  →  ${routed.destinationAddress}"
+                } else {
+                    routed.destinationAddress
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = Slate450,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
         }
 
         // When the route could not be measured, the user still needs a way to reserve the time --
         // otherwise refusing to guess would cost them the feature entirely.
-        if (routed == null && !isResolving && !originBlank) {
-            Spacer(modifier = Modifier.height(14.dp))
+        // Also offered when a routed answer looks wrong, so the user can override it rather than
+        // being stuck with six hours they did not ask for.
+        if ((routed == null || routed.needsConfirmation) && !isResolving && !originBlank) {
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "Set it yourself",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = Slate600,
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             ChipStrip(
                 options = listOf(0, 10, 15, 20, 30, 45, 60, 90),
                 selected = travelTimeMinutes,

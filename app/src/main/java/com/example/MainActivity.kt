@@ -8,7 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -158,7 +159,8 @@ fun AutoPlanApp(
             bottomBar = {
                 CustomBottomNavDock(
                     currentTab = uiState.activeTab,
-                    onTabSelected = { viewModel.setActiveTab(it) }
+                    onTabSelected = { viewModel.setActiveTab(it) },
+                    companionName = uiState.mascotProfile.name
                 )
             }
         ) { innerPadding ->
@@ -167,8 +169,43 @@ fun AutoPlanApp(
                     .fillMaxSize()
                     .padding(bottom = innerPadding.calculateBottomPadding())
             ) {
-                Crossfade(targetState = uiState.activeTab, label = "tab_crossfade") { tab ->
-                    when (tab) {
+                // Swipeable pages.
+                //
+                // A Crossfade could only be driven by the nav bar, so the five tabs were
+                // unreachable by the gesture every other app on the phone supports. A pager keeps
+                // the dock working exactly as before and adds the swipe -- the two stay in step
+                // because each drives the other rather than each keeping its own idea of the tab.
+                val tabs = NavigationTab.entries
+                val pagerState = rememberPagerState(
+                    initialPage = tabs.indexOf(uiState.activeTab).coerceAtLeast(0),
+                    pageCount = { tabs.size }
+                )
+
+                // Dock tap -> page. Animated so a tap reads as movement between pages, not a cut.
+                LaunchedEffect(uiState.activeTab) {
+                    val target = tabs.indexOf(uiState.activeTab)
+                    if (target >= 0 && target != pagerState.currentPage) {
+                        pagerState.animateScrollToPage(target)
+                    }
+                }
+
+                // Swipe -> dock. Only once the gesture has settled, so the highlighted tab does
+                // not flicker through every page the finger passes over.
+                LaunchedEffect(pagerState.settledPage) {
+                    tabs.getOrNull(pagerState.settledPage)?.let { settled ->
+                        if (settled != uiState.activeTab) viewModel.setActiveTab(settled)
+                    }
+                }
+
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    // The task editor and focus session sit above this; a swipe underneath them
+                    // would move the page out from under an open form.
+                    userScrollEnabled = !uiState.isAddTaskDialogOpen && !uiState.isFocusSessionVisible,
+                    beyondViewportPageCount = 1
+                ) { page ->
+                    when (tabs[page]) {
                         NavigationTab.TODAY -> TodayScreen(
                             uiState = uiState,
                             viewModel = viewModel
