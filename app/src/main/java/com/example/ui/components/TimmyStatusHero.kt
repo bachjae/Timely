@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,11 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun TimmyStatusHero(
+    /** Tapped when the score's suggestion is acted on. Never null in the app; defaulted for previews. */
+    onNextStep: (GamificationEngine.Kind) -> Unit = {},
+    /** Days in a row, shown beside him because that is where people look. */
+    streakDays: Int = 0,
+    streakFreezes: Int = 0,
     greeting: String,
     subtitle: String,
     harmony: GamificationEngine.HarmonyBreakdown,
@@ -77,6 +83,29 @@ fun TimmyStatusHero(
                         color = Color.White.copy(alpha = 0.85f),
                         modifier = Modifier.padding(top = 4.dp)
                     )
+                }
+
+                if (streakDays > 0 || streakFreezes > 0) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .testTag("hero_streak")
+                    ) {
+                        Text(
+                            text = "🔥 $streakDays",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
+                        )
+                        Text(
+                            // The freeze had nowhere to show itself before: buying one produced a
+                            // toast and then vanished, so it read as money for nothing.
+                            text = if (streakFreezes > 0) "❄️ $streakFreezes" else "day streak",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.7f),
+                            maxLines = 1
+                        )
+                    }
                 }
 
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(58.dp)) {
@@ -119,7 +148,9 @@ fun TimmyStatusHero(
                         .padding(top = 14.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.White.copy(alpha = 0.14f))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .clickable { onNextStep(step.kind) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("btn_next_step"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

@@ -281,7 +281,9 @@ object AutoSchedulerEngine {
 
         val backlog = tasks.filter { it.isBacklog }
         val adjustedTasks = mutableListOf<TaskBlockEntity>()
-        var currentLocation = ""
+        // The day starts at home, because almost every day does. Starting from "" meant the first
+        // block of the day had no origin at all, so its journey was never measured.
+        var currentLocation = TravelOrigin.HOME_LABEL
 
         for (task in nonBacklog) {
             var curr = task
@@ -290,6 +292,7 @@ object AutoSchedulerEngine {
             if (destination.isBlank()) {
                 // No destination: you stay wherever the last block left you.
                 adjustedTasks.add(curr.copy(originLocation = currentLocation))
+                if (curr.returnsHomeAfter) currentLocation = TravelOrigin.HOME_LABEL
                 continue
             }
 
@@ -314,7 +317,8 @@ object AutoSchedulerEngine {
                 }
             }
 
-            currentLocation = destination
+            // Going home afterwards puts the next block's journey at home, not here.
+            currentLocation = if (curr.returnsHomeAfter) TravelOrigin.HOME_LABEL else destination
             adjustedTasks.add(curr)
         }
 

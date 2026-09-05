@@ -36,6 +36,8 @@ import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.FormatListBulleted
@@ -79,6 +81,7 @@ import com.example.ui.components.BacklogDockDrawer
 import com.example.ui.components.CircadianPillTabs
 import com.example.ui.components.TaskBlockCard
 import com.example.ui.components.WeekCalendarStrip
+import com.example.domain.gamification.GamificationEngine
 import com.example.ui.components.TimmyStatusHero
 import com.example.ui.mascot.TimmyMoodPortrait
 import com.example.ui.schedule.VisibleHourRange
@@ -209,7 +212,7 @@ fun TodayScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Timely",
+                                text = uiState.mascotProfile.name,
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 20.sp
@@ -292,6 +295,40 @@ fun TodayScreen(
                                     modifier = Modifier.testTag("btn_toggle_view_mode")
                                 )
                                 DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (uiState.currentRitual?.morningKickoffCompleted == true) {
+                                                "Morning kick-off ✓"
+                                            } else {
+                                                "Morning kick-off"
+                                            }
+                                        )
+                                    },
+                                    onClick = {
+                                        viewModel.setMorningKickoffVisible(true)
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.WbSunny, contentDescription = null) },
+                                    modifier = Modifier.testTag("btn_morning_kickoff")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (uiState.currentRitual?.eveningWrapupCompleted == true) {
+                                                "Evening wrap-up ✓"
+                                            } else {
+                                                "Evening wrap-up"
+                                            }
+                                        )
+                                    },
+                                    onClick = {
+                                        viewModel.setEveningWrapupVisible(true)
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.NightsStay, contentDescription = null) },
+                                    modifier = Modifier.testTag("btn_evening_wrapup")
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Connected calendars") },
                                     onClick = {
                                         viewModel.setSyncHubVisible(true)
@@ -357,10 +394,42 @@ fun TodayScreen(
             // 2. Timmy's status hero -- Harmony Score + Daily Contract, both computed live
             item {
                 TimmyStatusHero(
-                    greeting = "Good ${timeOfDayGreeting()}, Jae",
-                    subtitle = uiState.mascotMood.dialogueFor(uiState.moodContext),
+                    greeting = "Good ${timeOfDayGreeting()}",
+                    subtitle = uiState.mascotMood.dialogueFor(
+                        uiState.moodContext,
+                        uiState.mascotProfile.name
+                    ),
                     harmony = uiState.harmony,
-                    contractProgress = uiState.contractProgress
+                    contractProgress = uiState.contractProgress,
+                    streakDays = uiState.mascotProfile.currentStreakDays,
+                    streakFreezes = uiState.mascotProfile.streakFreezes,
+                    // The score's advice now goes somewhere. Naming the evening wrap-up while
+                    // offering no way to open it was the whole reason 63% felt like a dead end.
+                    onNextStep = { kind ->
+                        when (kind) {
+                            GamificationEngine.Kind.RITUAL ->
+                                if (uiState.currentRitual?.morningKickoffCompleted != true) {
+                                    viewModel.setMorningKickoffVisible(true)
+                                } else {
+                                    viewModel.setEveningWrapupVisible(true)
+                                }
+                            GamificationEngine.Kind.REST ->
+                                viewModel.openAddTaskDialog(
+                                    TaskBlockEntity(
+                                        title = "",
+                                        dateString = uiState.selectedDate,
+                                        startTimeMinutes = 1140,
+                                        durationMinutes = 45,
+                                        category = "Health",
+                                        hasFixedTime = false
+                                    )
+                                )
+                            GamificationEngine.Kind.FINISH ->
+                                viewModel.setSelectedTimeFilter("IN_PROGRESS")
+                            GamificationEngine.Kind.TRAVEL ->
+                                viewModel.autoCalculateAndInsertTravelBuffers()
+                        }
+                    }
                 )
             }
             // 3. Interactive Week Calendar Strip (Crisp cards with high-contrast text)

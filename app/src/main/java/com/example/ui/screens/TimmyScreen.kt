@@ -873,6 +873,35 @@ private fun QuestsTabContent(uiState: PlannerUiState, viewModel: PlannerViewMode
                     )
                 }
 
+                // Freezes get their own line, always.
+                //
+                // They were only mentioned inside the streak description, which does not mention
+                // them at all when the streak is zero -- so buying one on day one produced a toast
+                // and then nothing, and looked like seeds spent on air.
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("streak_freezes")
+                ) {
+                    repeat(StreakEngine.MAX_FREEZES) { index ->
+                        Text(
+                            text = if (index < profile.streakFreezes) "❄️" else "◦",
+                            fontSize = 15.sp,
+                            color = Color.White.copy(alpha = if (index < profile.streakFreezes) 1f else 0.3f)
+                        )
+                    }
+                    Text(
+                        text = when (profile.streakFreezes) {
+                            0 -> "No freezes banked"
+                            1 -> "1 freeze banked"
+                            else -> "${profile.streakFreezes} freezes banked"
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
                 Surface(
                     modifier = Modifier

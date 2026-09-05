@@ -46,6 +46,14 @@ data class TaskBlockEntity(
     val travelMode: String = "DRIVING", // "DRIVING", "TRANSIT", "WALKING", "CYCLING"
     val leaveAlertMinutes: Int = 10, // Alert N minutes prior to departure
     val isMeeting: Boolean = false,
+    /**
+     * True when the user goes home once this block finishes.
+     *
+     * Without it the app assumes you stay wherever a block left you, so an evening at the gym made
+     * tomorrow morning's journey start from the gym. This is the flag that closes the loop on a
+     * day, and it feeds the origin of whatever comes next.
+     */
+    val returnsHomeAfter: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val formattedAddress: String? = null,

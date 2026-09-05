@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import com.example.data.local.SavedPlaceEntity
+import com.example.domain.engine.TravelOrigin
 import com.example.data.remote.PlaceSearchService
 import com.example.data.remote.PlaceSuggestion
 import com.example.data.local.TaskBlockEntity
@@ -104,7 +106,9 @@ fun AddEditTaskDialog(
     currentDateString: String,
     onDismiss: () -> Unit,
     onSave: (TaskBlockEntity) -> Unit,
-    savedPlaces: List<SavedPlaceEntity> = emptyList()
+    savedPlaces: List<SavedPlaceEntity> = emptyList(),
+    /** The rest of the day, so the journey's starting point can be worked out rather than asked for. */
+    dayBlocks: List<TaskBlockEntity> = emptyList()
 ) {
     var title by remember { mutableStateOf(taskToEdit?.title ?: "") }
     var description by remember { mutableStateOf(taskToEdit?.description ?: "") }
@@ -123,6 +127,8 @@ fun AddEditTaskDialog(
     var energyLevel by remember { mutableStateOf(taskToEdit?.energyLevel ?: "HIGH_DEEP") }
     var location by remember { mutableStateOf(taskToEdit?.location ?: "") }
     var originLocation by remember { mutableStateOf(taskToEdit?.originLocation ?: "") }
+    var returnsHomeAfter by remember { mutableStateOf(taskToEdit?.returnsHomeAfter ?: false) }
+    var overrideOrigin by remember { mutableStateOf(false) }
     var travelTimeMinutes by remember { mutableIntStateOf(taskToEdit?.travelTimeMinutes ?: 0) }
     var travelMode by remember { mutableStateOf(taskToEdit?.travelMode ?: "DRIVING") }
     var isPinned by remember { mutableStateOf(taskToEdit?.isPinned ?: false) }
@@ -138,7 +144,7 @@ fun AddEditTaskDialog(
     var searchingField by remember { mutableStateOf<String?>(null) }
     var suggestions by remember { mutableStateOf<List<PlaceSuggestion>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
-    var searchedNothing by remember { mutableStateOf(false) }
+    var searchFailure by remember { mutableStateOf<PlaceSearchService.Failure?>(null) }
 
     var showMoreOptions by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -148,6 +154,24 @@ fun AddEditTaskDialog(
 
     // Travel is only worth resolving once there is somewhere to go and somewhere to leave from.
     // Anything short of both is left blank rather than guessed at.
+    // Worked out from the day, not asked for. See TravelOrigin.
+    val inferredOrigin = remember(dayBlocks, startMinutes, originLocation, taskToEdit?.id) {
+        TravelOrigin.forBlock(
+            dayBlocks = dayBlocks,
+            startMinutes = startMinutes,
+            explicitOrigin = originLocation,
+            excludeId = taskToEdit?.id ?: 0L
+        )
+    }
+    val originDescription = remember(dayBlocks, startMinutes, originLocation, taskToEdit?.id) {
+        TravelOrigin.describe(
+            dayBlocks = dayBlocks,
+            startMinutes = startMinutes,
+            explicitOrigin = originLocation,
+            excludeId = taskToEdit?.id ?: 0L
+        )
+    }
+
     // Look up whichever location field is being edited, a beat after typing stops.
     //
     // The old design geocoded the raw text and silently took the first hit, so "Gym" resolved to
@@ -161,26 +185,28 @@ fun AddEditTaskDialog(
         }
         if (query == null || query.isBlank()) {
             suggestions = emptyList()
-            searchedNothing = false
+            searchFailure = null
             return@LaunchedEffect
         }
         // A saved place is already resolved; there is nothing to search for.
         if (savedPlaces.any { it.label.equals(query.trim(), ignoreCase = true) }) {
             suggestions = emptyList()
-            searchedNothing = false
+            searchFailure = null
             return@LaunchedEffect
         }
         delay(ADDRESS_SEARCH_DEBOUNCE_MILLIS)
         isSearching = true
-        val found = PlaceSearchService.search(query)
+        val outcome = PlaceSearchService.searchDetailed(query)
         isSearching = false
-        suggestions = found
-        searchedNothing = found.isEmpty() && query.trim().length >= 3
+        suggestions = outcome.suggestions
+        // Kept apart on purpose: "nothing by that name" is a typo the user can fix, "couldn't
+        // reach the service" is not, and showing the first for the second wastes their time.
+        searchFailure = outcome.failure
     }
 
-    LaunchedEffect(location, originLocation, travelMode, savedPlaces) {
+    LaunchedEffect(location, inferredOrigin, travelMode, savedPlaces) {
         val destination = location.trim()
-        val origin = originLocation.trim()
+        val origin = inferredOrigin.trim()
         if (destination.isBlank() || origin.isBlank()) {
             travelState = null
             isResolvingTravel = false
@@ -291,7 +317,8 @@ fun AddEditTaskDialog(
                                         actualMinutesSpent = taskToEdit?.actualMinutesSpent ?: 0,
                                         notes = taskToEdit?.notes ?: "",
                                         location = location.trim(),
-                                        originLocation = originLocation.trim(),
+                                        originLocation = if (location.isBlank()) "" else inferredOrigin,
+                                        returnsHomeAfter = returnsHomeAfter,
                                         travelTimeMinutes = travelTimeMinutes,
                                         travelMode = travelMode,
                                         latitude = latitude,
@@ -447,7 +474,7 @@ fun AddEditTaskDialog(
                             AddressSuggestions(
                                 suggestions = suggestions,
                                 isSearching = isSearching,
-                                foundNothing = searchedNothing,
+                                failure = searchFailure,
                                 onPick = { picked ->
                                     location = picked.fullAddress
                                     latitude = picked.latitude
@@ -469,28 +496,85 @@ fun AddEditTaskDialog(
                         }
                         if (location.isNotBlank()) {
                             RowDivider()
-                            InlineFieldRow(
-                                icon = Icons.Filled.DirectionsCar,
-                                placeholder = "Travelling from…",
-                                value = originLocation,
-                                onValueChange = {
-                                    originLocation = it
-                                    searchingField = "origin"
-                                },
-                                testTag = "input_task_origin"
-                            )
-                            if (searchingField == "origin") {
-                                AddressSuggestions(
-                                    suggestions = suggestions,
-                                    isSearching = isSearching,
-                                    foundNothing = searchedNothing,
-                                    onPick = { picked ->
-                                        originLocation = picked.fullAddress
-                                        suggestions = emptyList()
-                                        searchingField = null
-                                    }
+
+                            // Where you're coming from, stated rather than asked for.
+                            //
+                            // This used to be an empty text field, and travel was only measured
+                            // when both ends were filled -- so anyone who entered just a
+                            // destination, which is everyone, got no journey at all and concluded
+                            // the location feature was broken.
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { overrideOrigin = !overrideOrigin }
+                                    .heightIn(min = 56.dp)
+                                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                                    .testTag("row_task_origin"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DirectionsCar,
+                                    contentDescription = null,
+                                    tint = Slate500,
+                                    modifier = Modifier.size(20.dp)
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = originDescription,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Slate900,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (overrideOrigin) "Tap to go back to working it out" else "Tap to set it yourself",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Slate450
+                                    )
+                                }
                             }
+
+                            if (overrideOrigin) {
+                                InlineFieldRow(
+                                    icon = Icons.Filled.LocationOn,
+                                    placeholder = "Starting from…",
+                                    value = originLocation,
+                                    onValueChange = {
+                                        originLocation = it
+                                        searchingField = "origin"
+                                    },
+                                    testTag = "input_task_origin"
+                                )
+                                if (savedPlaces.isNotEmpty()) {
+                                    PlaceChips(
+                                        places = savedPlaces,
+                                        onPick = { originLocation = it.label },
+                                        testTagPrefix = "chip_place_origin"
+                                    )
+                                }
+                                if (searchingField == "origin") {
+                                    AddressSuggestions(
+                                        suggestions = suggestions,
+                                        isSearching = isSearching,
+                                        failure = searchFailure,
+                                        onPick = { picked ->
+                                            originLocation = picked.fullAddress
+                                            suggestions = emptyList()
+                                            searchingField = null
+                                        }
+                                    )
+                                }
+                            }
+
+                            RowDivider()
+                            ToggleRow(
+                                icon = Icons.Filled.Home,
+                                label = "Head home afterwards",
+                                supporting = "The next block's journey starts from home, not here.",
+                                checked = returnsHomeAfter,
+                                onCheckedChange = { returnsHomeAfter = it }
+                            )
                             if (savedPlaces.isNotEmpty()) {
                                 PlaceChips(
                                     places = savedPlaces,
@@ -503,7 +587,7 @@ fun AddEditTaskDialog(
                                 estimate = travelState,
                                 isResolving = isResolvingTravel,
                                 travelMode = travelMode,
-                                originBlank = originLocation.isBlank(),
+                                originBlank = inferredOrigin.isBlank(),
                                 startMinutes = startMinutes,
                                 travelTimeMinutes = travelTimeMinutes,
                                 onModeChange = { travelMode = it },
@@ -639,7 +723,7 @@ fun AddEditTaskDialog(
 private fun AddressSuggestions(
     suggestions: List<PlaceSuggestion>,
     isSearching: Boolean,
-    foundNothing: Boolean,
+    failure: PlaceSearchService.Failure?,
     onPick: (PlaceSuggestion) -> Unit
 ) {
     when {
@@ -652,13 +736,14 @@ private fun AddressSuggestions(
             )
         }
 
-        foundNothing -> {
+        failure != null && failure != PlaceSearchService.Failure.TOO_SHORT -> {
             Text(
-                text = "No place found by that name. Try a street and town, or save it under " +
-                    "Your places in Settings.",
+                text = failure.message,
                 style = MaterialTheme.typography.labelMedium,
                 color = Slate500,
-                modifier = Modifier.padding(start = 60.dp, end = 20.dp, bottom = 12.dp)
+                modifier = Modifier
+                    .padding(start = 60.dp, end = 20.dp, bottom = 12.dp)
+                    .testTag("text_search_failure")
             )
         }
 

@@ -153,24 +153,28 @@ object GamificationEngine {
             get() {
                 val gaps = listOf(
                     NextStep(
-                        "Do your evening wrap-up",
+                        "Do your day's rituals",
                         RITUAL_WEIGHT,
-                        gain(rituals, RITUAL_WEIGHT)
+                        gain(rituals, RITUAL_WEIGHT),
+                        Kind.RITUAL
                     ).takeIf { rituals < 100 },
                     NextStep(
                         "Schedule something restful — a walk, a meal, someone you like",
                         BREAK_WEIGHT,
-                        gain(breaks, BREAK_WEIGHT)
+                        gain(breaks, BREAK_WEIGHT),
+                        Kind.REST
                     ).takeIf { breaks < 100 },
                     NextStep(
                         "Finish what's left on the day",
                         ADHERENCE_WEIGHT,
-                        gain(adherence, ADHERENCE_WEIGHT)
+                        gain(adherence, ADHERENCE_WEIGHT),
+                        Kind.FINISH
                     ).takeIf { adherence < 100 },
                     NextStep(
                         "Give the blocks with a location some travel time",
                         BUFFER_WEIGHT,
-                        gain(buffers, BUFFER_WEIGHT)
+                        gain(buffers, BUFFER_WEIGHT),
+                        Kind.TRAVEL
                     ).takeIf { buffers < 100 }
                 ).filterNotNull()
 
@@ -181,13 +185,23 @@ object GamificationEngine {
             ((100 - component) * weight).roundToInt()
     }
 
-    /** A suggestion the score can make about itself. */
+    /**
+     * A suggestion the score can make about itself.
+     *
+     * [kind] is what makes it more than a sentence: the UI routes a tap to the screen or dialog
+     * that actually does the thing. Telling someone to do their evening wrap-up while offering no
+     * way to reach it -- which is exactly what shipped -- is worse than saying nothing.
+     */
     data class NextStep(
         val action: String,
         val weight: Double,
         /** How many points of the total this would be worth. */
-        val pointsAvailable: Int
+        val pointsAvailable: Int,
+        val kind: Kind
     )
+
+    /** What a [NextStep] wants the app to open. */
+    enum class Kind { RITUAL, REST, FINISH, TRAVEL }
 
     private const val ADHERENCE_WEIGHT = 0.30
     private const val BUFFER_WEIGHT = 0.25

@@ -31,7 +31,7 @@ data class PlaceSuggestion(
     val fullAddress: String get() = if (detail.isBlank()) label else "$label, $detail"
 }
 
-private interface PhotonApi {
+internal interface PhotonApi {
     @Headers("User-Agent: Timely/0.3 (Android planner; https://github.com/bachjae/Timely)")
     @GET("api/")
     suspend fun search(
@@ -41,17 +41,17 @@ private interface PhotonApi {
     ): PhotonResponse
 }
 
-private data class PhotonResponse(val features: List<PhotonFeature> = emptyList())
+internal data class PhotonResponse(val features: List<PhotonFeature> = emptyList())
 
-private data class PhotonFeature(
+internal data class PhotonFeature(
     val geometry: PhotonGeometry?,
     val properties: PhotonProperties?
 )
 
 /** GeoJSON order: longitude first, then latitude. Getting this backwards puts London in Sudan. */
-private data class PhotonGeometry(val coordinates: List<Double> = emptyList())
+internal data class PhotonGeometry(val coordinates: List<Double> = emptyList())
 
-private data class PhotonProperties(
+internal data class PhotonProperties(
     val name: String? = null,
     val street: String? = null,
     @Json(name = "housenumber") val houseNumber: String? = null,
@@ -109,17 +109,34 @@ object PlaceSearchService {
      * Candidate places for [query], best first. Empty when nothing matched or the network is
      * unavailable — never a fabricated result.
      */
-    suspend fun search(query: String): List<PlaceSuggestion> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.length < MIN_QUERY_LENGTH) return@withContext emptyList()
+    suspend fun search(query: String): List<PlaceSuggestion> = searchDetailed(query).suggestions
 
-        val fromPhoton = runCatching { photon.search(trimmed).toSuggestions() }
-            .onFailure { Log.w(TAG, "Photon failed for '$trimmed': ${it.message}") }
+    /**
+     * The same search, with the reason it came back empty.
+     *
+     * "No place found" and "the network is down" look identical to a user and mean completely
+     * different things -- one is a typo, the other is nothing they can fix by retyping. The UI
+     * says which.
+     */
+    suspend fun searchDetailed(query: String): SearchOutcome = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.length < MIN_QUERY_LENGTH) {
+            return@withContext SearchOutcome(emptyList(), Failure.TOO_SHORT)
+        }
+
+        var transportFailed = false
+        val fromPhoton = runCatching { parseSuggestions(photon.search(trimmed)) }
+            .onFailure {
+                transportFailed = true
+                Log.w(TAG, "Photon failed for '$trimmed': ${it::class.java.simpleName}: ${it.message}")
+            }
             .getOrDefault(emptyList())
-        if (fromPhoton.isNotEmpty()) return@withContext fromPhoton
+        if (fromPhoton.isNotEmpty()) return@withContext SearchOutcome(fromPhoton, null)
 
         // Photon is down or knows nothing. Nominatim is stricter but sometimes has the answer.
-        OpenStreetMapGeocodingService.resolveLocation(trimmed)
+        val fallback = runCatching { OpenStreetMapGeocodingService.resolveLocation(trimmed) }
+            .onFailure { transportFailed = true }
+            .getOrNull()
             ?.let {
                 listOf(
                     PlaceSuggestion(
@@ -131,6 +148,35 @@ object PlaceSearchService {
                 )
             }
             .orEmpty()
+
+        SearchOutcome(
+            suggestions = fallback,
+            failure = when {
+                fallback.isNotEmpty() -> null
+                transportFailed -> Failure.UNREACHABLE
+                else -> Failure.NO_MATCH
+            }
+        )
+    }
+
+    data class SearchOutcome(val suggestions: List<PlaceSuggestion>, val failure: Failure?)
+
+    enum class Failure {
+        /** Fewer than three characters -- not worth a round trip. */
+        TOO_SHORT,
+
+        /** The services answered and knew nothing by that name. */
+        NO_MATCH,
+
+        /** Neither service could be reached at all. */
+        UNREACHABLE;
+
+        val message: String
+            get() = when (this) {
+                TOO_SHORT -> "Keep typing…"
+                NO_MATCH -> "No place found by that name. Try a street and town."
+                UNREACHABLE -> "Couldn't reach the map service. Check your connection."
+            }
     }
 
     /**
@@ -139,7 +185,14 @@ object PlaceSearchService {
      */
     suspend fun resolveBest(address: String): PlaceSuggestion? = search(address).firstOrNull()
 
-    private fun PhotonResponse.toSuggestions(): List<PlaceSuggestion> = features.mapNotNull { feature ->
+    /**
+     * Turns a Photon payload into candidates.
+     *
+     * Kept separate from the network call so it can be tested against a real recorded response --
+     * a parser that silently returns nothing is indistinguishable from a service that knows
+     * nothing, and that ambiguity is exactly what made this hard to diagnose from a phone.
+     */
+    internal fun parseSuggestions(response: PhotonResponse): List<PlaceSuggestion> = response.features.mapNotNull { feature ->
         val coordinates = feature.geometry?.coordinates ?: return@mapNotNull null
         if (coordinates.size < 2) return@mapNotNull null
         val properties = feature.properties ?: return@mapNotNull null
