@@ -36,7 +36,13 @@ import com.example.domain.companion.SharedGoalProgress
 import com.example.domain.companion.CompanionSync
 import com.example.domain.companion.DaySummary
 import com.example.domain.companion.LocalCompanionSync
+import com.example.data.local.DayTemplateBlockEntity
+import com.example.data.local.DayTemplateEntity
 import com.example.domain.schedule.DayHours
+import com.example.domain.schedule.DayTemplates
+import com.example.domain.schedule.DurationLearner
+import com.example.domain.schedule.GapFiller
+import com.example.domain.schedule.WeeklyReview
 import com.example.domain.schedule.PastDayReconciler
 import com.example.domain.schedule.WeeklyHours
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +74,7 @@ class PlannerRepository(
     private val wagerDao = database.dayWagerDao()
     private val badgeDao = database.earnedBadgeDao()
     private val habitatDao = database.habitatItemDao()
+    private val templateDao = database.dayTemplateDao()
     private val questDao = database.dailyQuestDao()
 
     /**
@@ -456,7 +463,9 @@ class PlannerRepository(
                 profile = profile,
                 dateString = date,
                 plannedBlocks = dayTasks.size,
-                completedBlocks = dayTasks.count { it.isCompleted }
+                // Only what the user actually ticked. Counting auto-settled leftovers scored every
+                // past day at 100%, so the streak grew forever and could never break.
+                completedBlocks = dayTasks.count { it.isCompleted && !it.wasAutoSettled }
             )
             profile = result.profile
             when (result.outcome) {
@@ -488,6 +497,95 @@ class PlannerRepository(
 
         return messages
     }
+
+
+    // --- Day templates, gap filling, learned durations and the weekly review ---
+
+    fun observeDayTemplates(): Flow<List<DayTemplateEntity>> = templateDao.observeAll()
+
+    fun observeDayTemplateBlocks(): Flow<List<DayTemplateBlockEntity>> = templateDao.observeAllBlocks()
+
+    /**
+     * Saves the shape of [dateString] under [name].
+     *
+     * Returns null when the day is empty -- a template of nothing is a row that does nothing, and
+     * a user who taps "save" on a blank Tuesday should be told, not given a useless entry.
+     */
+    suspend fun saveDayAsTemplate(dateString: String, name: String): Long? {
+        val dayBlocks = (taskDao.getAllTasks().firstOrNull() ?: emptyList())
+            .filter { it.dateString == dateString && !it.isBacklog }
+        val captured = DayTemplates.capture(dayBlocks)
+        if (captured.isEmpty()) return null
+
+        return templateDao.save(
+            template = DayTemplateEntity(
+                name = name.trim().ifBlank { "Untitled day" },
+                capturedFromDate = dateString,
+                createdAtMillis = System.currentTimeMillis()
+            ),
+            blocks = captured
+        )
+    }
+
+    /**
+     * Lays a template down on [dateString], leaving whatever is already there untouched.
+     *
+     * Travel is recalculated afterwards rather than copied, because a journey's length depends on
+     * where the day's other blocks are -- and on this run, those may be different.
+     */
+    suspend fun applyDayTemplate(templateId: Long, dateString: String): DayTemplates.Applied? {
+        val template = templateDao.find(templateId) ?: return null
+        val blocks = templateDao.blocksFor(templateId)
+        val existing = (taskDao.getAllTasks().firstOrNull() ?: emptyList())
+            .filter { it.dateString == dateString && !it.isBacklog }
+
+        val applied = DayTemplates.apply(blocks, existing, dateString)
+        if (applied.placed.isNotEmpty()) {
+            taskDao.insertTasks(applied.placed.map { it.sanitized() })
+            templateDao.updateTemplate(
+                template.copy(
+                    timesUsed = template.timesUsed + 1,
+                    lastUsedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+        return applied
+    }
+
+    suspend fun deleteDayTemplate(templateId: Long) = templateDao.delete(templateId)
+
+    /**
+     * Slots what is waiting in the backlog into the free space on [dateString].
+     *
+     * Nothing already on the day moves. The plan is computed against the day's own working window,
+     * so a Sunday with no work hours takes only personal blocks.
+     */
+    suspend fun fillGaps(dateString: String, notBefore: Int = -1): GapFiller.Plan {
+        val all = taskDao.getAllTasks().firstOrNull() ?: emptyList()
+        val hours = WeeklyHours.forDate(dateString, getSettingsOnce())
+        val plan = GapFiller.plan(
+            dayBlocks = all.filter { it.dateString == dateString && !it.isBacklog },
+            backlog = all.filter { it.isBacklog },
+            hours = hours,
+            dateString = dateString,
+            notBefore = notBefore
+        )
+        if (plan.placed.isNotEmpty()) {
+            taskDao.insertTasks(plan.placed.map { it.sanitized() })
+        }
+        return plan
+    }
+
+    /** What history says about how long things really take. Empty until there is enough of it. */
+    suspend fun durationInsights(): List<DurationLearner.Insight> =
+        DurationLearner.highlights(taskDao.getAllTasks().firstOrNull() ?: emptyList())
+
+    /** The learned correction for one block, or null when there is not enough evidence. */
+    suspend fun durationInsightFor(title: String, category: String): DurationLearner.Insight? =
+        DurationLearner.forTask(taskDao.getAllTasks().firstOrNull() ?: emptyList(), title, category)
+
+    suspend fun weeklyReview(endDateString: String): WeeklyReview.Review =
+        WeeklyReview.build(taskDao.getAllTasks().firstOrNull() ?: emptyList(), endDateString)
 
     suspend fun buyStreakFreeze(): Boolean {
         val profile = mascotDao.getProfile() ?: return false

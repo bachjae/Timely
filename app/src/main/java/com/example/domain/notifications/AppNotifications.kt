@@ -40,10 +40,26 @@ object AppNotifications {
      * Posts a reminder for one scheduled block. The id is derived from the task so a re-run of the
      * worker updates the existing notification instead of stacking duplicates.
      */
-    fun postScheduleReminder(context: Context, taskId: Long, title: String, message: String) {
-        val id = ID_REMINDER_BASE + (taskId % 1000).toInt()
+    /**
+     * Posts one schedule reminder.
+     *
+     * [variant] separates the kinds of reminder a single block can raise. Keying only on the task
+     * meant "leave now" and "starts soon" shared an id, so whichever arrived second silently
+     * replaced the first -- and on a block with travel, that is the one telling you to go.
+     */
+    fun postScheduleReminder(
+        context: Context,
+        taskId: Long,
+        variant: Int,
+        title: String,
+        message: String
+    ) {
+        val id = ID_REMINDER_BASE + (taskId % 1000).toInt() * REMINDER_VARIANTS + variant
         post(context, CHANNEL_SCHEDULE, id, title, message, NotificationCompat.PRIORITY_HIGH)
     }
+
+    /** How many distinct reminders one block can have outstanding. See [postScheduleReminder]. */
+    private const val REMINDER_VARIANTS = 4
 
     private fun post(
         context: Context,

@@ -17,7 +17,10 @@ import com.example.domain.gamification.HamsterMood
 import com.example.domain.companion.SharedGoalProgress
 import com.example.domain.companion.SharedState
 import com.example.domain.gamification.MoodContext
+import com.example.data.local.DayTemplateEntity
 import com.example.domain.onboarding.OnboardingDraft
+import com.example.domain.schedule.DurationLearner
+import com.example.domain.schedule.WeeklyReview
 
 data class PlannerUiState(
     val selectedDate: String = "",
@@ -117,6 +120,26 @@ data class PlannerUiState(
      * back filtered with nothing on screen explaining why. One owner, one lifetime.
      */
     val isSearchOpen: Boolean = false,
+
+    // Quick add: one typed line instead of the full form.
+    val quickAddText: String = "",
+    val isQuickAddOpen: Boolean = false,
+
+    // Saved days, and the sheet for managing them.
+    val dayTemplates: List<DayTemplateEntity> = emptyList(),
+    val isDayTemplateSheetOpen: Boolean = false,
+
+    /**
+     * What history says about how long things really take.
+     *
+     * Recomputed after any change to the schedule rather than held as a running total, because it
+     * is a median over completed blocks and a running total cannot be un-added when one is undone.
+     */
+    val durationInsights: List<DurationLearner.Insight> = emptyList(),
+
+    /** The last seven days, built on demand when the review is opened. */
+    val weeklyReview: WeeklyReview.Review? = null,
+
     val userMessage: String? = null
 )
 

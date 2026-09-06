@@ -35,7 +35,10 @@ import com.example.domain.gamification.HabitatCatalog
 import com.example.domain.gamification.QuestContext
 import com.example.domain.gamification.SeedEconomy
 import com.example.domain.gamification.StreakEngine
+import com.example.domain.quickadd.QuickAddParser
 import com.example.domain.schedule.DayHours
+import com.example.domain.schedule.DayTemplates
+import com.example.domain.schedule.DurationLearner
 import com.example.widget.TimmyWidgetProvider
 import com.example.domain.schedule.WeeklyHours
 import com.example.domain.onboarding.HabitChoice
@@ -46,10 +49,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -72,6 +77,7 @@ private data class ConfigSnapshot(
 
 private const val TAG = "PlannerViewModel"
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlannerViewModel(
     application: Application,
     private val repository: PlannerRepository
@@ -117,6 +123,30 @@ class PlannerViewModel(
      */
     private var settledForDate: String? = null
 
+    /**
+     * The day the per-day observers are pointed at.
+     *
+     * Quests, the wager and the daily contract are each one row keyed on a date. Reading that date
+     * once, when the ViewModel was built, meant an app left open past midnight went on showing --
+     * and letting you claim -- yesterday's. The minute tick moves this, and the observers follow.
+     */
+    private val observedDayFor = MutableStateFlow(SampleDataProvider.getTodayDateString())
+
+    /**
+     * Closes out every day that has finished, in the order the two halves depend on.
+     *
+     * Settling marks a passed day's leftovers done; closing reads those days to advance the
+     * streak. Fired as two independent coroutines, the order was undefined -- and since settling
+     * also awards badges off the same data, so was the result. One sequence, once.
+     */
+    private suspend fun rollOverFinishedDays() {
+        repository.settlePastDays()
+        repository.closeFinishedDays().forEach { showSnackbar(it) }
+        repository.awardNewBadges().forEach { badge ->
+            showSnackbar("${badge.emoji} ${badge.title} — ${badge.detail}. +${badge.goldenSeeds} golden 🌟")
+        }
+    }
+
     init {
         viewModelScope.launch {
             while (true) {
@@ -128,13 +158,12 @@ class PlannerViewModel(
         // Observe tasks, habits, rituals, and Timmy's profile reactively; recompute every derived
         // gamification value (mood, harmony, contract, energy) from the real live state each tick.
         viewModelScope.launch {
-            val todayDateForContract = SampleDataProvider.getTodayDateString()
             combine(
                 repository.getAllTasks(),
                 repository.getAllHabits(),
                 repository.getAllRituals(),
                 repository.observeMascotProfile(),
-                repository.observeContract(todayDateForContract)
+                observedDayFor.flatMapLatest { repository.observeContract(it) }
             ) { allTasks, habits, rituals, mascotProfile, contractRow ->
                 CoreSnapshot(allTasks, habits, rituals, mascotProfile ?: MascotProfileEntity(id = 0), contractRow)
             }.combine(
@@ -151,7 +180,10 @@ class PlannerViewModel(
                     // A new day has begun since the last pass: settle whatever yesterday left open.
                     if (settledForDate != todayDateString) {
                         settledForDate = todayDateString
-                        launchSafely { repository.settlePastDays() }
+                        launchSafely { rollOverFinishedDays() }
+                        // Quests, the wager and the contract are per-day rows. Re-point them or an
+                        // app left running overnight keeps showing yesterday's.
+                        observedDayFor.value = todayDateString
                     }
 
                     val todayTasks = core.allTasks.filter { it.dateString == todayDateString && !it.isBacklog }
@@ -217,6 +249,23 @@ class PlannerViewModel(
                 }
         }
 
+        // Saved days, observed separately for the same reason as places.
+        viewModelScope.launch {
+            repository.observeDayTemplates().collect { templates ->
+                _uiState.update { it.copy(dayTemplates = templates) }
+            }
+        }
+
+        // What history says about how long things take. Recomputed whenever the schedule changes,
+        // since a median cannot be maintained incrementally -- undoing a completion has to be able
+        // to take its evidence back out again.
+        viewModelScope.launch {
+            repository.getAllTasks().collect { tasks ->
+                val insights = DurationLearner.highlights(tasks)
+                _uiState.update { state -> state.copy(durationInsights = insights) }
+            }
+        }
+
         // Saved places, observed separately: they change rarely and nothing derived depends on them.
         viewModelScope.launch {
             repository.observeSavedPlaces().collect { places ->
@@ -224,9 +273,10 @@ class PlannerViewModel(
             }
         }
 
-        // Settle any day that finished while the app was closed. The observer re-runs this
-        // whenever the date changes underneath a running app.
-        launchSafely { repository.settlePastDays() }
+        // Settle any day that finished while the app was closed, then roll those days into the
+        // streak. The observer re-runs the same sequence whenever the date changes underneath a
+        // running app.
+        launchSafely { rollOverFinishedDays() }
 
         // Progression: badges, the habitat, quest claims and today's wager.
         viewModelScope.launch {
@@ -239,8 +289,12 @@ class PlannerViewModel(
                 _uiState.update { state -> state.copy(ownedHabitatIds = items.map { it.itemId }.toSet()) }
             }
         }
+        // Per-day rows, re-pointed when the date rolls over rather than fixed at construction.
+        // These used to capture today's date once, so a phone left running overnight went on
+        // showing yesterday's quests and yesterday's wager -- the same class of bug the settle
+        // pass already guards against.
         viewModelScope.launch {
-            repository.observeQuests(SampleDataProvider.getTodayDateString()).collect { row ->
+            observedDayFor.flatMapLatest { repository.observeQuests(it) }.collect { row ->
                 _uiState.update {
                     it.copy(
                         claimedQuestIds = row?.claimedIdsCsv
@@ -250,18 +304,11 @@ class PlannerViewModel(
             }
         }
         viewModelScope.launch {
-            repository.observeWager(SampleDataProvider.getTodayDateString()).collect { wager ->
+            observedDayFor.flatMapLatest { repository.observeWager(it) }.collect { wager ->
                 _uiState.update { it.copy(todaysWager = wager) }
             }
         }
 
-        // Close out any finished day: advance the streak, settle a wager, hand out badges.
-        launchSafely {
-            repository.closeFinishedDays().forEach { showSnackbar(it) }
-            repository.awardNewBadges().forEach { badge ->
-                showSnackbar("${badge.emoji} ${badge.title} — ${badge.detail}. +${badge.goldenSeeds} golden 🌟")
-            }
-        }
 
         // A shared Timmy, if one is paired.
         viewModelScope.launch {
@@ -346,6 +393,9 @@ class PlannerViewModel(
             val completingNow = !task.isCompleted
             val updated = task.copy(
                 isCompleted = completingNow,
+                // Ticking a block the clock had already settled makes it genuine work: the user
+                // is telling us they did it, so it stops being excluded from the streak.
+                wasAutoSettled = false,
                 actualMinutesSpent = if (completingNow && task.actualMinutesSpent == 0) task.durationMinutes else task.actualMinutesSpent
             )
             repository.updateTask(updated)
@@ -383,7 +433,13 @@ class PlannerViewModel(
         }
     }
 
-    fun saveTask(task: TaskBlockEntity) {
+    /**
+     * @param note appended to the confirmation. Quick add uses it to say why a block got the
+     *   length it did; without it the note raced this method's own snackbar and one of the two
+     *   silently won.
+     */
+    fun saveTask(task: TaskBlockEntity, note: String = "") {
+        val suffix = if (note.isBlank()) "" else " — $note"
         launchSafely {
             // Closed first. Saving is the user's last act in this form, and everything after this
             // is bookkeeping they should not have to watch -- the dialog used to stay up through a
@@ -407,7 +463,7 @@ class PlannerViewModel(
                 // "no time" a real option rather than a promise redeemed on some later button press.
                 val placedAt = repository.placeTaskOnDay(saved, saved.dateString)
                 showSnackbar(
-                    if (placedAt != null) "Added '${saved.title}' at ${formatMinutesToTime(placedAt)}"
+                    if (placedAt != null) "Added '${saved.title}' at ${formatMinutesToTime(placedAt)}$suffix"
                     else "'${saved.title}' saved — no room left on ${friendlyDay(saved.dateString)}, so it's in your unscheduled list."
                 )
                 if (placedAt == null) repository.updateTask(saved.copy(isBacklog = true))
@@ -415,9 +471,169 @@ class PlannerViewModel(
             }
 
             repository.recalculateTravelBuffersForDate(saved.dateString)
-            showSnackbar(if (task.id == 0L) "Added '${saved.title}'" else "Updated '${saved.title}'")
+            showSnackbar((if (task.id == 0L) "Added '${saved.title}'" else "Updated '${saved.title}'") + suffix)
         }
     }
+
+
+    // --- Quick add: one typed line instead of the whole form ---
+
+    fun setQuickAddText(text: String) {
+        _uiState.update { it.copy(quickAddText = text) }
+    }
+
+    fun setQuickAddOpen(open: Boolean) {
+        _uiState.update { it.copy(isQuickAddOpen = open, quickAddText = if (open) it.quickAddText else "") }
+    }
+
+    /** A live reading of what is currently typed, so the user sees the interpretation before committing. */
+    fun previewQuickAdd(text: String): QuickAddParser.Parsed = QuickAddParser.parse(
+        input = text,
+        todayDateString = SampleDataProvider.getTodayDateString(),
+        nowMinutes = SampleDataProvider.getNowMinutesOfDay()
+    )
+
+    /**
+     * Commits whatever is in the quick-add box.
+     *
+     * A line with no time is saved without one and handed to the scheduler, exactly as the form's
+     * "let Timely pick" does -- the parser never invents a time it was not given, because a wrong
+     * time is much harder to spot than a missing one.
+     */
+    fun submitQuickAdd() {
+        val text = _uiState.value.quickAddText
+        val parsed = previewQuickAdd(text)
+        if (!parsed.isUsable) {
+            showSnackbar("Give it a name — \"gym 7pm 1h\", say.")
+            return
+        }
+
+        launchSafely {
+            _uiState.update { it.copy(quickAddText = "", isQuickAddOpen = false) }
+
+            val category = parsed.category ?: "Work"
+            // A learned duration is only used when the line did not state one. The user's own
+            // number always wins over the app's guess about them.
+            val learned = repository.durationInsightFor(parsed.title, category)
+            val duration = parsed.durationMinutes
+                ?: learned?.adjust(defaultDurationFor(category))
+                ?: defaultDurationFor(category)
+
+            val task = TaskBlockEntity(
+                title = parsed.title,
+                category = category,
+                dateString = parsed.dateString,
+                startTimeMinutes = parsed.startMinutes ?: 9 * 60,
+                durationMinutes = duration,
+                hasFixedTime = parsed.startMinutes != null,
+                isDurationEstimated = parsed.durationMinutes == null
+            )
+            saveTask(
+                task = task,
+                note = if (parsed.durationMinutes == null && learned?.isWorthSaying == true) {
+                    "gave it ${duration}m, since ${learned.describe().replaceFirstChar { c -> c.lowercase() }}"
+                } else {
+                    ""
+                }
+            )
+        }
+    }
+
+    private fun defaultDurationFor(category: String): Int = when (category) {
+        "Deep Work" -> 90
+        "Exercise" -> 60
+        "Health" -> 45
+        "Relationship" -> 60
+        "Home" -> 30
+        else -> 60
+    }
+
+    // --- Saved days ---
+
+    fun setDayTemplateSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(isDayTemplateSheetOpen = open) }
+    }
+
+    fun saveCurrentDayAsTemplate(name: String) {
+        launchSafely {
+            val date = _uiState.value.selectedDate
+            val id = repository.saveDayAsTemplate(date, name)
+            showSnackbar(
+                if (id == null) "Nothing on ${friendlyDay(date)} to save."
+                else "Saved \"${name.trim()}\" — apply it to any day."
+            )
+        }
+    }
+
+    /** A name for the current day, so saving one is a single tap for anybody who does not care. */
+    fun suggestedTemplateName(): String = DayTemplates.suggestName(
+        dayBlocks = _uiState.value.scheduledTasks,
+        weekdayLabel = weekdayLabel(_uiState.value.selectedDate)
+    )
+
+    fun applyDayTemplate(templateId: Long) {
+        launchSafely {
+            val date = _uiState.value.selectedDate
+            val template = _uiState.value.dayTemplates.firstOrNull { it.id == templateId }
+            val applied = repository.applyDayTemplate(templateId, date)
+            if (applied == null) {
+                showSnackbar("That saved day is gone.")
+                return@launchSafely
+            }
+            _uiState.update { it.copy(isDayTemplateSheetOpen = false) }
+            repository.recalculateTravelBuffersForDate(date)
+            showSnackbar(applied.describe(template?.name ?: "that day"))
+        }
+    }
+
+    fun deleteDayTemplate(templateId: Long) {
+        launchSafely {
+            val name = _uiState.value.dayTemplates.firstOrNull { it.id == templateId }?.name
+            repository.deleteDayTemplate(templateId)
+            showSnackbar(if (name != null) "Deleted \"$name\"." else "Deleted.")
+        }
+    }
+
+    // --- Fill the gaps ---
+
+    /**
+     * Slots the backlog into today's free space.
+     *
+     * Nothing already scheduled is moved, and on today nothing is placed into a time that has
+     * already gone -- putting a task at 9am at four in the afternoon is how an app teaches someone
+     * to stop trusting it.
+     */
+    fun fillGapsOnSelectedDay() {
+        launchSafely {
+            val date = _uiState.value.selectedDate
+            val notBefore = if (date == _uiState.value.todayDateString) {
+                SampleDataProvider.getNowMinutesOfDay()
+            } else {
+                -1
+            }
+            val plan = repository.fillGaps(date, notBefore)
+            if (plan.placed.isNotEmpty()) repository.recalculateTravelBuffersForDate(date)
+            showSnackbar(plan.describe())
+        }
+    }
+
+    // --- The weekly review ---
+
+    fun openWeeklyReview() {
+        launchSafely {
+            val review = repository.weeklyReview(SampleDataProvider.getTodayDateString())
+            _uiState.update { it.copy(weeklyReview = review) }
+        }
+    }
+
+    fun closeWeeklyReview() {
+        _uiState.update { it.copy(weeklyReview = null) }
+    }
+
+    private fun weekdayLabel(dateString: String): String = runCatching {
+        val parsed = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateString)!!
+        java.text.SimpleDateFormat("EEEE", Locale.getDefault()).format(parsed)
+    }.getOrDefault("day")
 
     fun deleteTask(task: TaskBlockEntity) {
         launchSafely {

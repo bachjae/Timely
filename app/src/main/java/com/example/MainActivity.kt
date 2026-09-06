@@ -31,8 +31,10 @@ import com.example.domain.notifications.BackgroundWork
 import com.example.ui.components.AddEditTaskDialog
 import com.example.ui.components.AddHabitDialog
 import com.example.ui.components.CsvExportDialog
+import com.example.ui.components.DayTemplateSheet
 import com.example.ui.components.CustomBottomNavDock
 import com.example.ui.components.EveningWrapupDialog
+import com.example.ui.screens.WeeklyReviewScreen
 import com.example.ui.components.MorningKickoffDialog
 import com.example.ui.components.SyncHubDialog
 import com.example.ui.screens.AnalyticsScreen
@@ -312,6 +314,27 @@ fun AutoPlanApp(
                 onTogglePrivacyMasking = { viewModel.setPrivacyMaskingEnabled(it) },
                 onToggleAutoSync = { viewModel.setAutoSyncCalendarsEnabled(it) },
                 onDismiss = { viewModel.setSyncHubVisible(false) }
+            )
+        }
+
+        if (uiState.isDayTemplateSheetOpen) {
+            DayTemplateSheet(
+                templates = uiState.dayTemplates,
+                selectedDayLabel = if (uiState.selectedDate == uiState.todayDateString) "today" else uiState.selectedDate,
+                suggestedName = viewModel.suggestedTemplateName(),
+                canSaveCurrentDay = uiState.scheduledTasks.isNotEmpty(),
+                onSave = { name -> viewModel.saveCurrentDayAsTemplate(name) },
+                onApply = { id -> viewModel.applyDayTemplate(id) },
+                onDelete = { id -> viewModel.deleteDayTemplate(id) },
+                onDismiss = { viewModel.setDayTemplateSheetOpen(false) }
+            )
+        }
+
+        uiState.weeklyReview?.let { review ->
+            WeeklyReviewScreen(
+                review = review,
+                insights = uiState.durationInsights,
+                onClose = { viewModel.closeWeeklyReview() }
             )
         }
 

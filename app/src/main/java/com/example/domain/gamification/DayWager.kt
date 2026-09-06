@@ -86,7 +86,10 @@ object DayWager {
      * help and deleting hard ones does not either.
      */
     fun settle(wager: DayWagerEntity, dayTasks: List<TaskBlockEntity>): Settlement {
-        val completed = dayTasks.count { !it.isBacklog && it.isCompleted }
+        // Auto-settled blocks are excluded deliberately. A day that has passed has its leftovers
+        // marked done as a courtesy, and counting those made every wager a guaranteed win --
+        // stake, wait for midnight, collect double, having planned nothing at all.
+        val completed = dayTasks.count { !it.isBacklog && it.isCompleted && !it.wasAutoSettled }
         val target = wager.blocksAtStake
         val won = target > 0 && completed.toFloat() / target >= WIN_THRESHOLD
 

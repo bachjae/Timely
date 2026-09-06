@@ -20,9 +20,11 @@ import androidx.room.RoomDatabase
         DayWagerEntity::class,
         EarnedBadgeEntity::class,
         HabitatItemEntity::class,
-        DailyQuestEntity::class
+        DailyQuestEntity::class,
+        DayTemplateEntity::class,
+        DayTemplateBlockEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -40,6 +42,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun earnedBadgeDao(): EarnedBadgeDao
     abstract fun habitatItemDao(): HabitatItemDao
     abstract fun dailyQuestDao(): DailyQuestDao
+    abstract fun dayTemplateDao(): DayTemplateDao
 
     companion object {
         @Volatile

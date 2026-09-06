@@ -279,3 +279,49 @@ interface DailyQuestDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(quests: DailyQuestEntity)
 }
+
+@Dao
+interface DayTemplateDao {
+    @Query("SELECT * FROM day_templates ORDER BY lastUsedAtMillis DESC, createdAtMillis DESC")
+    fun observeAll(): Flow<List<DayTemplateEntity>>
+
+    @Query("SELECT * FROM day_templates WHERE id = :templateId LIMIT 1")
+    suspend fun find(templateId: Long): DayTemplateEntity?
+
+    @Query("SELECT * FROM day_template_blocks WHERE templateId = :templateId ORDER BY startTimeMinutes")
+    suspend fun blocksFor(templateId: Long): List<DayTemplateBlockEntity>
+
+    @Query("SELECT * FROM day_template_blocks ORDER BY templateId, startTimeMinutes")
+    fun observeAllBlocks(): Flow<List<DayTemplateBlockEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTemplate(template: DayTemplateEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBlocks(blocks: List<DayTemplateBlockEntity>)
+
+    @Update
+    suspend fun updateTemplate(template: DayTemplateEntity)
+
+    @Query("DELETE FROM day_template_blocks WHERE templateId = :templateId")
+    suspend fun deleteBlocksFor(templateId: Long)
+
+    @Query("DELETE FROM day_templates WHERE id = :templateId")
+    suspend fun deleteTemplate(templateId: Long)
+
+    /** Saving a template replaces its contents wholesale, so a re-save cannot leave orphan rows. */
+    @Transaction
+    suspend fun save(template: DayTemplateEntity, blocks: List<DayTemplateBlockEntity>): Long {
+        val id = insertTemplate(template)
+        val templateId = if (template.id != 0L) template.id else id
+        deleteBlocksFor(templateId)
+        insertBlocks(blocks.map { it.copy(id = 0, templateId = templateId) })
+        return templateId
+    }
+
+    @Transaction
+    suspend fun delete(templateId: Long) {
+        deleteBlocksFor(templateId)
+        deleteTemplate(templateId)
+    }
+}

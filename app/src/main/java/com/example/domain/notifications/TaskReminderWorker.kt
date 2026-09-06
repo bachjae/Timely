@@ -48,6 +48,7 @@ class TaskReminderWorker(
             AppNotifications.postScheduleReminder(
                 context = context,
                 taskId = reminder.task.id,
+                variant = reminder.kind.ordinal,
                 title = reminder.title,
                 message = reminder.message
             )

@@ -54,6 +54,16 @@ data class TaskBlockEntity(
      * day, and it feeds the origin of whatever comes next.
      */
     val returnsHomeAfter: Boolean = false,
+    /**
+     * True when [isCompleted] was set by the clock rather than by the user.
+     *
+     * A day that has passed gets its leftover blocks marked done so Timmy is not permanently cross
+     * about a Tuesday nobody can act on any more. That courtesy must not be mistaken for effort:
+     * the streak counted plain `isCompleted`, so every past day scored 100%, the streak could
+     * never break, a banked freeze was never spent, and a wager on any day always paid out double.
+     * Anything judging what the user actually did reads this flag and ignores these blocks.
+     */
+    val wasAutoSettled: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val formattedAddress: String? = null,
@@ -384,4 +394,47 @@ data class DailyQuestEntity(
     val questIdsCsv: String,
     val claimedIdsCsv: String = "",
     val allClaimedRewarded: Boolean = false
+)
+
+/**
+ * A day worth repeating, saved so it can be laid out again in one tap.
+ *
+ * Most weeks are not novel. The same Tuesday — gym, two deep-work stretches, the standing call —
+ * gets rebuilt block by block every time, and rebuilding it is the friction that stops people
+ * planning at all. Saving one is cheap; the value is entirely in applying it.
+ */
+@Entity(tableName = "day_templates")
+data class DayTemplateEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val name: String,
+    /** The date it was captured from, so the user can see what it was built out of. */
+    val capturedFromDate: String = "",
+    val createdAtMillis: Long = 0L,
+    val lastUsedAtMillis: Long = 0L,
+    val timesUsed: Int = 0
+)
+
+/**
+ * One block inside a [DayTemplateEntity].
+ *
+ * A copy of the shape of a block, not a reference to one: a template must survive the day it came
+ * from being edited or deleted, or applying it a month later produces something that no longer
+ * resembles what was saved.
+ */
+@Entity(tableName = "day_template_blocks")
+data class DayTemplateBlockEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val templateId: Long,
+    val title: String,
+    val category: String = "Work",
+    val startTimeMinutes: Int,
+    val durationMinutes: Int,
+    val hasFixedTime: Boolean = true,
+    val energyLevel: String = "HIGH_DEEP",
+    val location: String = "",
+    val returnsHomeAfter: Boolean = false,
+    val isMeeting: Boolean = false,
+    val notes: String = ""
 )

@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -41,6 +44,10 @@ import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.MoveDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.Button
@@ -262,6 +269,22 @@ fun TodayScreen(
                             )
                         }
 
+                        IconButton(
+                            // A whole form to add "gym at 7" is why things do not get added. One
+                            // line, parsed, with the reading shown before it commits.
+                            onClick = { viewModel.setQuickAddOpen(!uiState.isQuickAddOpen) },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("btn_quick_add_toggle")
+                        ) {
+                            Icon(
+                                if (uiState.isQuickAddOpen) Icons.Filled.Close else Icons.Filled.Bolt,
+                                contentDescription = if (uiState.isQuickAddOpen) "Close quick add" else "Quick add",
+                                tint = Slate700,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
                         Box {
                             IconButton(
                                 onClick = { overflowOpen = true },
@@ -329,6 +352,39 @@ fun TodayScreen(
                                     modifier = Modifier.testTag("btn_evening_wrapup")
                                 )
                                 DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (uiState.backlogTasks.isEmpty()) "Fill my gaps"
+                                            else "Fill my gaps (${uiState.backlogTasks.size} waiting)"
+                                        )
+                                    },
+                                    enabled = uiState.backlogTasks.isNotEmpty(),
+                                    onClick = {
+                                        viewModel.fillGapsOnSelectedDay()
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.MoveDown, contentDescription = null) },
+                                    modifier = Modifier.testTag("btn_fill_gaps")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Saved days (${uiState.dayTemplates.size})") },
+                                    onClick = {
+                                        viewModel.setDayTemplateSheetOpen(true)
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.BookmarkBorder, contentDescription = null) },
+                                    modifier = Modifier.testTag("btn_day_templates")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Weekly review") },
+                                    onClick = {
+                                        viewModel.openWeeklyReview()
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.Insights, contentDescription = null) },
+                                    modifier = Modifier.testTag("btn_weekly_review")
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Connected calendars") },
                                     onClick = {
                                         viewModel.setSyncHubVisible(true)
@@ -388,6 +444,19 @@ fun TodayScreen(
                             }
                         )
                     }
+                }
+            }
+
+            // Quick add: one line, with the app's reading of it shown before anything is saved.
+            if (uiState.isQuickAddOpen) {
+                item {
+                    QuickAddRow(
+                        text = uiState.quickAddText,
+                        onTextChange = { viewModel.setQuickAddText(it) },
+                        preview = if (uiState.quickAddText.isBlank()) null else viewModel.previewQuickAdd(uiState.quickAddText),
+                        todayDateString = uiState.todayDateString,
+                        onSubmit = { viewModel.submitQuickAdd() }
+                    )
                 }
             }
 
@@ -885,3 +954,97 @@ private fun timeOfDayGreeting(): String {
         else -> "evening"
     }
 }
+
+/**
+ * The quick-add line.
+ *
+ * The interpretation is shown as it is typed, and that is the whole design: a parser guessing
+ * silently is worse than a form, because a wrong time reads exactly like a right one until the
+ * day it matters. Here the user sees "Gym · Tomorrow · 7:00 PM · 1h" before committing to it.
+ */
+@Composable
+private fun QuickAddRow(
+    text: String,
+    onTextChange: (String) -> Unit,
+    preview: com.example.domain.quickadd.QuickAddParser.Parsed?,
+    todayDateString: String,
+    onSubmit: () -> Unit
+) {
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            placeholder = { Text("gym 7pm 1h · dentist tue 2:30 · email 30m") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("input_quick_add"),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+            trailingIcon = {
+                IconButton(
+                    onClick = onSubmit,
+                    enabled = preview?.isUsable == true,
+                    modifier = Modifier.testTag("btn_quick_add_submit")
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Add",
+                        tint = if (preview?.isUsable == true) AccentIndigo else Slate400
+                    )
+                }
+            }
+        )
+
+        if (preview != null && preview.isUsable) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = describeParsed(preview, todayDateString),
+                fontSize = 12.sp,
+                color = Slate500,
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .testTag("text_quick_add_preview")
+            )
+        }
+    }
+}
+
+/** The parse, in words. Says what was *not* found too, since that is what the user needs to know. */
+private fun describeParsed(
+    parsed: com.example.domain.quickadd.QuickAddParser.Parsed,
+    todayDateString: String
+): String {
+    val day = when {
+        parsed.dateString == todayDateString -> "Today"
+        else -> friendlyDate(parsed.dateString)
+    }
+    val time = parsed.startMinutes?.let { formatMinutes(it) } ?: "Timely picks a time"
+    val length = parsed.durationMinutes?.let { formatDuration(it) } ?: "default length"
+    val category = parsed.category?.let { " · $it" }.orEmpty()
+    return "${parsed.title} · $day · $time · $length$category"
+}
+
+private fun formatMinutes(minutes: Int): String {
+    val hour24 = minutes / 60
+    val minute = minutes % 60
+    val hour12 = when {
+        hour24 == 0 -> 12
+        hour24 > 12 -> hour24 - 12
+        else -> hour24
+    }
+    val suffix = if (hour24 < 12) "AM" else "PM"
+    return String.format(Locale.getDefault(), "%d:%02d %s", hour12, minute, suffix)
+}
+
+private fun formatDuration(minutes: Int): String = when {
+    minutes < 60 -> "${minutes}m"
+    minutes % 60 == 0 -> "${minutes / 60}h"
+    else -> "${minutes / 60}h ${minutes % 60}m"
+}
+
+private fun friendlyDate(dateString: String): String = runCatching {
+    val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(dateString)!!
+    SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(parsed)
+}.getOrDefault(dateString)
