@@ -39,19 +39,21 @@ import com.example.ui.theme.AccentIndigo
 import kotlin.math.roundToInt
 
 /**
- * The Today screen's greeting hero: Harmony Score ring + Daily Contract mini-tracker,
- * both computed live from real calendar state (see [GamificationEngine]).
+ * The Today screen's greeting hero.
+ *
+ * The ring used to hold the Daily Harmony Score -- a weighted percentage whose largest single
+ * component was two ceremonies reachable only by tapping the ring itself. It has been replaced by
+ * the count it should always have been: how much of today is done, and how much time the rest of
+ * it needs. Every part of that is checkable against the list directly below it.
  */
 @Composable
 fun TimmyStatusHero(
-    /** Tapped when the score's suggestion is acted on. Never null in the app; defaulted for previews. */
-    onNextStep: (GamificationEngine.Kind) -> Unit = {},
     /** Days in a row, shown beside him because that is where people look. */
     streakDays: Int = 0,
     streakFreezes: Int = 0,
     greeting: String,
     subtitle: String,
-    harmony: GamificationEngine.HarmonyBreakdown,
+    progress: GamificationEngine.DayProgress,
     contractProgress: GamificationEngine.ContractProgress,
     modifier: Modifier = Modifier
 ) {
@@ -123,7 +125,7 @@ fun TimmyStatusHero(
                         drawArc(
                             color = Color.White,
                             startAngle = -90f,
-                            sweepAngle = 360f * (harmony.total / 100f).coerceIn(0f, 1f),
+                            sweepAngle = 360f * progress.fraction.coerceIn(0f, 1f),
                             useCenter = false,
                             style = Stroke(stroke, cap = StrokeCap.Round),
                             size = Size(size.width - stroke, size.height - stroke),
@@ -131,42 +133,35 @@ fun TimmyStatusHero(
                         )
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("${harmony.total}%", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                        Text(
+                            progress.ringLabel,
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.sp,
+                            modifier = Modifier.testTag("hero_progress_ring")
+                        )
                     }
                 }
             }
 
-            // What the number is actually asking for.
-            //
-            // A bare percentage told the user nothing: someone who finishes every block but never
-            // does a ritual and never schedules rest sits at exactly 63% forever with no hint that
-            // the other two levers exist. The score now names its own biggest gap and prices it.
-            harmony.nextStep?.let { step ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 14.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .clickable { onNextStep(step.kind) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .testTag("btn_next_step"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("→", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
-                    Text(
-                        text = step.action,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "+${step.pointsAvailable}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color(0xFF3FE0A0)
-                    )
-                }
+            // The day in words, next to the same day as a ring. No suggestion row: the old one
+            // existed to explain a number that needed explaining, and this one does not.
+            Text(
+                text = progress.headline,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier
+                    .padding(top = 14.dp)
+                    .testTag("text_day_progress")
+            )
+
+            if (progress.overdue > 0) {
+                Text(
+                    text = "${progress.overdue} overdue",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color(0xFFFFC9C9),
+                    modifier = Modifier.padding(top = 2.dp)
+                )
             }
 
             Row(

@@ -252,7 +252,7 @@ class ProgressionTest {
 
     @Test
     fun `a stake is taken when the bet is placed`() {
-        val result = DayWager.place("2026-09-06", 5, seedsAvailable = 20, blocksOnDay = 6, existing = null, nowMillis = 1L)
+        val result = DayWager.place("2026-09-06", 5, seedsAvailable = 20, blocksOnDay = 6, existing = null, nowMillis = 1L, todayDateString = "2026-09-05")
 
         assertTrue(result is DayWager.PlaceResult.Placed)
         assertEquals(15, (result as DayWager.PlaceResult.Placed).seedsRemaining)
@@ -261,14 +261,14 @@ class ProgressionTest {
 
     @Test
     fun `a thin day cannot be bet on`() {
-        val result = DayWager.place("2026-09-06", 5, 20, blocksOnDay = 1, existing = null, nowMillis = 1L)
+        val result = DayWager.place("2026-09-06", 5, 20, blocksOnDay = 1, existing = null, nowMillis = 1L, todayDateString = "2026-09-05")
 
         assertTrue(result is DayWager.PlaceResult.Refused)
     }
 
     @Test
     fun `you cannot stake seeds you do not have`() {
-        val result = DayWager.place("2026-09-06", 10, seedsAvailable = 3, blocksOnDay = 5, existing = null, nowMillis = 1L)
+        val result = DayWager.place("2026-09-06", 10, seedsAvailable = 3, blocksOnDay = 5, existing = null, nowMillis = 1L, todayDateString = "2026-09-05")
 
         assertTrue(result is DayWager.PlaceResult.Refused)
     }
@@ -276,7 +276,7 @@ class ProgressionTest {
     @Test
     fun `a day cannot be staked twice`() {
         val existing = DayWagerEntity("2026-09-06", 5, 6)
-        val result = DayWager.place("2026-09-06", 5, 20, 6, existing, 1L)
+        val result = DayWager.place("2026-09-06", 5, 20, 6, existing, 1L, "2026-09-05")
 
         assertTrue(result is DayWager.PlaceResult.Refused)
     }
@@ -327,29 +327,6 @@ class ProgressionTest {
     @Test
     fun `every habitat item is uniquely identified`() {
         assertEquals(HabitatCatalog.ALL.size, HabitatCatalog.ALL.map { it.id }.distinct().size)
-    }
-
-    // --- The score explains itself ---
-
-    @Test
-    fun `the score names the biggest thing missing`() {
-        // The exact shape reported: everything finished, no rituals, no rest block. 63%.
-        val breakdown = GamificationEngine.HarmonyBreakdown(
-            adherence = 100, buffers = 100, rituals = 0, breaks = 40
-        )
-
-        assertEquals(63, breakdown.total)
-        val step = breakdown.nextStep
-        assertNotNull("a stuck score offered no way forward", step)
-        assertEquals("wrap-up is worth 25 points and should have been picked", 25, step!!.pointsAvailable)
-    }
-
-    @Test
-    fun `a full score has nothing left to suggest`() {
-        val perfect = GamificationEngine.HarmonyBreakdown(100, 100, 100, 100)
-
-        assertEquals(100, perfect.total)
-        assertNull(perfect.nextStep)
     }
 
     // --- Timmy repeats himself far less ---

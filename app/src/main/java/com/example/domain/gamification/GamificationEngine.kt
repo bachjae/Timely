@@ -127,126 +127,77 @@ object GamificationEngine {
     }
 
     // --------------------------------------------------------------------------------
-    // Harmony score
+    // The day, in plain numbers
     // --------------------------------------------------------------------------------
 
-    data class HarmonyBreakdown(
-        val adherence: Int,
-        val buffers: Int,
-        val rituals: Int,
-        val breaks: Int
+    /**
+     * What is actually left of today.
+     *
+     * This replaces the Daily Harmony Score, which was a weighted percentage over four components
+     * -- adherence, travel buffers, rituals and rest. Two problems, and the second is the fatal
+     * one. It could not be read: "63%" tells you nothing about what to do, and it stuck at exactly
+     * that figure for anyone who finished every block but skipped the rituals. And a quarter of it
+     * hung on two ceremonies that only ever appeared behind a tap on the ring itself, so most of
+     * the number measured something the user had never been shown.
+     *
+     * A count cannot have that problem. "3 of 7 done, 2h 15m left" is checkable against the
+     * screen, needs no explanation, and every part of it is something the user did or planned.
+     */
+    data class DayProgress(
+        val done: Int,
+        val total: Int,
+        /** Planned minutes still ahead of the user: blocks not yet done, ignoring time already gone. */
+        val minutesLeft: Int,
+        val overdue: Int
     ) {
-        val total: Int get() = ((adherence * 0.30) + (buffers * 0.25) + (rituals * 0.25) + (breaks * 0.20)).roundToInt()
+        val hasPlan: Boolean get() = total > 0
 
-        /**
-         * The single most valuable thing the user could do next, and what it would take the score to.
-         *
-         * A bare percentage is close to useless: someone who finishes every block but never does a
-         * ritual and never schedules rest sits at exactly 63% forever (30 + 25 + 0 + 8) with no
-         * indication that the other two levers exist. This names the biggest gap and prices it, so
-         * the number becomes an instruction instead of a verdict.
-         *
-         * Returns null when there is nothing worth suggesting -- a full score, or a day with
-         * nothing on it at all.
-         */
-        val nextStep: NextStep?
-            get() {
-                val gaps = listOf(
-                    NextStep(
-                        "Do your day's rituals",
-                        RITUAL_WEIGHT,
-                        gain(rituals, RITUAL_WEIGHT),
-                        Kind.RITUAL
-                    ).takeIf { rituals < 100 },
-                    NextStep(
-                        "Schedule something restful — a walk, a meal, someone you like",
-                        BREAK_WEIGHT,
-                        gain(breaks, BREAK_WEIGHT),
-                        Kind.REST
-                    ).takeIf { breaks < 100 },
-                    NextStep(
-                        "Finish what's left on the day",
-                        ADHERENCE_WEIGHT,
-                        gain(adherence, ADHERENCE_WEIGHT),
-                        Kind.FINISH
-                    ).takeIf { adherence < 100 },
-                    NextStep(
-                        "Give the blocks with a location some travel time",
-                        BUFFER_WEIGHT,
-                        gain(buffers, BUFFER_WEIGHT),
-                        Kind.TRAVEL
-                    ).takeIf { buffers < 100 }
-                ).filterNotNull()
+        val fraction: Float get() = if (total == 0) 0f else done.toFloat() / total
 
-                return gaps.maxByOrNull { it.pointsAvailable }
+        val isCleared: Boolean get() = total > 0 && done == total
+
+        /** The line under the greeting. Says the count first, because that is the useful half. */
+        val headline: String
+            get() = when {
+                total == 0 -> "Nothing scheduled"
+                isCleared -> "All $total done"
+                else -> "$done of $total done · ${formatSpan(minutesLeft)} left"
             }
 
-        private fun gain(component: Int, weight: Double): Int =
-            ((100 - component) * weight).roundToInt()
+        /** The short form for the ring, which has room for about five characters. */
+        val ringLabel: String get() = if (total == 0) "—" else "$done/$total"
+
+        private fun formatSpan(minutes: Int): String {
+            val hours = minutes / 60
+            val rest = minutes % 60
+            return when {
+                minutes <= 0 -> "0m"
+                hours == 0 -> "${rest}m"
+                rest == 0 -> "${hours}h"
+                else -> "${hours}h ${rest}m"
+            }
+        }
     }
 
     /**
-     * A suggestion the score can make about itself.
+     * Today's progress, counted rather than scored.
      *
-     * [kind] is what makes it more than a sentence: the UI routes a tap to the screen or dialog
-     * that actually does the thing. Telling someone to do their evening wrap-up while offering no
-     * way to reach it -- which is exactly what shipped -- is worse than saying nothing.
+     * Auto-settled blocks -- a passed day's leftovers marked done by the clock -- are not counted
+     * as done, for the same reason the streak stopped counting them.
      */
-    data class NextStep(
-        val action: String,
-        val weight: Double,
-        /** How many points of the total this would be worth. */
-        val pointsAvailable: Int,
-        val kind: Kind
-    )
-
-    /** What a [NextStep] wants the app to open. */
-    enum class Kind { RITUAL, REST, FINISH, TRAVEL }
-
-    private const val ADHERENCE_WEIGHT = 0.30
-    private const val BUFFER_WEIGHT = 0.25
-    private const val RITUAL_WEIGHT = 0.25
-    private const val BREAK_WEIGHT = 0.20
-
-    fun computeHarmonyScore(todayTasks: List<TaskBlockEntity>, ritual: DailyRitualEntity?): HarmonyBreakdown {
+    fun computeDayProgress(todayTasks: List<TaskBlockEntity>, nowMinutesOfDay: Int): DayProgress {
         val real = todayTasks.filter { !it.isBacklog }
+        val done = real.count { it.isCompleted && !it.wasAutoSettled }
+        val remaining = real.filter { !it.isCompleted }
 
-        // Rituals stand on their own; the rest of the score describes how a planned day held
-        // together, so a day with nothing planned scores nothing rather than scoring well by
-        // default. Awarding full adherence for an empty schedule reported doing nothing as
-        // perfect execution.
-        if (real.isEmpty()) {
-            return HarmonyBreakdown(adherence = 0, buffers = 0, rituals = ritualScore(ritual), breaks = 0)
-        }
-
-        // Adherence: share of scheduled blocks actually completed.
-        val adherence = ((real.count { it.isCompleted }.toDouble() / real.size) * 100).roundToInt()
-
-        // Buffers: share of location-change blocks that have a positive travel buffer, penalized by any collisions.
-        val locationChanges = real.filter { it.location.isNotBlank() }
-        val bufferedShare = if (locationChanges.isEmpty()) 100
-            else ((locationChanges.count { it.travelTimeMinutes > 0 }.toDouble() / locationChanges.size) * 100).roundToInt()
-        val buffers = if (detectScheduleCollisions(real)) (bufferedShare - 30).coerceAtLeast(0) else bufferedShare
-
-        val rituals = ritualScore(ritual)
-
-        // Breaks: rest-oriented categories (Health / Relationship) present & completed today.
-        val restBlocks = real.filter { it.category == "Health" || it.category == "Relationship" }
-        val breaks = when {
-            restBlocks.isEmpty() -> 40 // neutral -- no rest block planned at all
-            restBlocks.any { it.isCompleted } -> 100
-            else -> 60 // planned but not yet completed
-        }
-
-        return HarmonyBreakdown(adherence = adherence, buffers = buffers, rituals = rituals, breaks = breaks)
-    }
-
-    /** Morning kickoff + evening wrap-up completion, independent of what was scheduled. */
-    private fun ritualScore(ritual: DailyRitualEntity?): Int = when {
-        ritual == null -> 0
-        ritual.morningKickoffCompleted && ritual.eveningWrapupCompleted -> 100
-        ritual.morningKickoffCompleted || ritual.eveningWrapupCompleted -> 50
-        else -> 0
+        return DayProgress(
+            done = done,
+            total = real.size,
+            minutesLeft = remaining.sumOf { it.durationMinutes + it.travelTimeMinutes },
+            overdue = remaining.count {
+                (it.startTimeMinutes + it.durationMinutes) < nowMinutesOfDay - OVERDUE_GRACE_MINUTES
+            }
+        )
     }
 
     // --------------------------------------------------------------------------------
@@ -262,7 +213,7 @@ object GamificationEngine {
         val allDone: Boolean get() = completedCount == 3
     }
 
-    fun evaluateContract(todayTasks: List<TaskBlockEntity>, ritual: DailyRitualEntity?): ContractProgress {
+    fun evaluateContract(todayTasks: List<TaskBlockEntity>): ContractProgress {
         val real = todayTasks.filter { !it.isBacklog }
 
         // Two of the three objectives are satisfied by absence -- no blocks means no collisions
@@ -270,8 +221,10 @@ object GamificationEngine {
         // progress for having done nothing, so an empty day clears no objectives.
         if (real.isEmpty()) return ContractProgress(false, false, false)
 
-        val morningAnchorDone = real.any { it.startTimeMinutes < 12 * 60 && it.isCompleted } ||
-            (ritual?.morningKickoffCompleted == true && real.none { it.startTimeMinutes < 12 * 60 })
+        // Deliberately no longer satisfied by the morning kick-off ceremony. That dialogue only
+        // ever appeared behind a tap on the score ring, so an objective it could tick was an
+        // objective the user had no way of understanding.
+        val morningAnchorDone = real.any { it.startTimeMinutes < 12 * 60 && it.isCompleted }
         val zeroOverlapsDone = !detectScheduleCollisions(real)
         val afternoonTasks = real.filter { it.startTimeMinutes >= 12 * 60 }
         val afternoonTriageDone = afternoonTasks.isEmpty() || afternoonTasks.all { it.isCompleted }

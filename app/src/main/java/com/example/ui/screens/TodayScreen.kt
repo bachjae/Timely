@@ -460,7 +460,7 @@ fun TodayScreen(
                 }
             }
 
-            // 2. Timmy's status hero -- Harmony Score + Daily Contract, both computed live
+            // 2. Timmy's status hero -- how much of today is done, and the day's three checks
             item {
                 TimmyStatusHero(
                     greeting = "Good ${timeOfDayGreeting()}",
@@ -468,37 +468,10 @@ fun TodayScreen(
                         uiState.moodContext,
                         uiState.mascotProfile.name
                     ),
-                    harmony = uiState.harmony,
+                    progress = uiState.dayProgress,
                     contractProgress = uiState.contractProgress,
                     streakDays = uiState.mascotProfile.currentStreakDays,
-                    streakFreezes = uiState.mascotProfile.streakFreezes,
-                    // The score's advice now goes somewhere. Naming the evening wrap-up while
-                    // offering no way to open it was the whole reason 63% felt like a dead end.
-                    onNextStep = { kind ->
-                        when (kind) {
-                            GamificationEngine.Kind.RITUAL ->
-                                if (uiState.currentRitual?.morningKickoffCompleted != true) {
-                                    viewModel.setMorningKickoffVisible(true)
-                                } else {
-                                    viewModel.setEveningWrapupVisible(true)
-                                }
-                            GamificationEngine.Kind.REST ->
-                                viewModel.openAddTaskDialog(
-                                    TaskBlockEntity(
-                                        title = "",
-                                        dateString = uiState.selectedDate,
-                                        startTimeMinutes = 1140,
-                                        durationMinutes = 45,
-                                        category = "Health",
-                                        hasFixedTime = false
-                                    )
-                                )
-                            GamificationEngine.Kind.FINISH ->
-                                viewModel.setSelectedTimeFilter("IN_PROGRESS")
-                            GamificationEngine.Kind.TRAVEL ->
-                                viewModel.autoCalculateAndInsertTravelBuffers()
-                        }
-                    }
+                    streakFreezes = uiState.mascotProfile.streakFreezes
                 )
             }
             // 3. Interactive Week Calendar Strip (Crisp cards with high-contrast text)
@@ -795,6 +768,10 @@ fun TodayScreen(
                                             onMoveToBacklog = { viewModel.moveTaskToBacklog(task) },
                                             onEdit = { viewModel.openAddTaskDialog(task) },
                                             onDelete = { viewModel.deleteTask(task) },
+                                            items = uiState.blockItems[task.id].orEmpty(),
+                                            itemsExpanded = task.id in uiState.expandedBlockIds,
+                                            onToggleItemsExpanded = { viewModel.toggleBlockExpanded(task.id) },
+                                            onToggleItem = { item, done -> viewModel.setBlockItemDone(item, done) },
                                             modifier = Modifier.padding(vertical = 4.dp),
                                             maskTitle = uiState.settings.privacyMaskingEnabled
                                         )
@@ -904,6 +881,10 @@ fun TodayScreen(
                             onMoveToBacklog = { viewModel.moveTaskToBacklog(task) },
                             onEdit = { viewModel.openAddTaskDialog(task) },
                             onDelete = { viewModel.deleteTask(task) },
+                            items = uiState.blockItems[task.id].orEmpty(),
+                            itemsExpanded = task.id in uiState.expandedBlockIds,
+                            onToggleItemsExpanded = { viewModel.toggleBlockExpanded(task.id) },
+                            onToggleItem = { item, done -> viewModel.setBlockItemDone(item, done) },
                             maskTitle = uiState.settings.privacyMaskingEnabled
                         )
                     }

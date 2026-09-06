@@ -23,7 +23,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -37,6 +40,9 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notes
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Timelapse
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,6 +57,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,12 +76,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import com.example.data.local.BlockItemEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.domain.engine.TravelOrigin
 import com.example.data.remote.PlaceSearchService
 import com.example.data.remote.PlaceSuggestion
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelEstimate
+import com.example.domain.schedule.BlockItinerary
 import com.example.domain.engine.TravelTimeManager
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.AccentIndigoDeep
@@ -105,11 +116,28 @@ fun AddEditTaskDialog(
     taskToEdit: TaskBlockEntity?,
     currentDateString: String,
     onDismiss: () -> Unit,
-    onSave: (TaskBlockEntity) -> Unit,
+    /** The block, and whatever the user listed inside it. Items are saved with their parent. */
+    onSave: (TaskBlockEntity, List<BlockItemEntity>) -> Unit,
     savedPlaces: List<SavedPlaceEntity> = emptyList(),
     /** The rest of the day, so the journey's starting point can be worked out rather than asked for. */
-    dayBlocks: List<TaskBlockEntity> = emptyList()
+    dayBlocks: List<TaskBlockEntity> = emptyList(),
+    /** What is already inside this block, when one is being edited. */
+    existingItems: List<BlockItemEntity> = emptyList()
 ) {
+    // Held as a plain list rather than one state per row: the whole set is written on save, and a
+    // half-saved checklist is worse than none.
+    val items = remember(taskToEdit?.id) { mutableStateListOf<BlockItemEntity>().apply { addAll(existingItems) } }
+
+    // Items arrive on a flow, so they can land after this screen is first composed. Seeding only
+    // at composition meant opening a block a moment too early gave an empty list -- and saving
+    // that list is what deletes everything in it. Seeded once, and never over the top of an edit.
+    var itemsSeeded by remember(taskToEdit?.id) { mutableStateOf(existingItems.isNotEmpty()) }
+    LaunchedEffect(existingItems) {
+        if (!itemsSeeded && existingItems.isNotEmpty() && items.isEmpty()) {
+            items.addAll(existingItems)
+            itemsSeeded = true
+        }
+    }
     var title by remember { mutableStateOf(taskToEdit?.title ?: "") }
     var description by remember { mutableStateOf(taskToEdit?.description ?: "") }
     var category by remember { mutableStateOf(taskToEdit?.category ?: "Deep Work") }
@@ -325,7 +353,8 @@ fun AddEditTaskDialog(
                                         longitude = longitude,
                                         formattedAddress = formattedAddress,
                                         distanceKm = distanceKm
-                                    )
+                                    ),
+                                    items.filter { it.title.isNotBlank() }
                                 )
                             }
                         },
@@ -424,15 +453,12 @@ fun AddEditTaskDialog(
                             onClick = { showDurationPicker = !showDurationPicker }
                         )
                         AnimatedVisibility(visible = showDurationPicker) {
-                            ChipStrip(
-                                options = listOf(15, 30, 45, 60, 90, 120, 180, 240),
-                                selected = durationMinutes,
-                                label = { formatDuration(it) },
-                                onSelect = {
+                            DurationPicker(
+                                minutes = durationMinutes,
+                                onChange = {
                                     durationMinutes = it
                                     durationChosen = true
-                                },
-                                testTagPrefix = "chip_duration"
+                                }
                             )
                         }
                     }
@@ -450,6 +476,18 @@ fun AddEditTaskDialog(
                                 testTagPrefix = "chip_category"
                             )
                         }
+                    }
+
+                    SectionGap()
+
+                    // --- What's inside this block ---
+                    RowGroup {
+                        BlockItemsSection(
+                            items = items,
+                            savedPlaces = savedPlaces,
+                            blockMinutes = durationMinutes,
+                            startingAt = location.ifBlank { inferredOrigin }
+                        )
                     }
 
                     SectionGap()
@@ -1246,4 +1284,406 @@ private fun energyLabel(key: String): String = when (key) {
     "LOW_SHALLOW" -> "Light admin"
     "EVENING_ROUTINE" -> "Wind-down"
     else -> key
+}
+
+/**
+ * How long a block lasts, typed rather than picked from a list.
+ *
+ * The eight preset chips covered the common cases and nothing else: a 25-minute pomodoro, a
+ * 50-minute lesson, an 80-minute film, a 3h20 flight were all unreachable, so the block was saved
+ * at whichever preset was nearest and the schedule was wrong by design. The presets are still
+ * here, because most durations really are round, but they are now shortcuts into a field rather
+ * than the only way in.
+ *
+ * Hours and minutes are separate fields because "1h 45m" is how people hold the number. Minutes
+ * above 59 roll into hours rather than being rejected — someone typing "90" into the minutes box
+ * means an hour and a half, and telling them off for it would be pedantry.
+ */
+@Composable
+private fun DurationPicker(
+    minutes: Int,
+    onChange: (Int) -> Unit
+) {
+    val hoursPart = minutes / 60
+    val minutesPart = minutes % 60
+
+    Column(modifier = Modifier.padding(start = 60.dp, end = 20.dp, bottom = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            NumberField(
+                value = hoursPart,
+                suffix = "h",
+                maxValue = 23,
+                testTag = "input_duration_hours",
+                onValueChange = { onChange(clampDuration(it * 60 + minutesPart)) }
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            NumberField(
+                value = minutesPart,
+                suffix = "m",
+                // 90 typed here means an hour and a half. Rejecting it would be pedantry.
+                maxValue = 59 * 60,
+                testTag = "input_duration_minutes",
+                onValueChange = { onChange(clampDuration(hoursPart * 60 + it)) }
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+            StepButton("−5", "btn_duration_minus") { onChange(clampDuration(minutes - 5)) }
+            Spacer(modifier = Modifier.width(8.dp))
+            StepButton("+5", "btn_duration_plus") { onChange(clampDuration(minutes + 5)) }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        ChipStrip(
+            options = listOf(15, 25, 30, 45, 50, 60, 90, 120, 180),
+            selected = minutes,
+            label = { formatDuration(it) },
+            onSelect = { onChange(it) },
+            testTagPrefix = "chip_duration"
+        )
+    }
+}
+
+/** A block runs from a minute to a full day; anything outside that cannot be drawn or scheduled. */
+private fun clampDuration(minutes: Int): Int = minutes.coerceIn(1, 24 * 60)
+
+@Composable
+private fun NumberField(
+    value: Int,
+    suffix: String,
+    maxValue: Int,
+    testTag: String,
+    onValueChange: (Int) -> Unit
+) {
+    // Held locally so the box can be empty mid-edit. Reflecting the model straight back would make
+    // deleting the last digit snap it to "0", which fights whoever is typing.
+    var text by remember(value) { mutableStateOf(value.toString()) }
+
+    Row(verticalAlignment = Alignment.Bottom) {
+        BasicTextField(
+            value = text,
+            onValueChange = { raw ->
+                val digits = raw.filter { it.isDigit() }.take(4)
+                text = digits
+                val parsed = digits.toIntOrNull() ?: 0
+                onValueChange(parsed.coerceAtMost(maxValue))
+            },
+            textStyle = MaterialTheme.typography.titleMedium.copy(
+                color = Slate900,
+                fontWeight = FontWeight.Bold
+            ),
+            cursorBrush = SolidColor(AccentIndigo),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier
+                .widthIn(min = 34.dp)
+                .testTag(testTag),
+            decorationBox = { inner ->
+                Box {
+                    if (text.isEmpty()) {
+                        Text("0", style = MaterialTheme.typography.titleMedium, color = Slate400)
+                    }
+                    inner()
+                }
+            }
+        )
+        Text(
+            text = suffix,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Slate500,
+            modifier = Modifier.padding(start = 2.dp, bottom = 1.dp)
+        )
+    }
+}
+
+@Composable
+private fun StepButton(label: String, testTag: String, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Slate100,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .testTag(testTag)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = Slate700,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
+    }
+}
+
+/**
+ * The things that happen inside this block.
+ *
+ * The case this exists for: a nine-to-five "Work" block that contains the day's actual work, two
+ * of which are at the bank and the post office. Recording those as top-level blocks was the only
+ * option before, and it broke both the schedule (a day of eight ten-minute fragments) and the
+ * counting (each fragment worth as much as a real block). These are items — they never reach the
+ * hour grid and never earn anything. Only the block does.
+ *
+ * An item may still have a place and a length, because that is the whole point of the errand case:
+ * the app can then say whether the block is actually long enough for what is in it, travel
+ * included.
+ */
+@Composable
+private fun BlockItemsSection(
+    items: SnapshotStateList<BlockItemEntity>,
+    savedPlaces: List<SavedPlaceEntity>,
+    blockMinutes: Int,
+    /** Where the user is when the block starts, so the first journey inside it is counted once. */
+    startingAt: String
+) {
+    var expandedItemId by remember { mutableStateOf<Long?>(null) }
+    var nextTempId by remember { mutableLongStateOf(-1L) }
+
+    // Through the engine, not a plain sum: two items in the same place have no journey between
+    // them, and counting one for each would report a block as too short when it is not.
+    val timedMinutes = BlockItinerary.requiredMinutes(items.toList(), startingAt)
+
+    Column(modifier = Modifier.padding(vertical = 6.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                contentDescription = null,
+                tint = Slate500,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(20.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Inside this block",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Slate900
+                )
+                Text(
+                    text = when {
+                        items.isEmpty() -> "Things to do during it — they don't get their own slot"
+                        timedMinutes == 0 -> "${items.size} item${if (items.size == 1) "" else "s"}, none timed"
+                        timedMinutes > blockMinutes ->
+                            "${formatDuration(timedMinutes)} of items — ${formatDuration(timedMinutes - blockMinutes)} more than the block holds"
+                        else -> "${formatDuration(timedMinutes)} of ${formatDuration(blockMinutes)} used"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (timedMinutes > blockMinutes) Color(0xFFB45309) else Slate500
+                )
+            }
+        }
+
+        items.forEachIndexed { index, item ->
+            BlockItemRow(
+                item = item,
+                expanded = expandedItemId == item.id,
+                savedPlaces = savedPlaces,
+                onToggleExpanded = { expandedItemId = if (expandedItemId == item.id) null else item.id },
+                onChange = { items[index] = it },
+                onRemove = {
+                    if (expandedItemId == item.id) expandedItemId = null
+                    items.removeAt(index)
+                }
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    // Negative ids for rows that have never been saved. Room's autoGenerate takes
+                    // over on insert; using 0 for all of them would make them collide as keys.
+                    val fresh = BlockItemEntity(id = nextTempId, parentTaskId = 0L, title = "")
+                    nextTempId -= 1
+                    items.add(fresh)
+                    expandedItemId = fresh.id
+                }
+                .padding(start = 60.dp, end = 20.dp, top = 6.dp, bottom = 10.dp)
+                .testTag("btn_add_block_item"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = null, tint = AccentIndigo, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Add something inside",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = AccentIndigo
+            )
+        }
+    }
+}
+
+@Composable
+private fun BlockItemRow(
+    item: BlockItemEntity,
+    expanded: Boolean,
+    savedPlaces: List<SavedPlaceEntity>,
+    onToggleExpanded: () -> Unit,
+    onChange: (BlockItemEntity) -> Unit,
+    onRemove: () -> Unit
+) {
+    Column(modifier = Modifier.padding(start = 60.dp, end = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (item.isDone) AccentIndigo else Slate100)
+                    .clickable { onChange(item.copy(isDone = !item.isDone)) }
+                    .testTag("check_block_item_${item.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (item.isDone) {
+                    Icon(
+                        Icons.Filled.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            BasicTextField(
+                value = item.title,
+                onValueChange = { onChange(item.copy(title = it)) },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = Slate900),
+                cursorBrush = SolidColor(AccentIndigo),
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("input_block_item_${item.id}"),
+                decorationBox = { inner ->
+                    if (item.title.isEmpty()) {
+                        Text("Something to do", style = MaterialTheme.typography.bodyMedium, color = Slate400)
+                    }
+                    inner()
+                }
+            )
+            IconButton(onClick = onToggleExpanded, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Fewer options" else "Time and place",
+                    tint = Slate500,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("btn_remove_block_item_${item.id}")
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "Remove", tint = Slate400, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        // The summary line when collapsed: whatever was set, nothing when nothing was.
+        if (!expanded) {
+            val summary = listOfNotNull(
+                item.durationMinutes.takeIf { it > 0 }?.let { formatDuration(it) },
+                item.location.takeIf { it.isNotBlank() },
+                item.travelTimeMinutes.takeIf { it > 0 }?.let { "${it}m travel" }
+            ).joinToString(" · ")
+            if (summary.isNotEmpty()) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Slate500,
+                    modifier = Modifier.padding(start = 32.dp, bottom = 6.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(modifier = Modifier.padding(start = 32.dp, top = 4.dp, bottom = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Takes", style = MaterialTheme.typography.labelMedium, color = Slate500)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    NumberField(
+                        value = item.durationMinutes,
+                        suffix = "m",
+                        maxValue = 24 * 60,
+                        testTag = "input_item_duration_${item.id}",
+                        onValueChange = { onChange(item.copy(durationMinutes = it)) }
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "· leave at 0 for an untimed reminder",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Slate400
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                BasicTextField(
+                    value = item.location,
+                    onValueChange = { onChange(item.copy(location = it)) },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Slate900),
+                    cursorBrush = SolidColor(AccentIndigo),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_item_location_${item.id}"),
+                    decorationBox = { inner ->
+                        if (item.location.isEmpty()) {
+                            Text(
+                                "Somewhere else? Name it and Auto-Schedule groups the trips",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Slate400
+                            )
+                        }
+                        inner()
+                    }
+                )
+
+                if (savedPlaces.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        savedPlaces.take(4).forEach { place ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Slate100,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onChange(
+                                            item.copy(
+                                                location = place.label,
+                                                latitude = place.latitude,
+                                                longitude = place.longitude,
+                                                formattedAddress = place.address
+                                            )
+                                        )
+                                    }
+                            ) {
+                                Text(
+                                    text = place.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate700,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (item.location.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Travel there", style = MaterialTheme.typography.labelMedium, color = Slate500)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        NumberField(
+                            value = item.travelTimeMinutes,
+                            suffix = "m",
+                            maxValue = 12 * 60,
+                            testTag = "input_item_travel_${item.id}",
+                            onValueChange = { onChange(item.copy(travelTimeMinutes = it)) }
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

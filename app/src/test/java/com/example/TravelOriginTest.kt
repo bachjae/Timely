@@ -147,36 +147,4 @@ class TravelOriginTest {
         assertEquals("The gym", adjusted.single { it.id == 2L }.originLocation)
     }
 
-    // --- The score's advice can be acted on ---
-
-    @Test
-    fun `every suggestion the score makes names something the app can open`() {
-        val stuck = GamificationEngine.HarmonyBreakdown(
-            adherence = 100, buffers = 100, rituals = 0, breaks = 40
-        )
-
-        val step = stuck.nextStep
-        assertNotNull(step)
-        assertEquals(GamificationEngine.Kind.RITUAL, step!!.kind)
-    }
-
-    @Test
-    fun `each shortfall routes somewhere different`() {
-        val kinds = listOf(
-            GamificationEngine.HarmonyBreakdown(100, 100, 0, 100).nextStep?.kind,
-            GamificationEngine.HarmonyBreakdown(100, 100, 100, 0).nextStep?.kind,
-            GamificationEngine.HarmonyBreakdown(0, 100, 100, 100).nextStep?.kind,
-            GamificationEngine.HarmonyBreakdown(100, 0, 100, 100).nextStep?.kind
-        )
-
-        assertEquals(
-            listOf(
-                GamificationEngine.Kind.RITUAL,
-                GamificationEngine.Kind.REST,
-                GamificationEngine.Kind.FINISH,
-                GamificationEngine.Kind.TRAVEL
-            ),
-            kinds
-        )
-    }
 }

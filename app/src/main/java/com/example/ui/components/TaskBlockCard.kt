@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.BlockItemEntity
+import com.example.domain.schedule.BlockItinerary
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.displayTitle
 import com.example.domain.engine.TravelTimeManager
@@ -96,7 +98,12 @@ fun TaskBlockCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
-    maskTitle: Boolean = false
+    maskTitle: Boolean = false,
+    /** What the user listed inside this block. Never scheduled in its own right -- see BlockItinerary. */
+    items: List<BlockItemEntity> = emptyList(),
+    itemsExpanded: Boolean = false,
+    onToggleItemsExpanded: () -> Unit = {},
+    onToggleItem: (BlockItemEntity, Boolean) -> Unit = { _, _ -> }
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -454,6 +461,101 @@ fun TaskBlockCard(
                                 ),
                                 color = AccentSky
                             )
+                        }
+                    }
+                }
+
+                // What is inside the block. Collapsed to a count by default: the card is a summary
+                // of the day and a five-line checklist on every row would bury the day itself.
+                if (items.isNotEmpty()) {
+                    val done = items.count { it.isDone }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .clickable { onToggleItemsExpanded() }
+                            .testTag("btn_block_items_${task.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "☰ $done/${items.size} inside",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp
+                            ),
+                            color = if (done == items.size) AccentEmerald else Slate500
+                        )
+                        Text(
+                            text = if (itemsExpanded) "▴" else "▾",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400
+                        )
+                    }
+
+                    if (itemsExpanded) {
+                        // Laid out rather than merely listed: an item with a length falls at a real
+                        // minute inside the block, and one somewhere else has a journey before it.
+                        // Seeing "11:20, after 20m to the bank" is the difference between a
+                        // checklist and a plan.
+                        val itinerary = remember(task, items) {
+                            BlockItinerary.layOut(task, items, startingAt = task.location)
+                        }
+                        val startsAt = itinerary.placements.associateBy({ it.item.id }, { it })
+
+                        if (!itinerary.fits) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "⚠ ${itinerary.overflowMinutes}m more than this block holds",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp
+                                ),
+                                color = AccentAmber,
+                                modifier = Modifier.testTag("text_block_overflow_${task.id}")
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+                        items.sortedBy { it.orderIndex }.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleItem(item, !item.isDone) }
+                                    .padding(vertical = 3.dp)
+                                    .testTag("row_block_item_${item.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (item.isDone) "☑" else "☐",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (item.isDone) AccentEmerald else Slate400
+                                )
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                    color = if (item.isDone) Slate400 else Slate700,
+                                    textDecoration = if (item.isDone) TextDecoration.LineThrough else null,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val placement = startsAt[item.id]
+                                val detail = listOfNotNull(
+                                    placement?.let { TravelTimeManager.formatMinutesToTime(it.startMinutes) },
+                                    placement?.travelBeforeMinutes?.takeIf { it > 0 }?.let { "+${it}m" },
+                                    item.location.takeIf { it.isNotBlank() },
+                                    item.durationMinutes.takeIf { it > 0 }?.let { "${it}m" }
+                                ).joinToString(" · ")
+                                if (detail.isNotEmpty()) {
+                                    Text(
+                                        text = detail,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                        color = Slate400,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }

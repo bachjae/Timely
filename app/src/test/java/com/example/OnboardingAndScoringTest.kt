@@ -17,12 +17,13 @@ class OnboardingAndScoringTest {
         startTimeMinutes: Int = 540,
         isCompleted: Boolean = false,
         isBacklog: Boolean = false,
-        category: String = "Deep Work"
+        category: String = "Deep Work",
+        durationMinutes: Int = 60
     ) = TaskBlockEntity(
         title = "Block",
         dateString = "2026-09-04",
         startTimeMinutes = startTimeMinutes,
-        durationMinutes = 60,
+        durationMinutes = durationMinutes,
         isCompleted = isCompleted,
         isBacklog = isBacklog,
         category = category
@@ -108,7 +109,7 @@ class OnboardingAndScoringTest {
 
     @Test
     fun `an empty day clears no contract objectives`() {
-        val progress = GamificationEngine.evaluateContract(emptyList(), null)
+        val progress = GamificationEngine.evaluateContract(emptyList())
 
         assertFalse(progress.morningAnchorDone)
         assertFalse(progress.zeroOverlapsDone)
@@ -118,7 +119,7 @@ class OnboardingAndScoringTest {
 
     @Test
     fun `a backlog-only day is still an empty day`() {
-        val progress = GamificationEngine.evaluateContract(listOf(task(isBacklog = true)), null)
+        val progress = GamificationEngine.evaluateContract(listOf(task(isBacklog = true)))
 
         assertEquals(0, progress.completedCount)
     }
@@ -126,42 +127,58 @@ class OnboardingAndScoringTest {
     @Test
     fun `a real day with no collisions still clears the overlap objective`() {
         val progress = GamificationEngine.evaluateContract(
-            listOf(task(startTimeMinutes = 540), task(startTimeMinutes = 720)),
-            null
+            listOf(task(startTimeMinutes = 540), task(startTimeMinutes = 720))
         )
 
         assertTrue(progress.zeroOverlapsDone)
     }
 
     @Test
-    fun `an empty day scores no harmony`() {
-        val harmony = GamificationEngine.computeHarmonyScore(emptyList(), null)
+    fun `an empty day reports nothing scheduled rather than a score`() {
+        val progress = GamificationEngine.computeDayProgress(emptyList(), nowMinutesOfDay = 12 * 60)
 
-        assertEquals(0, harmony.adherence)
-        assertEquals(0, harmony.total)
+        assertEquals(0, progress.total)
+        assertEquals(0f, progress.fraction, 0.001f)
+        assertEquals("Nothing scheduled", progress.headline)
     }
 
     @Test
-    fun `rituals still count on a day with nothing scheduled`() {
-        val ritual = DailyRitualEntity(
-            dateString = "2026-09-04",
-            morningKickoffCompleted = true,
-            eveningWrapupCompleted = true
+    fun `progress counts blocks and the time the rest still needs`() {
+        val progress = GamificationEngine.computeDayProgress(
+            listOf(
+                task(isCompleted = true),
+                task(startTimeMinutes = 720, durationMinutes = 90),
+                task(startTimeMinutes = 900, durationMinutes = 45)
+            ),
+            nowMinutesOfDay = 11 * 60
         )
 
-        val harmony = GamificationEngine.computeHarmonyScore(emptyList(), ritual)
-
-        assertEquals(100, harmony.rituals)
-        assertEquals(0, harmony.adherence)
+        assertEquals(1, progress.done)
+        assertEquals(3, progress.total)
+        assertEquals(135, progress.minutesLeft)
+        assertEquals("1 of 3 done · 2h 15m left", progress.headline)
     }
 
     @Test
-    fun `a fully completed day still scores full adherence`() {
-        val harmony = GamificationEngine.computeHarmonyScore(
+    fun `a cleared day says so`() {
+        val progress = GamificationEngine.computeDayProgress(
             listOf(task(isCompleted = true), task(startTimeMinutes = 720, isCompleted = true)),
-            null
+            nowMinutesOfDay = 20 * 60
         )
 
-        assertEquals(100, harmony.adherence)
+        assertEquals(1f, progress.fraction, 0.001f)
+        assertEquals("All 2 done", progress.headline)
+        assertEquals("2/2", progress.ringLabel)
+    }
+
+    @Test
+    fun `a day settled by the clock is not a day you finished`() {
+        val progress = GamificationEngine.computeDayProgress(
+            listOf(task(isCompleted = true).copy(wasAutoSettled = true)),
+            nowMinutesOfDay = 20 * 60
+        )
+
+        assertEquals(0, progress.done)
+        assertEquals(1, progress.total)
     }
 }

@@ -36,9 +36,11 @@ import com.example.domain.companion.SharedGoalProgress
 import com.example.domain.companion.CompanionSync
 import com.example.domain.companion.DaySummary
 import com.example.domain.companion.LocalCompanionSync
+import com.example.data.local.BlockItemEntity
 import com.example.data.local.DayTemplateBlockEntity
 import com.example.data.local.DayTemplateEntity
 import com.example.domain.schedule.DayHours
+import com.example.domain.schedule.BlockItinerary
 import com.example.domain.schedule.DayTemplates
 import com.example.domain.schedule.DurationLearner
 import com.example.domain.schedule.GapFiller
@@ -75,6 +77,7 @@ class PlannerRepository(
     private val badgeDao = database.earnedBadgeDao()
     private val habitatDao = database.habitatItemDao()
     private val templateDao = database.dayTemplateDao()
+    private val blockItemDao = database.blockItemDao()
     private val questDao = database.dailyQuestDao()
 
     /**
@@ -94,7 +97,7 @@ class PlannerRepository(
                     myCompleted = summary.completedCount,
                     myTotal = summary.totalCount,
                     myOverdue = summary.overdueCount,
-                    myHarmony = summary.harmonyScore,
+                    myProgress = summary.progressPercent,
                     myUpdatedAtMillis = summary.updatedAtMillis,
                     myStreakDays = summary.streakDays
                 )
@@ -110,7 +113,7 @@ class PlannerRepository(
                 completedCount = row.partnerCompleted,
                 totalCount = row.partnerTotal,
                 overdueCount = row.partnerOverdue,
-                harmonyScore = row.partnerHarmony,
+                progressPercent = row.partnerProgress,
                 updatedAtMillis = row.partnerUpdatedAtMillis,
                 streakDays = row.partnerStreakDays,
                 streakFreezes = row.partnerStreakFreezes
@@ -251,11 +254,17 @@ class PlannerRepository(
     suspend fun updateTask(task: TaskBlockEntity) =
         taskDao.updateTask(task.sanitized())
 
-    suspend fun deleteTask(task: TaskBlockEntity) =
+    suspend fun deleteTask(task: TaskBlockEntity) {
+        // Items belong to their block and to nothing else, so they go with it. Room has no
+        // foreign key here, which means an orphan would simply never be read again.
+        blockItemDao.deleteForTask(task.id)
         taskDao.deleteTask(task)
+    }
 
-    suspend fun deleteTaskById(id: Long) =
+    suspend fun deleteTaskById(id: Long) {
+        blockItemDao.deleteForTask(id)
         taskDao.deleteTaskById(id)
+    }
 
     suspend fun insertHabit(habit: HabitEntity): Long =
         habitDao.insertHabit(habit.sanitized())
@@ -309,6 +318,9 @@ class PlannerRepository(
         // not written under this date, or the day would keep a hidden copy of every unplaced task.
         val (placed, unplaced) = autoScheduled.partition { !it.isBacklog }
         taskDao.replaceScheduleForDate(dateString, placed.map { it.sanitized() })
+        // ...and the inside of each block, which the run may reorder but never move between
+        // blocks: a block is a promise about a span of the day.
+        regroupItemsWithin(placed.map { it.id })
         if (unplaced.isNotEmpty()) {
             taskDao.insertTasks(unplaced.map { it.copy(isBacklog = true).sanitized() })
         }
@@ -499,6 +511,44 @@ class PlannerRepository(
     }
 
 
+
+    // --- What lives inside a block ---
+
+    fun observeBlockItems(): Flow<List<BlockItemEntity>> = blockItemDao.observeAll()
+
+    suspend fun blockItemsFor(taskId: Long): List<BlockItemEntity> = blockItemDao.forTask(taskId)
+
+    /**
+     * Replaces a block's items with exactly what the editor holds.
+     *
+     * Wholesale rather than diffed, because the editor is the only thing that changes the set and
+     * a partial write would leave deleted items behind. Ids the editor kept are preserved, which
+     * is what stops an unrelated edit from clearing the ticks.
+     */
+    suspend fun saveBlockItems(taskId: Long, items: List<BlockItemEntity>) =
+        blockItemDao.replaceFor(taskId, items)
+
+    suspend fun setBlockItemDone(item: BlockItemEntity, done: Boolean) =
+        blockItemDao.update(item.copy(isDone = done))
+
+    /**
+     * Groups each block's items by place, so three errands in town become one trip.
+     *
+     * Runs as part of an auto-schedule, never on its own: reordering somebody's list is the kind
+     * of thing that should only happen when they asked for the day to be rearranged.
+     */
+    suspend fun regroupItemsWithin(taskIds: List<Long>) {
+        if (taskIds.isEmpty()) return
+        val byParent = blockItemDao.forTasks(taskIds).groupBy { it.parentTaskId }
+        for ((parentId, items) in byParent) {
+            if (items.size < 2) continue
+            val regrouped = BlockItinerary.groupByPlace(items)
+            if (regrouped.map { it.id } != items.sortedBy { it.orderIndex }.map { it.id }) {
+                blockItemDao.upsertAll(regrouped)
+            }
+        }
+    }
+
     // --- Day templates, gap filling, learned durations and the weekly review ---
 
     fun observeDayTemplates(): Flow<List<DayTemplateEntity>> = templateDao.observeAll()
@@ -604,7 +654,8 @@ class PlannerRepository(
             seedsAvailable = profile.seedsAvailable,
             blocksOnDay = blocksOnDay,
             existing = wagerDao.find(dateString),
-            nowMillis = System.currentTimeMillis()
+            nowMillis = System.currentTimeMillis(),
+            todayDateString = SampleDataProvider.getTodayDateString()
         )
         if (result is DayWager.PlaceResult.Placed) {
             wagerDao.upsert(result.wager)

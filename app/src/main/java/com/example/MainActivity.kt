@@ -258,9 +258,10 @@ fun AutoPlanApp(
                 taskToEdit = uiState.taskToEdit,
                 currentDateString = uiState.selectedDate,
                 onDismiss = { viewModel.closeAddTaskDialog() },
-                onSave = { task -> viewModel.saveTask(task) },
+                onSave = { task, items -> viewModel.saveTask(task, blockItems = items) },
                 savedPlaces = uiState.savedPlaces,
-                dayBlocks = uiState.scheduledTasks
+                dayBlocks = uiState.scheduledTasks,
+                existingItems = uiState.taskToEdit?.let { uiState.blockItems[it.id] }.orEmpty()
             )
         }
 

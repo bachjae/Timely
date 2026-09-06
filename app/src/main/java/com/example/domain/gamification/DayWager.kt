@@ -11,8 +11,13 @@ import com.example.data.local.TaskBlockEntity
  * and then feeling like a failure at 9 PM. Putting a price on the promise makes the plan honest,
  * because the stake is taken when the wager is placed, not when it settles.
  *
- * The block count is frozen at the moment of staking. Without that, the obvious exploit is to bet
- * on a heavy day and then delete half of it before bed.
+ * Two rules make it a bet rather than a formality:
+ *
+ * - **Only on a day that has not started.** Betting on today let anyone finish their day, see
+ *   that it went well, and only then stake on it -- a free double with the answer already known.
+ *   A promise about tomorrow is the only kind worth pricing.
+ * - **The block count is frozen at the moment of staking.** Otherwise the play is to bet on a
+ *   heavy day and delete half of it before bed.
  */
 object DayWager {
 
@@ -44,10 +49,19 @@ object DayWager {
         seedsAvailable: Int,
         blocksOnDay: Int,
         existing: DayWagerEntity?,
-        nowMillis: Long
+        nowMillis: Long,
+        todayDateString: String
     ): PlaceResult {
         if (existing != null) {
             return PlaceResult.Refused("You've already staked on that day.")
+        }
+        // The whole point. A bet placed on a day already underway is not a promise, it is a
+        // report -- and one placed at 11pm on a day you have finished is free money.
+        if (dateString <= todayDateString) {
+            return PlaceResult.Refused(
+                if (dateString == todayDateString) "Today's already started. Bet on tomorrow instead."
+                else "That day is over."
+            )
         }
         if (blocksOnDay < MIN_BLOCKS_TO_WAGER) {
             return PlaceResult.Refused(

@@ -332,7 +332,7 @@ data class CompanionPairingEntity(
     val myCompleted: Int = 0,
     val myTotal: Int = 0,
     val myOverdue: Int = 0,
-    val myHarmony: Int = 0,
+    val myProgress: Int = 0,
     val myUpdatedAtMillis: Long = 0L,
     val myStreakDays: Int = 0,
 
@@ -341,7 +341,7 @@ data class CompanionPairingEntity(
     val partnerCompleted: Int = 0,
     val partnerTotal: Int = 0,
     val partnerOverdue: Int = 0,
-    val partnerHarmony: Int = 0,
+    val partnerProgress: Int = 0,
     val partnerUpdatedAtMillis: Long = 0L,
     val partnerStreakDays: Int = 0,
     val partnerStreakFreezes: Int = 0,
@@ -437,4 +437,37 @@ data class DayTemplateBlockEntity(
     val returnsHomeAfter: Boolean = false,
     val isMeeting: Boolean = false,
     val notes: String = ""
+)
+
+/**
+ * Something to do inside a block.
+ *
+ * A working day is not seven separate blocks; it is one long "Work" stretch with a dozen things
+ * inside it, some of which are somewhere else. Splitting those into top-level blocks was the only
+ * way to record them, and it wrecked the schedule: eight ten-minute blocks read as a fragmented
+ * day, and each one counted separately towards the streak, the score and the seeds.
+ *
+ * So these are items, not blocks. They never appear on the hour grid and they never earn anything
+ * on their own — the parent block is the unit of work. What they do carry is a place and, when it
+ * has been measured, the journey to it, because "go to the bank at some point this afternoon" is
+ * exactly the kind of thing that needs travel time and never gets it.
+ */
+@Entity(tableName = "block_items")
+data class BlockItemEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    /** The [TaskBlockEntity] this lives inside. */
+    val parentTaskId: Long,
+    val title: String,
+    val isDone: Boolean = false,
+    /** Position within the block. Auto-Schedule rewrites these; nothing else does. */
+    val orderIndex: Int = 0,
+    /** 0 when the user did not give one — an untimed thing to remember, not a slot to fill. */
+    val durationMinutes: Int = 0,
+    val location: String = "",
+    /** Measured by the router or entered by the user. Never invented, exactly as for a block. */
+    val travelTimeMinutes: Int = 0,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val formattedAddress: String? = null
 )

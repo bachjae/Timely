@@ -35,7 +35,7 @@ class CompanionAndDragTest {
         completedCount = completed,
         totalCount = total,
         overdueCount = overdue,
-        harmonyScore = harmony,
+        progressPercent = harmony,
         updatedAtMillis = updatedAt
     )
 
@@ -48,7 +48,7 @@ class CompanionAndDragTest {
 
         val state = SharedCompanion.evaluate(mine, theirs, now)
 
-        assertEquals("the joint score averaged instead of taking the worse day", 20, state.jointHarmony)
+        assertEquals("the joint score averaged instead of taking the worse day", 20, state.jointProgress)
         assertEquals("Sam", state.needsAttentionFrom)
     }
 
@@ -100,7 +100,7 @@ class CompanionAndDragTest {
     fun `with no partner yet the state describes only me`() {
         val state = SharedCompanion.evaluate(day(completed = 2, total = 2, harmony = 80), null, now)
 
-        assertEquals(80, state.jointHarmony)
+        assertEquals(80, state.jointProgress)
         assertNull(state.needsAttentionFrom)
     }
 

@@ -437,7 +437,7 @@ private fun SharedTimmyCard(uiState: PlannerUiState, viewModel: PlannerViewModel
                             color = Slate900
                         )
                         Text(
-                            text = "Together: ${shared.jointHarmony}%",
+                            text = "Together: ${shared.jointProgress}% of the day",
                             style = MaterialTheme.typography.labelSmall,
                             color = Slate500
                         )
@@ -716,7 +716,7 @@ private fun CompanionLedgerCard(uiState: PlannerUiState) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                LedgerStat("Harmony", "${uiState.harmony.total}%")
+                LedgerStat("Today", uiState.dayProgress.ringLabel)
                 LedgerStat("Contract", "${uiState.contractProgress.completedCount}/3")
                 LedgerStat("Seeds earned", "${profile.totalSeedsHarvested}")
             }
@@ -1171,8 +1171,10 @@ private fun HabitatSection(uiState: PlannerUiState, viewModel: PlannerViewModel)
  */
 @Composable
 private fun WagerCard(uiState: PlannerUiState, viewModel: PlannerViewModel) {
-    val wager = uiState.todaysWager
-    val blocks = uiState.scheduledTasks.size
+    // Tomorrow's, never today's. A bet on a day you have already lived is not a bet.
+    val wager = uiState.tomorrowsWager
+    val blocks = uiState.tomorrowBlockCount
+    val settling = uiState.todaysWager
 
     Column(
         modifier = Modifier
@@ -1183,34 +1185,23 @@ private fun WagerCard(uiState: PlannerUiState, viewModel: PlannerViewModel) {
             .testTag("wager_card")
     ) {
         Text(
-            text = "🎲 Back yourself",
+            text = "🎲 Back yourself — tomorrow",
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
             color = Slate900
         )
 
         when {
-            wager != null && wager.isSettled -> Text(
-                text = if (wager.wasWon) {
-                    "You cleared it. ${wager.stakedSeeds * DayWager.PAYOUT_MULTIPLIER} seeds came back."
-                } else {
-                    "Didn't quite land it. ${wager.stakedSeeds} seeds gone."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = Slate500,
-                modifier = Modifier.padding(top = 6.dp)
-            )
-
             wager != null -> Text(
-                text = "${wager.stakedSeeds} seeds staked on clearing ${wager.blocksAtStake} " +
-                    "blocks. Settles when the day is over.",
+                text = "${wager.stakedSeeds} seeds staked on clearing tomorrow's " +
+                    "${wager.blocksAtStake} blocks. Settles once the day is over.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Slate500,
                 modifier = Modifier.padding(top = 6.dp)
             )
 
             blocks < DayWager.MIN_BLOCKS_TO_WAGER -> Text(
-                text = "Plan at least ${DayWager.MIN_BLOCKS_TO_WAGER} blocks and you can bet on " +
-                    "clearing them.",
+                text = "Plan at least ${DayWager.MIN_BLOCKS_TO_WAGER} blocks for tomorrow and you " +
+                    "can bet on clearing them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Slate500,
                 modifier = Modifier.padding(top = 6.dp)
@@ -1218,8 +1209,9 @@ private fun WagerCard(uiState: PlannerUiState, viewModel: PlannerViewModel) {
 
             else -> {
                 Text(
-                    text = "Stake seeds on finishing today's $blocks blocks. Clear them and you " +
-                        "get double back — miss, and they're gone. It keeps the plan honest.",
+                    text = "Stake seeds on finishing tomorrow's $blocks blocks. Clear them and you " +
+                        "get double back — miss, and they're gone. Betting the night before is the " +
+                        "point: it prices the plan while you can still make it honest.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Slate500,
                     modifier = Modifier.padding(top = 6.dp)
@@ -1248,6 +1240,25 @@ private fun WagerCard(uiState: PlannerUiState, viewModel: PlannerViewModel) {
                     }
                 }
             }
+        }
+
+        // Yesterday's bet on today, if there is one: it is riding right now and cannot be changed.
+        if (settling != null) {
+            Text(
+                text = when {
+                    !settling.isSettled ->
+                        "Riding today: ${settling.stakedSeeds} seeds on ${settling.blocksAtStake} blocks."
+                    settling.wasWon ->
+                        "You cleared today. ${settling.stakedSeeds * DayWager.PAYOUT_MULTIPLIER} seeds came back."
+                    else ->
+                        "Today didn't land. ${settling.stakedSeeds} seeds gone."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = Slate500,
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .testTag("text_wager_today")
+            )
         }
     }
 }

@@ -17,6 +17,7 @@ import com.example.domain.gamification.HamsterMood
 import com.example.domain.companion.SharedGoalProgress
 import com.example.domain.companion.SharedState
 import com.example.domain.gamification.MoodContext
+import com.example.data.local.BlockItemEntity
 import com.example.data.local.DayTemplateEntity
 import com.example.domain.onboarding.OnboardingDraft
 import com.example.domain.schedule.DurationLearner
@@ -75,7 +76,7 @@ data class PlannerUiState(
     val mascotMood: HamsterMood = HamsterMood.FLOW_HAPPY,
     val moodContext: MoodContext = MoodContext(),
     val currentEnergy: Float = 0.5f,
-    val harmony: GamificationEngine.HarmonyBreakdown = GamificationEngine.HarmonyBreakdown(0, 0, 0, 0),
+    val dayProgress: GamificationEngine.DayProgress = GamificationEngine.DayProgress(0, 0, 0, 0),
     val contractProgress: GamificationEngine.ContractProgress = GamificationEngine.ContractProgress(
         morningAnchorDone = false, zeroOverlapsDone = false, afternoonTriageDone = false
     ),
@@ -87,7 +88,11 @@ data class PlannerUiState(
     val claimedQuestIds: Set<String> = emptySet(),
     val earnedBadgeIds: Set<String> = emptySet(),
     val ownedHabitatIds: Set<String> = emptySet(),
+    /** Today's bet, placed yesterday. Read-only now -- it settles tonight. */
     val todaysWager: DayWagerEntity? = null,
+    /** The bet you can still place. A wager is only ever taken on a day that has not started. */
+    val tomorrowsWager: DayWagerEntity? = null,
+    val tomorrowBlockCount: Int = 0,
     /** One line of encouragement for today, stable through the day. */
     val encouragement: String = "",
 
@@ -122,6 +127,16 @@ data class PlannerUiState(
     val isSearchOpen: Boolean = false,
 
     // Quick add: one typed line instead of the full form.
+    /**
+     * Everything inside every block, keyed by the block it belongs to.
+     *
+     * One map rather than a query per card: a day has a handful of blocks and the cards need the
+     * "3/5" immediately, and a flow per row would mean a subscription per row.
+     */
+    val blockItems: Map<Long, List<BlockItemEntity>> = emptyMap(),
+    /** Blocks whose checklist is expanded on the card. Per-session, not persisted. */
+    val expandedBlockIds: Set<Long> = emptySet(),
+
     val quickAddText: String = "",
     val isQuickAddOpen: Boolean = false,
 

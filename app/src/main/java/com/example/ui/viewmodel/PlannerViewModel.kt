@@ -13,6 +13,7 @@ import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
 import com.example.data.local.MascotProfileEntity
+import com.example.data.local.BlockItemEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.repository.PlannerRepository
 import com.example.data.repository.SampleDataProvider
@@ -37,6 +38,7 @@ import com.example.domain.gamification.SeedEconomy
 import com.example.domain.gamification.StreakEngine
 import com.example.domain.quickadd.QuickAddParser
 import com.example.domain.schedule.DayHours
+import com.example.domain.schedule.BlockItinerary
 import com.example.domain.schedule.DayTemplates
 import com.example.domain.schedule.DurationLearner
 import com.example.widget.TimmyWidgetProvider
@@ -58,6 +60,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Immutable snapshot of the persisted sources this ViewModel reacts to. */
 private data class CoreSnapshot(
@@ -110,7 +113,7 @@ class PlannerViewModel(
 
     private var timerJob: Job? = null
 
-    /** Ticks once a minute so mood/energy/harmony re-evaluate against the real clock even with no DB writes. */
+    /** Ticks once a minute so mood, energy and the day's remaining time re-read the real clock even with no DB writes. */
     private val _nowTick = MutableStateFlow(System.currentTimeMillis())
 
     /**
@@ -156,7 +159,7 @@ class PlannerViewModel(
         }
 
         // Observe tasks, habits, rituals, and Timmy's profile reactively; recompute every derived
-        // gamification value (mood, harmony, contract, energy) from the real live state each tick.
+        // gamification value (mood, progress, contract, energy) from the real live state each tick.
         viewModelScope.launch {
             combine(
                 repository.getAllTasks(),
@@ -191,8 +194,8 @@ class PlannerViewModel(
 
                     val mood = GamificationEngine.evaluateMood(todayTasks, core.mascotProfile, nowMinutes, now)
                     val moodContext = GamificationEngine.buildMoodContext(todayTasks, nowMinutes)
-                    val harmony = GamificationEngine.computeHarmonyScore(todayTasks, todayRitual)
-                    val contract = GamificationEngine.evaluateContract(todayTasks, todayRitual)
+                    val dayProgress = GamificationEngine.computeDayProgress(todayTasks, nowMinutes)
+                    val contract = GamificationEngine.evaluateContract(todayTasks)
                     val energy = GamificationEngine.currentEnergy(core.mascotProfile, now)
                     val quests = DailyQuests.evaluate(
                         todayDateString,
@@ -236,9 +239,12 @@ class PlannerViewModel(
                             mascotMood = mood,
                             moodContext = moodContext,
                             currentEnergy = energy,
-                            harmony = harmony,
+                            dayProgress = dayProgress,
                             contractProgress = contract,
                             todaysContractRow = core.todaysContractRow,
+                            tomorrowBlockCount = core.allTasks.count {
+                                it.dateString == SampleDataProvider.getDateOffset(1) && !it.isBacklog
+                            },
                             questProgress = quests,
                             encouragement = Encouragement.forDate(todayDateString),
                             settings = config.settings ?: state.settings,
@@ -247,6 +253,14 @@ class PlannerViewModel(
                         )
                     }
                 }
+        }
+
+        // What lives inside each block. One subscription for the lot; the cards read the map.
+        viewModelScope.launch {
+            repository.observeBlockItems().collect { items ->
+                val grouped = items.groupBy { it.parentTaskId }
+                _uiState.update { it.copy(blockItems = grouped) }
+            }
         }
 
         // Saved days, observed separately for the same reason as places.
@@ -307,6 +321,12 @@ class PlannerViewModel(
             observedDayFor.flatMapLatest { repository.observeWager(it) }.collect { wager ->
                 _uiState.update { it.copy(todaysWager = wager) }
             }
+        }
+        // Tomorrow's, because that is the only day a bet may be placed on -- see DayWager.
+        viewModelScope.launch {
+            observedDayFor
+                .flatMapLatest { repository.observeWager(SampleDataProvider.getDateOffset(1, it)) }
+                .collect { wager -> _uiState.update { it.copy(tomorrowsWager = wager) } }
         }
 
 
@@ -438,7 +458,11 @@ class PlannerViewModel(
      *   length it did; without it the note raced this method's own snackbar and one of the two
      *   silently won.
      */
-    fun saveTask(task: TaskBlockEntity, note: String = "") {
+    fun saveTask(
+        task: TaskBlockEntity,
+        note: String = "",
+        blockItems: List<BlockItemEntity>? = null
+    ) {
         val suffix = if (note.isBlank()) "" else " — $note"
         launchSafely {
             // Closed first. Saving is the user's last act in this form, and everything after this
@@ -452,6 +476,10 @@ class PlannerViewModel(
                 repository.updateTask(task)
                 task
             }
+
+            // Written after the block, because a new block has no id until it exists. Only when
+            // the editor actually passed a list -- every other caller leaves the items alone.
+            if (blockItems != null) repository.saveBlockItems(saved.id, blockItems)
 
             if (saved.isBacklog) {
                 showSnackbar("Saved '${saved.title}' to your unscheduled list.")
@@ -475,6 +503,44 @@ class PlannerViewModel(
         }
     }
 
+
+
+    // --- What lives inside a block ---
+
+    fun toggleBlockExpanded(taskId: Long) {
+        _uiState.update { state ->
+            state.copy(
+                expandedBlockIds = if (taskId in state.expandedBlockIds) {
+                    state.expandedBlockIds - taskId
+                } else {
+                    state.expandedBlockIds + taskId
+                }
+            )
+        }
+    }
+
+    /**
+     * Ticks one item inside a block.
+     *
+     * Pays nothing and touches no streak. The parent block is the unit of work -- a block with
+     * eight checkboxes must not be worth eight times one without, or the way to farm seeds is to
+     * write longer lists.
+     */
+    fun setBlockItemDone(item: BlockItemEntity, done: Boolean) {
+        launchSafely {
+            repository.setBlockItemDone(item, done)
+
+            // An offer, not an action. A block is usually more than its checklist.
+            val siblings = repository.blockItemsFor(item.parentTaskId)
+                .map { if (it.id == item.id) it.copy(isDone = done) else it }
+            if (done && BlockItinerary.allItemsDone(siblings)) {
+                val parent = _uiState.value.allTasks.firstOrNull { it.id == item.parentTaskId }
+                if (parent != null && !parent.isCompleted) {
+                    showSnackbar("That's everything inside '${parent.title}'. Tick the block when you're done with it.")
+                }
+            }
+        }
+    }
 
     // --- Quick add: one typed line instead of the whole form ---
 
@@ -1463,15 +1529,19 @@ class PlannerViewModel(
         }
     }
 
-    /** Stakes seeds on clearing a day. Refuses out loud rather than adjusting the bet silently. */
+    /**
+     * Stakes seeds on clearing tomorrow. Refuses out loud rather than adjusting the bet silently.
+     *
+     * Always tomorrow, never the day on screen. A bet on a day already underway is a report, not a
+     * promise -- and placed in the evening, once the day has gone well, it is free money.
+     */
     fun placeWager(stake: Int) {
         launchSafely {
-            val state = _uiState.value
-            val date = state.selectedDate
-            val blocks = state.allTasks.count { it.dateString == date && !it.isBacklog }
+            val date = SampleDataProvider.getDateOffset(1)
+            val blocks = _uiState.value.allTasks.count { it.dateString == date && !it.isBacklog }
             when (val result = repository.placeWager(date, stake, blocks)) {
                 is DayWager.PlaceResult.Placed ->
-                    showSnackbar("$stake seeds staked on $date. Clear it and you get ${stake * DayWager.PAYOUT_MULTIPLIER} back.")
+                    showSnackbar("$stake seeds staked on tomorrow. Clear it and you get ${stake * DayWager.PAYOUT_MULTIPLIER} back.")
                 is DayWager.PlaceResult.Refused -> showSnackbar(result.reason)
             }
         }
@@ -1575,7 +1645,7 @@ class PlannerViewModel(
                     !it.isCompleted &&
                         (it.startTimeMinutes + it.durationMinutes) < state.currentMinuteOfDay - 30
                 },
-                harmonyScore = state.harmony.total,
+                progressPercent = (state.dayProgress.fraction * 100).roundToInt(),
                 updatedAtMillis = System.currentTimeMillis()
             )
 

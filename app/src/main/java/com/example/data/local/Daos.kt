@@ -325,3 +325,53 @@ interface DayTemplateDao {
         deleteTemplate(templateId)
     }
 }
+
+@Dao
+interface BlockItemDao {
+    @Query("SELECT * FROM block_items ORDER BY parentTaskId, orderIndex")
+    fun observeAll(): Flow<List<BlockItemEntity>>
+
+    @Query("SELECT * FROM block_items WHERE parentTaskId = :taskId ORDER BY orderIndex")
+    suspend fun forTask(taskId: Long): List<BlockItemEntity>
+
+    @Query("SELECT * FROM block_items WHERE parentTaskId IN (:taskIds) ORDER BY parentTaskId, orderIndex")
+    suspend fun forTasks(taskIds: List<Long>): List<BlockItemEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<BlockItemEntity>)
+
+    @Update
+    suspend fun update(item: BlockItemEntity)
+
+    @Query("DELETE FROM block_items WHERE parentTaskId = :taskId")
+    suspend fun deleteForTask(taskId: Long)
+
+    @Query("DELETE FROM block_items WHERE id = :itemId")
+    suspend fun deleteItem(itemId: Long)
+
+    /**
+     * Replaces a block's items wholesale.
+     *
+     * The editor hands back the list it holds, so a re-save cannot leave behind items the user
+     * deleted. Ids are preserved where the caller kept them, which is what keeps a tick from
+     * being lost when the block is edited for some unrelated reason.
+     */
+    @Transaction
+    suspend fun replaceFor(taskId: Long, items: List<BlockItemEntity>) {
+        deleteForTask(taskId)
+        if (items.isEmpty()) return
+        upsertAll(
+            items.mapIndexed { index, item ->
+                item.copy(
+                    // The editor uses negative ids for rows that have never been saved, so that
+                    // unsaved rows are distinct as composition keys. They are placeholders, not
+                    // keys: written as-is, two blocks each adding a first item would both claim
+                    // -1 and the second would replace the first. Zero lets Room assign a real one.
+                    id = if (item.id > 0) item.id else 0,
+                    parentTaskId = taskId,
+                    orderIndex = index
+                )
+            }
+        )
+    }
+}

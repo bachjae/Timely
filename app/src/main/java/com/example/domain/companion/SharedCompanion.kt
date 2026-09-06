@@ -15,7 +15,8 @@ data class DaySummary(
     val completedCount: Int,
     val totalCount: Int,
     val overdueCount: Int,
-    val harmonyScore: Int,
+    /** Share of the day's blocks finished, 0-100. Was a weighted score; a count travels better. */
+    val progressPercent: Int,
     val updatedAtMillis: Long,
     /** So a partner can see a run worth protecting, and offer to protect it. */
     val streakDays: Int = 0,
@@ -37,7 +38,7 @@ data class DaySummary(
  */
 data class SharedState(
     val mood: HamsterMood,
-    val jointHarmony: Int,
+    val jointProgress: Int,
     val needsAttentionFrom: String?,
     val summary: String
 )
@@ -137,14 +138,14 @@ object SharedCompanion {
     /** Beyond this, a partner's day is too old to describe them and is treated as unknown. */
     const val STALE_AFTER_MILLIS = 36L * 60 * 60 * 1000
 
-    /** At or above this, a day is going fine and nobody needs pointing at. */
-    const val HEALTHY_HARMONY = 70
+    /** At or above this share of the day done, things are going fine and nobody needs pointing at. */
+    const val HEALTHY_PROGRESS = 70
 
     fun evaluate(mine: DaySummary, partner: DaySummary?, nowMillis: Long): SharedState {
         if (partner == null) {
             return SharedState(
                 mood = soloMood(mine),
-                jointHarmony = mine.harmonyScore,
+                jointProgress = mine.progressPercent,
                 needsAttentionFrom = null,
                 summary = "Just you two for now."
             )
@@ -153,14 +154,14 @@ object SharedCompanion {
         if (nowMillis - partner.updatedAtMillis > STALE_AFTER_MILLIS) {
             return SharedState(
                 mood = HamsterMood.RESTING,
-                jointHarmony = mine.harmonyScore,
+                jointProgress = mine.progressPercent,
                 needsAttentionFrom = partner.displayName,
                 summary = "${partner.displayName} hasn't checked in for a while."
             )
         }
 
         // The lower of the two scores, not the average: one person cannot carry the pair.
-        val jointHarmony = minOf(mine.harmonyScore, partner.harmonyScore)
+        val jointProgress = minOf(mine.progressPercent, partner.progressPercent)
 
         // Who, if anyone, is holding the pair back.
         //
@@ -173,23 +174,23 @@ object SharedCompanion {
             mine.overdueCount > partner.overdueCount -> mine
             else -> null
         }
-        val worseOff = if (partner.harmonyScore < mine.harmonyScore) partner else mine
+        val worseOff = if (partner.progressPercent < mine.progressPercent) partner else mine
         val struggling = strugglingByOverdue
             ?: worseOff.takeIf {
-                it.harmonyScore < HEALTHY_HARMONY && it.harmonyScore != maxOf(mine.harmonyScore, partner.harmonyScore)
+                it.progressPercent < HEALTHY_PROGRESS && it.progressPercent != maxOf(mine.progressPercent, partner.progressPercent)
             }
 
         val mood = when {
             mine.overdueCount > 0 || partner.overdueCount > 0 -> HamsterMood.ANGRY_OVERDUE
             !mine.hasPlan && !partner.hasPlan -> HamsterMood.RESTING
-            jointHarmony >= 70 -> HamsterMood.FLOW_HAPPY
-            jointHarmony >= 40 -> HamsterMood.WORKING
+            jointProgress >= 70 -> HamsterMood.FLOW_HAPPY
+            jointProgress >= 40 -> HamsterMood.WORKING
             else -> HamsterMood.ANXIOUS_OVERLAP
         }
 
         return SharedState(
             mood = mood,
-            jointHarmony = jointHarmony,
+            jointProgress = jointProgress,
             needsAttentionFrom = struggling?.displayName,
             summary = describe(mine, partner, struggling)
         )
@@ -198,7 +199,7 @@ object SharedCompanion {
     private fun soloMood(mine: DaySummary): HamsterMood = when {
         mine.overdueCount > 0 -> HamsterMood.ANGRY_OVERDUE
         !mine.hasPlan -> HamsterMood.RESTING
-        mine.harmonyScore >= 70 -> HamsterMood.FLOW_HAPPY
+        mine.progressPercent >= 70 -> HamsterMood.FLOW_HAPPY
         else -> HamsterMood.WORKING
     }
 

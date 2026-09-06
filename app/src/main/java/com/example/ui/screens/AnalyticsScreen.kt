@@ -302,7 +302,7 @@ fun AnalyticsScreen(
                             style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
                             color = DarkCharcoal
                         )
-                        Text("Harmony today: ${uiState.harmony.total}%", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = OnLimeContainer)
+                        Text("Today: ${uiState.dayProgress.headline}", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = OnLimeContainer)
                     }
                 }
 
