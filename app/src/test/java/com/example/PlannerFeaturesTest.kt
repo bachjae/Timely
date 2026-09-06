@@ -224,6 +224,24 @@ class PlannerFeaturesTest {
     }
 
     @Test
+    fun `a captured day keeps the journeys it was measured with`() {
+        // The app never invents a journey, so a template that dropped travel would apply a
+        // commuting day with no commute and nothing would ever put it back.
+        val day = listOf(
+            task(id = 1, title = "Gym", start = 7 * 60, duration = 60, location = "The gym")
+                .copy(travelTimeMinutes = 22, travelMode = "CYCLING")
+        )
+
+        val captured = DayTemplates.capture(day)
+        assertEquals(22, captured.first().travelTimeMinutes)
+        assertEquals("CYCLING", captured.first().travelMode)
+
+        val applied = DayTemplates.apply(captured, emptyList(), "2026-09-12")
+        assertEquals(22, applied.placed.first().travelTimeMinutes)
+        assertEquals("CYCLING", applied.placed.first().travelMode)
+    }
+
+    @Test
     fun `backlog rows are not part of a day's shape`() {
         val captured = DayTemplates.capture(listOf(task(id = 1, backlog = true)))
 

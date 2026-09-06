@@ -434,6 +434,9 @@ data class DayTemplateBlockEntity(
     val hasFixedTime: Boolean = true,
     val energyLevel: String = "HIGH_DEEP",
     val location: String = "",
+    /** Carried, not recomputed: the app never invents a journey, so dropping this loses the commute. */
+    val travelTimeMinutes: Int = 0,
+    val travelMode: String = "DRIVING",
     val returnsHomeAfter: Boolean = false,
     val isMeeting: Boolean = false,
     val notes: String = ""

@@ -25,7 +25,7 @@ import androidx.room.RoomDatabase
         DayTemplateBlockEntity::class,
         BlockItemEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

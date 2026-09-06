@@ -14,10 +14,10 @@ object DayTemplates {
     /**
      * Turns a day into template blocks.
      *
-     * Travel times are deliberately not captured. They are measured between two specific places
-     * on a specific day, and a journey timed on Tuesday is wrong by Thursday -- applying the
-     * template and re-running the travel calculation gives the current answer instead of a stale
-     * one. Completion state, seeds and logged minutes are not part of the shape of a day either.
+     * Travel times come along. They were measured between two real places and the app has no way
+     * to re-measure them on its own -- it never invents a journey -- so dropping them would mean a
+     * template of a commuting day quietly applied with no commute at all. Completion state, seeds
+     * and logged minutes are not part of the shape of a day and are left behind.
      */
     fun capture(dayBlocks: List<TaskBlockEntity>): List<DayTemplateBlockEntity> = dayBlocks
         .filter { !it.isBacklog }
@@ -32,6 +32,8 @@ object DayTemplates {
                 hasFixedTime = it.hasFixedTime,
                 energyLevel = it.energyLevel,
                 location = it.location,
+                travelTimeMinutes = it.travelTimeMinutes,
+                travelMode = it.travelMode,
                 returnsHomeAfter = it.returnsHomeAfter,
                 isMeeting = it.isMeeting,
                 notes = it.notes
@@ -80,6 +82,8 @@ object DayTemplates {
                 hasFixedTime = block.hasFixedTime,
                 energyLevel = block.energyLevel,
                 location = block.location,
+                travelTimeMinutes = block.travelTimeMinutes,
+                travelMode = block.travelMode,
                 returnsHomeAfter = block.returnsHomeAfter,
                 isMeeting = block.isMeeting,
                 notes = block.notes

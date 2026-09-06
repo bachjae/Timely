@@ -1353,9 +1353,17 @@ private fun NumberField(
     testTag: String,
     onValueChange: (Int) -> Unit
 ) {
-    // Held locally so the box can be empty mid-edit. Reflecting the model straight back would make
-    // deleting the last digit snap it to "0", which fights whoever is typing.
-    var text by remember(value) { mutableStateOf(value.toString()) }
+    // Held locally so the box can be empty mid-edit.
+    //
+    // Keyed on nothing, deliberately. Keying it on `value` -- which is what this did -- meant every
+    // keystroke reset the box from the model, and deleting the last digit set the model to 0,
+    // changed the key, and snapped "0" straight back in. The field could not be cleared at all.
+    // Instead the text follows the model only when the two have genuinely diverged, which is a
+    // change from outside (a preset chip, or ±5) rather than from this keyboard.
+    var text by remember { mutableStateOf(value.toString()) }
+    if ((text.toIntOrNull() ?: -1) != value && !(text.isEmpty() && value == 0)) {
+        text = value.toString()
+    }
 
     Row(verticalAlignment = Alignment.Bottom) {
         BasicTextField(

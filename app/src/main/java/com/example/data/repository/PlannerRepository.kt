@@ -580,8 +580,9 @@ class PlannerRepository(
     /**
      * Lays a template down on [dateString], leaving whatever is already there untouched.
      *
-     * Travel is recalculated afterwards rather than copied, because a journey's length depends on
-     * where the day's other blocks are -- and on this run, those may be different.
+     * Buffers are re-flowed afterwards so the day's blocks space themselves around the journeys
+     * the template carries -- the journeys themselves come from the template, since nothing here
+     * can measure one.
      */
     suspend fun applyDayTemplate(templateId: Long, dateString: String): DayTemplates.Applied? {
         val template = templateDao.find(templateId) ?: return null

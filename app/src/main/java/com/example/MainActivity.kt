@@ -321,7 +321,7 @@ fun AutoPlanApp(
         if (uiState.isDayTemplateSheetOpen) {
             DayTemplateSheet(
                 templates = uiState.dayTemplates,
-                selectedDayLabel = if (uiState.selectedDate == uiState.todayDateString) "today" else uiState.selectedDate,
+                selectedDayLabel = friendlyDayLabel(uiState.selectedDate, uiState.todayDateString),
                 suggestedName = viewModel.suggestedTemplateName(),
                 canSaveCurrentDay = uiState.scheduledTasks.isNotEmpty(),
                 onSave = { name -> viewModel.saveCurrentDayAsTemplate(name) },
@@ -353,3 +353,17 @@ fun AutoPlanApp(
     }
 }
 
+
+/**
+ * A day as a person would say it.
+ *
+ * The sheet was showing the stored form -- "Save 2026-09-08" -- which is a date only a database
+ * writes.
+ */
+private fun friendlyDayLabel(dateString: String, todayDateString: String): String {
+    if (dateString == todayDateString) return "today"
+    return runCatching {
+        val parsed = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(dateString)!!
+        java.text.SimpleDateFormat("EEEE d MMM", java.util.Locale.getDefault()).format(parsed)
+    }.getOrDefault(dateString)
+}

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -125,9 +126,9 @@ fun DayTemplateSheet(
                                 colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo)
                             ) {
                                 Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.height(0.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    if (canSaveCurrentDay) "  Save this day" else "  Nothing on this day yet",
+                                    if (canSaveCurrentDay) "Save this day" else "Nothing on this day yet",
                                     fontSize = 14.sp
                                 )
                             }
