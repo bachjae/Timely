@@ -144,6 +144,18 @@ data class PlannerUiState(
     val dayTemplates: List<DayTemplateEntity> = emptyList(),
     val isDayTemplateSheetOpen: Boolean = false,
 
+    /** The "how late are you" sheet. */
+    val isRunningLateOpen: Boolean = false,
+
+    /**
+     * The last thing deleted, kept just long enough to put back.
+     *
+     * Deleting is the only action in the app that repeating does not reverse, and it now takes a
+     * block's checklist with it. Held in memory only -- an undo that survives a restart is not an
+     * undo, it is a bin, and a bin is a different feature.
+     */
+    val undoableDelete: DeletedBlock? = null,
+
     /**
      * What history says about how long things really take.
      *
@@ -156,6 +168,13 @@ data class PlannerUiState(
     val weeklyReview: WeeklyReview.Review? = null,
 
     val userMessage: String? = null
+)
+
+/** A deleted block and everything that went with it, so it can be put back exactly. */
+data class DeletedBlock(
+    val task: TaskBlockEntity,
+    val items: List<BlockItemEntity>,
+    val wasSeries: Boolean
 )
 
 enum class NavigationTab {

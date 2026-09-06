@@ -78,6 +78,18 @@ interface TaskBlockDao {
      */
     @Query("SELECT * FROM task_blocks WHERE location != '' ORDER BY dateString DESC")
     suspend fun getTasksWithLocation(): List<TaskBlockEntity>
+
+    /** Every block that is the first of a repeating series. */
+    @Query("SELECT * FROM task_blocks WHERE recurrenceRule != '' AND isBacklog = 0")
+    suspend fun getRecurrenceSeeds(): List<TaskBlockEntity>
+
+    /** A whole series: its seed and every occurrence generated from it. */
+    @Query("SELECT * FROM task_blocks WHERE id = :seriesId OR recurrenceParentId = :seriesId ORDER BY dateString")
+    suspend fun getSeries(seriesId: Long): List<TaskBlockEntity>
+
+    /** Occurrences of a series from a date forward -- what "delete future ones too" removes. */
+    @Query("DELETE FROM task_blocks WHERE recurrenceParentId = :seriesId AND dateString >= :fromDate")
+    suspend fun deleteSeriesFrom(seriesId: Long, fromDate: String)
 }
 
 @Dao

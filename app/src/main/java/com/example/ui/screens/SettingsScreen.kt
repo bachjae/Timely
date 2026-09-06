@@ -34,6 +34,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +68,8 @@ import androidx.compose.runtime.setValue
 import com.example.ui.components.TimeWheelDialog
 import com.example.ui.components.formatClockTime
 import com.example.domain.schedule.DayHours
+import androidx.compose.ui.platform.LocalContext
+import com.example.domain.notifications.WhereYouAre
 import com.example.domain.schedule.WeeklyHours
 import com.example.ui.theme.Slate50
 import java.util.Locale
@@ -74,6 +80,31 @@ fun SettingsScreen(
     viewModel: PlannerViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    // Re-read on every recomposition rather than cached: the grant can change in system settings
+    // while this screen is open, and a stale "granted" here would explain nothing to the user.
+    var locationGrantTick by remember { mutableStateOf(0) }
+    val locationGranted = remember(locationGrantTick, uiState.settings.locationAwareRemindersEnabled) {
+        WhereYouAre.hasPermission(context)
+    }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { locationGrantTick++ }
+    val requestLocation = {
+        locationPermissionLauncher.launch(
+            buildList {
+                // Both, because from Android 12 the user may grant only the approximate one and
+                // asking for fine alone gives them no way to say yes to less.
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                // Background access is its own grant from Android 10, and a reminder worker is
+                // very much a background read.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                }
+            }.toTypedArray()
+        )
+    }
     val settings = uiState.settings
     val weekHours = remember(settings) { WeeklyHours.parse(settings) }
     val settingsName = uiState.mascotProfile.name
@@ -333,6 +364,35 @@ fun SettingsScreen(
                         testTagPrefix = "chip_reminder_lead",
                         onSelect = { viewModel.setReminderLeadMinutes(it) }
                     )
+                }
+                if (settings.taskRemindersEnabled && settings.notificationsEnabled) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    SettingsSwitchRow(
+                        title = "Check where I am",
+                        subtitle = if (locationGranted) {
+                            "Stay quiet when you're already there, and warn you when you're further out than the journey assumed."
+                        } else {
+                            "Needs location access. Without it, departure alerts just follow the clock."
+                        },
+                        checked = settings.locationAwareRemindersEnabled,
+                        onCheckedChange = { wanted ->
+                            // The setting records intent; the permission is asked for only when
+                            // turning it on, and refusing it leaves the feature inert rather than
+                            // broken -- the reminder still fires on the clock.
+                            viewModel.setLocationAwareRemindersEnabled(wanted)
+                            if (wanted && !locationGranted) requestLocation()
+                        },
+                        testTag = "switch_location_reminders"
+                    )
+                    if (settings.locationAwareRemindersEnabled && !locationGranted) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Location is off for Timely, so this is doing nothing. Nothing is stored either way — a reading decides one alert and is discarded.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OnLightNeutral,
+                            modifier = Modifier.testTag("text_location_inert")
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
                 SettingsSwitchRow(

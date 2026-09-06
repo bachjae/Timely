@@ -64,6 +64,22 @@ data class TaskBlockEntity(
      * Anything judging what the user actually did reads this flag and ignores these blocks.
      */
     val wasAutoSettled: Boolean = false,
+    /**
+     * How this block repeats, when it is the first of a series. Empty on a one-off and on every
+     * generated occurrence -- see [com.example.domain.schedule.Recurrence].
+     */
+    val recurrenceRule: String = "",
+    /** The seed block's id, on a generated occurrence. 0 on a one-off and on the seed itself. */
+    val recurrenceParentId: Long = 0,
+    /** Optional last date of the series. Empty means it runs indefinitely. */
+    val recurrenceEndDate: String = "",
+    /**
+     * Dates of this series the user has deleted, comma-separated.
+     *
+     * Recorded rather than merely absent: a missing occurrence is exactly what "not generated yet"
+     * looks like, so without this every deleted Tuesday would reappear on the next pass.
+     */
+    val recurrenceExceptionsCsv: String = "",
     val latitude: Double? = null,
     val longitude: Double? = null,
     val formattedAddress: String? = null,
@@ -210,7 +226,17 @@ data class AppSettingsEntity(
      * mention, so an empty value means "the same hours every day" -- which is what the app did
      * before, and is still what most people want on a Tuesday.
      */
-    val weeklyHoursCsv: String = ""
+    val weeklyHoursCsv: String = "",
+    /**
+     * Whether "leave now" may check where you actually are.
+     *
+     * Off, and off by default, because it is the only thing in the app that needs a location
+     * permission -- everything else works from what you typed. Turned on, a departure alert is
+     * held back when you are already at the place you were going, and brought forward when you are
+     * further away than the journey assumed. Turned off, or refused at the permission prompt, the
+     * reminder still fires on the clock exactly as before.
+     */
+    val locationAwareRemindersEnabled: Boolean = false
 )
 
 /** Today's 3-objective "Daily Schedule Contract" ("The Heist"), one row per date. */
@@ -412,7 +438,14 @@ data class DayTemplateEntity(
     val capturedFromDate: String = "",
     val createdAtMillis: Long = 0L,
     val lastUsedAtMillis: Long = 0L,
-    val timesUsed: Int = 0
+    val timesUsed: Int = 0,
+    /**
+     * True when this covers part of a day rather than all of it.
+     *
+     * A partial template is a shape, not a time: applying it asks where to start, and the blocks
+     * shift together so the gaps between them survive.
+     */
+    val isPartial: Boolean = false
 )
 
 /**

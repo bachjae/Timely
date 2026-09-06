@@ -19,8 +19,14 @@ object DayTemplates {
      * template of a commuting day quietly applied with no commute at all. Completion state, seeds
      * and logged minutes are not part of the shape of a day and are left behind.
      */
-    fun capture(dayBlocks: List<TaskBlockEntity>): List<DayTemplateBlockEntity> = dayBlocks
+    fun capture(
+        dayBlocks: List<TaskBlockEntity>,
+        /** Only blocks starting inside this window. Defaults to the whole day. */
+        fromMinutes: Int = 0,
+        toMinutes: Int = 24 * 60
+    ): List<DayTemplateBlockEntity> = dayBlocks
         .filter { !it.isBacklog }
+        .filter { it.startTimeMinutes in fromMinutes until toMinutes }
         .sortedBy { it.startTimeMinutes }
         .map {
             DayTemplateBlockEntity(
@@ -53,8 +59,19 @@ object DayTemplates {
     fun apply(
         blocks: List<DayTemplateBlockEntity>,
         existingOnDay: List<TaskBlockEntity>,
-        dateString: String
+        dateString: String,
+        /**
+         * Where the first block should land, or null to keep the hours it was saved with.
+         *
+         * A morning routine is a shape, not a time -- the same four things in the same order with
+         * the same gaps, starting whenever you got up. Anchoring shifts the whole set together, so
+         * the gaps between them survive.
+         */
+        anchorMinutes: Int? = null
     ): Applied {
+        val sorted = blocks.sortedBy { it.startTimeMinutes }
+        val shift = if (anchorMinutes == null || sorted.isEmpty()) 0
+            else anchorMinutes - sorted.first().startTimeMinutes
         val occupied = existingOnDay
             .filter { !it.isBacklog }
             .map { it.startTimeMinutes to it.startTimeMinutes + it.durationMinutes }
@@ -62,8 +79,8 @@ object DayTemplates {
         val placed = mutableListOf<TaskBlockEntity>()
         val skipped = mutableListOf<DayTemplateBlockEntity>()
 
-        for (block in blocks.sortedBy { it.startTimeMinutes }) {
-            val start = block.startTimeMinutes
+        for (block in sorted) {
+            val start = (block.startTimeMinutes + shift).coerceIn(0, 24 * 60 - 1)
             val end = start + block.durationMinutes
             val clashesWithExisting = occupied.any { (otherStart, otherEnd) -> start < otherEnd && otherStart < end }
             val clashesWithPlaced = placed.any { start < it.startTimeMinutes + it.durationMinutes && it.startTimeMinutes < end }
@@ -106,6 +123,12 @@ object DayTemplates {
         }
 
         private fun blocks(count: Int) = if (count == 1) "block" else "blocks"
+    }
+
+    /** The span a template covers, so the sheet can say "07:00 - 09:30" rather than only a name. */
+    fun spanOf(blocks: List<DayTemplateBlockEntity>): IntRange? {
+        if (blocks.isEmpty()) return null
+        return blocks.minOf { it.startTimeMinutes }..blocks.maxOf { it.startTimeMinutes + it.durationMinutes }
     }
 
     /** A name for a template captured from a day, when the user cannot be bothered to think of one. */

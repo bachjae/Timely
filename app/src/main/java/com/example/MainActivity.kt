@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +34,7 @@ import com.example.ui.components.AddEditTaskDialog
 import com.example.ui.components.AddHabitDialog
 import com.example.ui.components.CsvExportDialog
 import com.example.ui.components.DayTemplateSheet
+import com.example.ui.components.RunningLateSheet
 import com.example.ui.components.CustomBottomNavDock
 import com.example.ui.components.EveningWrapupDialog
 import com.example.ui.screens.WeeklyReviewScreen
@@ -143,11 +146,24 @@ fun AutoPlanApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    // Observe snackbar messages
+    // Observe snackbar messages.
+    //
+    // A message raised alongside a deletion carries an Undo action. The snapshot is dropped when
+    // the snackbar goes, which is the honest lifetime for it: an undo that outlives the offer is
+    // a bin, and a bin is a different feature.
     LaunchedEffect(uiState.userMessage) {
         uiState.userMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
+            val undoable = uiState.undoableDelete != null
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = if (undoable) "Undo" else null,
+                withDismissAction = false,
+                duration = if (undoable) SnackbarDuration.Long else SnackbarDuration.Short
+            )
             viewModel.clearUserMessage()
+            if (undoable) {
+                if (result == SnackbarResult.ActionPerformed) viewModel.undoDelete() else viewModel.clearUndo()
+            }
         }
     }
 
@@ -318,14 +334,24 @@ fun AutoPlanApp(
             )
         }
 
+        if (uiState.isRunningLateOpen) {
+            RunningLateSheet(
+                remainingBlocks = uiState.scheduledTasks.count {
+                    !it.isCompleted && it.startTimeMinutes >= uiState.currentMinuteOfDay
+                },
+                onPush = { minutes -> viewModel.pushDayBack(minutes) },
+                onDismiss = { viewModel.setRunningLateOpen(false) }
+            )
+        }
+
         if (uiState.isDayTemplateSheetOpen) {
             DayTemplateSheet(
                 templates = uiState.dayTemplates,
                 selectedDayLabel = friendlyDayLabel(uiState.selectedDate, uiState.todayDateString),
                 suggestedName = viewModel.suggestedTemplateName(),
                 canSaveCurrentDay = uiState.scheduledTasks.isNotEmpty(),
-                onSave = { name -> viewModel.saveCurrentDayAsTemplate(name) },
-                onApply = { id -> viewModel.applyDayTemplate(id) },
+                onSave = { name, from, to -> viewModel.saveCurrentDayAsTemplate(name, from, to) },
+                onApply = { id, anchor -> viewModel.applyDayTemplate(id, anchor) },
                 onDelete = { id -> viewModel.deleteDayTemplate(id) },
                 onDismiss = { viewModel.setDayTemplateSheetOpen(false) }
             )

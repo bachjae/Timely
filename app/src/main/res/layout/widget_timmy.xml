@@ -50,4 +50,20 @@
             android:textColor="#64748B"
             android:textSize="11sp" />
     </LinearLayout>
+
+    <!--
+      Ticking the next block off without opening the app. Its own click target, separate from the
+      root's, so the rest of the widget still opens the app.
+    -->
+    <TextView
+        android:id="@+id/widget_tick"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:gravity="center"
+        android:text="@string/widget_tick_label"
+        android:textSize="20sp"
+        android:textColor="#4F46E5"
+        android:contentDescription="@string/widget_tick_description"
+        android:background="@drawable/widget_tick_background" />
 </LinearLayout>

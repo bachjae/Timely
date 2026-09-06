@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreTime
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Redo
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.BlockItemEntity
 import com.example.domain.schedule.BlockItinerary
+import com.example.domain.schedule.Recurrence
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.displayTitle
 import com.example.domain.engine.TravelTimeManager
@@ -97,6 +99,8 @@ fun TaskBlockCard(
     onMoveToBacklog: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    /** Ends a repeating series here. Only offered on a block that is part of one. */
+    onStopRepeating: () -> Unit = {},
     modifier: Modifier = Modifier,
     maskTitle: Boolean = false,
     /** What the user listed inside this block. Never scheduled in its own right -- see BlockItinerary. */
@@ -410,6 +414,17 @@ fun TaskBlockCard(
                                     },
                                     leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) }
                                 )
+                                if (Recurrence.isPartOfSeries(task)) {
+                                    DropdownMenuItem(
+                                        text = { Text("Stop repeating from here") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onStopRepeating()
+                                        },
+                                        leadingIcon = { Icon(Icons.Outlined.Repeat, contentDescription = null) },
+                                        modifier = Modifier.testTag("btn_stop_repeating_${task.id}")
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
                                     onClick = {

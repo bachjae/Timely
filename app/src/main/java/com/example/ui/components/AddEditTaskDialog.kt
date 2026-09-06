@@ -84,6 +84,7 @@ import com.example.data.remote.PlaceSuggestion
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelEstimate
 import com.example.domain.schedule.BlockItinerary
+import com.example.domain.schedule.Recurrence
 import com.example.domain.engine.TravelTimeManager
 import com.example.ui.theme.AccentIndigo
 import com.example.ui.theme.AccentIndigoDeep
@@ -156,6 +157,10 @@ fun AddEditTaskDialog(
     var location by remember { mutableStateOf(taskToEdit?.location ?: "") }
     var originLocation by remember { mutableStateOf(taskToEdit?.originLocation ?: "") }
     var returnsHomeAfter by remember { mutableStateOf(taskToEdit?.returnsHomeAfter ?: false) }
+    // Only the first of a series carries the rule; an occurrence shows it read-only, because
+    // editing "every Tuesday" from inside one Tuesday is how people accidentally rewrite a month.
+    var recurrenceRule by remember { mutableStateOf(taskToEdit?.recurrenceRule ?: "") }
+    val isGeneratedOccurrence = (taskToEdit?.recurrenceParentId ?: 0L) != 0L
     var overrideOrigin by remember { mutableStateOf(false) }
     var travelTimeMinutes by remember { mutableIntStateOf(taskToEdit?.travelTimeMinutes ?: 0) }
     var travelMode by remember { mutableStateOf(taskToEdit?.travelMode ?: "DRIVING") }
@@ -347,6 +352,10 @@ fun AddEditTaskDialog(
                                         location = location.trim(),
                                         originLocation = if (location.isBlank()) "" else inferredOrigin,
                                         returnsHomeAfter = returnsHomeAfter,
+                                        recurrenceRule = if (isGeneratedOccurrence) "" else recurrenceRule,
+                                        recurrenceParentId = taskToEdit?.recurrenceParentId ?: 0L,
+                                        recurrenceEndDate = taskToEdit?.recurrenceEndDate ?: "",
+                                        recurrenceExceptionsCsv = taskToEdit?.recurrenceExceptionsCsv ?: "",
                                         travelTimeMinutes = travelTimeMinutes,
                                         travelMode = travelMode,
                                         latitude = latitude,
@@ -475,6 +484,27 @@ fun AddEditTaskDialog(
                                 onSelect = { category = it },
                                 testTagPrefix = "chip_category"
                             )
+                        }
+                    }
+
+                    RowGroup {
+                        LabelledBlock(label = "Repeats") {
+                            if (isGeneratedOccurrence) {
+                                Text(
+                                    text = "One of a repeating series. Change the repeat on the first one.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Slate500,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                                )
+                            } else {
+                                ChipStrip(
+                                    options = listOf("") + Recurrence.OFFERED,
+                                    selected = recurrenceRule,
+                                    label = { Recurrence.label(it) },
+                                    onSelect = { recurrenceRule = it },
+                                    testTagPrefix = "chip_repeat"
+                                )
+                            }
                         }
                     }
 

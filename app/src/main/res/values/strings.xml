@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Timely</string>
     <string name="widget_timmy_description">Timmy</string>
+    <string name="widget_tick_label">✓</string>
+    <string name="widget_tick_description">Mark the next block done</string>
     <string name="widget_description">Timmy and how your day is going.</string>
 </resources>

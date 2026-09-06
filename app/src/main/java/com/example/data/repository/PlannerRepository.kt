@@ -44,6 +44,8 @@ import com.example.domain.schedule.BlockItinerary
 import com.example.domain.schedule.DayTemplates
 import com.example.domain.schedule.DurationLearner
 import com.example.domain.schedule.GapFiller
+import com.example.domain.schedule.Recurrence
+import com.example.domain.schedule.RunningLate
 import com.example.domain.schedule.WeeklyReview
 import com.example.domain.schedule.PastDayReconciler
 import com.example.domain.schedule.WeeklyHours
@@ -512,6 +514,104 @@ class PlannerRepository(
 
 
 
+
+    // --- Repeating blocks ---
+
+    /**
+     * Writes any occurrence of any series that is due and not yet on the calendar.
+     *
+     * Materialised rather than computed on read, so every other part of the app -- the scheduler,
+     * the streak, travel, the widget -- can go on knowing nothing about recurrence. Runs on the
+     * same trigger as past-day settling, which is also what keeps the horizon rolling forward.
+     */
+    suspend fun materialiseRecurrences(): Int {
+        val seeds = taskDao.getRecurrenceSeeds()
+        if (seeds.isEmpty()) return 0
+
+        val today = SampleDataProvider.getTodayDateString()
+        val horizon = Recurrence.dateOffset(today, Recurrence.HORIZON_DAYS)
+        var written = 0
+
+        for (seed in seeds) {
+            val series = taskDao.getSeries(seed.id)
+            val missing = Recurrence.missingOccurrences(seed, series, today, horizon)
+            if (missing.isEmpty()) continue
+            taskDao.insertTasks(missing.map { it.sanitized() })
+            written += missing.size
+        }
+        return written
+    }
+
+    /**
+     * Removes one occurrence and records it as an exception.
+     *
+     * Without the exception the next generation pass would put it straight back, because a missing
+     * occurrence looks exactly like one not yet generated.
+     */
+    suspend fun deleteOccurrence(task: TaskBlockEntity) {
+        val seriesId = Recurrence.seriesIdOf(task)
+        val seed = taskDao.getTaskById(seriesId)
+        if (seed != null) {
+            taskDao.updateTask(Recurrence.withException(seed, task.dateString))
+        }
+        // Deleting the seed itself would take the rule with it, so it is emptied in place instead
+        // and its own date recorded as skipped.
+        if (task.id == seriesId) {
+            taskDao.updateTask(
+                Recurrence.withException(task, task.dateString).copy(isBacklog = true, dateString = "")
+            )
+        } else {
+            deleteTask(task)
+        }
+    }
+
+    /** Ends a series: this occurrence and every later one go, and nothing regenerates them. */
+    suspend fun deleteSeriesFrom(task: TaskBlockEntity) {
+        val seriesId = Recurrence.seriesIdOf(task)
+        val seed = taskDao.getTaskById(seriesId) ?: return
+        taskDao.deleteSeriesFrom(seriesId, task.dateString)
+        val endedTheDayBefore = Recurrence.dateOffset(task.dateString, -1)
+        taskDao.updateTask(seed.copy(recurrenceEndDate = endedTheDayBefore))
+        if (seed.dateString >= task.dateString) deleteTask(seed)
+    }
+
+    // --- Running late ---
+
+    /**
+     * Pushes the rest of [dateString] back by [lateMinutes].
+     *
+     * What no longer fits goes to the backlog by name rather than being squeezed: shifting six
+     * blocks by forty minutes does not create forty minutes, and pretending otherwise is how a
+     * plan stops being true.
+     */
+    suspend fun pushDayBack(dateString: String, lateMinutes: Int, nowMinutes: Int): RunningLate.Outcome {
+        val dayBlocks = (taskDao.getAllTasks().firstOrNull() ?: emptyList())
+            .filter { it.dateString == dateString && !it.isBacklog }
+        val hours = WeeklyHours.forDate(dateString, getSettingsOnce())
+
+        val outcome = RunningLate.reflow(dayBlocks, nowMinutes, lateMinutes, hours.end)
+        if (outcome.moved.isNotEmpty()) taskDao.insertTasks(outcome.moved.map { it.sanitized() })
+        if (outcome.dropped.isNotEmpty()) taskDao.insertTasks(outcome.dropped.map { it.sanitized() })
+        return outcome
+    }
+
+    // --- Undo ---
+
+    /**
+     * Puts a deleted block back, with whatever was inside it.
+     *
+     * Deleting is the only action in the app that cannot be reversed by repeating it, and it now
+     * takes a checklist with it. The row is written back under its original id so anything that
+     * referred to it still does.
+     */
+    suspend fun restoreTask(task: TaskBlockEntity, items: List<BlockItemEntity>) {
+        taskDao.insertTask(task.sanitized())
+        if (items.isNotEmpty()) blockItemDao.replaceFor(task.id, items)
+        if (!task.isBacklog && task.dateString.isNotBlank()) {
+            recalculateTravelBuffersForDate(task.dateString)
+        }
+    }
+
     // --- What lives inside a block ---
 
     fun observeBlockItems(): Flow<List<BlockItemEntity>> = blockItemDao.observeAll()
@@ -561,17 +661,23 @@ class PlannerRepository(
      * Returns null when the day is empty -- a template of nothing is a row that does nothing, and
      * a user who taps "save" on a blank Tuesday should be told, not given a useless entry.
      */
-    suspend fun saveDayAsTemplate(dateString: String, name: String): Long? {
+    suspend fun saveDayAsTemplate(
+        dateString: String,
+        name: String,
+        fromMinutes: Int = 0,
+        toMinutes: Int = 24 * 60
+    ): Long? {
         val dayBlocks = (taskDao.getAllTasks().firstOrNull() ?: emptyList())
             .filter { it.dateString == dateString && !it.isBacklog }
-        val captured = DayTemplates.capture(dayBlocks)
+        val captured = DayTemplates.capture(dayBlocks, fromMinutes, toMinutes)
         if (captured.isEmpty()) return null
 
         return templateDao.save(
             template = DayTemplateEntity(
                 name = name.trim().ifBlank { "Untitled day" },
                 capturedFromDate = dateString,
-                createdAtMillis = System.currentTimeMillis()
+                createdAtMillis = System.currentTimeMillis(),
+                isPartial = fromMinutes > 0 || toMinutes < 24 * 60
             ),
             blocks = captured
         )
@@ -584,13 +690,17 @@ class PlannerRepository(
      * the template carries -- the journeys themselves come from the template, since nothing here
      * can measure one.
      */
-    suspend fun applyDayTemplate(templateId: Long, dateString: String): DayTemplates.Applied? {
+    suspend fun applyDayTemplate(
+        templateId: Long,
+        dateString: String,
+        anchorMinutes: Int? = null
+    ): DayTemplates.Applied? {
         val template = templateDao.find(templateId) ?: return null
         val blocks = templateDao.blocksFor(templateId)
         val existing = (taskDao.getAllTasks().firstOrNull() ?: emptyList())
             .filter { it.dateString == dateString && !it.isBacklog }
 
-        val applied = DayTemplates.apply(blocks, existing, dateString)
+        val applied = DayTemplates.apply(blocks, existing, dateString, anchorMinutes)
         if (applied.placed.isNotEmpty()) {
             taskDao.insertTasks(applied.placed.map { it.sanitized() })
             templateDao.updateTemplate(

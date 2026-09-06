@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
+import com.example.data.local.BlockItemEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.engine.TravelTimeManager
 import com.example.data.repository.SampleDataProvider
@@ -525,7 +526,12 @@ fun TimeBlockedCalendarScreen(
                 onMoveToBacklog = { task -> viewModel.moveTaskToBacklog(task) },
                 onEdit = { task -> viewModel.openAddTaskDialog(task) },
                 onDelete = { task -> viewModel.deleteTask(task) },
+                onStopRepeating = { task -> viewModel.deleteSeriesFromHere(task) },
                 onRescheduleTo = { task, minutes -> viewModel.rescheduleTaskTo(task, minutes) },
+                blockItems = uiState.blockItems,
+                expandedBlockIds = uiState.expandedBlockIds,
+                onToggleItemsExpanded = { id -> viewModel.toggleBlockExpanded(id) },
+                onToggleItem = { item, done -> viewModel.setBlockItemDone(item, done) },
                 maskTitles = uiState.settings.privacyMaskingEnabled
             )
         }
@@ -549,6 +555,17 @@ private fun HourlySlotRow(
     onMoveToBacklog: (TaskBlockEntity) -> Unit,
     onEdit: (TaskBlockEntity) -> Unit,
     onDelete: (TaskBlockEntity) -> Unit,
+    onStopRepeating: (TaskBlockEntity) -> Unit,
+    /**
+     * What lives inside each block, keyed by block.
+     *
+     * Threaded through rather than looked up per row: the hour grid renders every hour of the day,
+     * and a subscription per row would be dozens of them for a handful of blocks.
+     */
+    blockItems: Map<Long, List<BlockItemEntity>>,
+    expandedBlockIds: Set<Long>,
+    onToggleItemsExpanded: (Long) -> Unit,
+    onToggleItem: (BlockItemEntity, Boolean) -> Unit,
     maskTitles: Boolean
 ) {
     val displayTimeLabel = remember(hour) {
@@ -640,6 +657,11 @@ private fun HourlySlotRow(
                                 onMoveToBacklog = { onMoveToBacklog(task) },
                                 onEdit = { onEdit(task) },
                                 onDelete = { onDelete(task) },
+                                onStopRepeating = { onStopRepeating(task) },
+                                items = blockItems[task.id].orEmpty(),
+                                itemsExpanded = task.id in expandedBlockIds,
+                                onToggleItemsExpanded = { onToggleItemsExpanded(task.id) },
+                                onToggleItem = onToggleItem,
                                 maskTitle = maskTitles
                             )
                         }

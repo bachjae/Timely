@@ -11,6 +11,23 @@
       WRITE_CALENDAR is deliberately absent: Timely never modifies the phone's calendar.
     -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!--
+      Both optional and both off unless the user turns on location-aware "leave now" reminders in
+      Settings. Without them the reminder still fires on the clock, exactly as it does today; with
+      them it can also tell that you are not where the journey was measured from. Read through the
+      platform LocationManager, not Play Services, so the no-account rule holds.
+
+      Background access is its own grant from Android 10, and a reminder worker is very much a
+      background read.
+
+      Coarse is declared alongside fine because from Android 12 the user may grant only the
+      approximate one. That is enough for "you are much further out than this journey assumed",
+      and not enough for "you have arrived", which the code handles by declining to conclude
+      arrival from a reading it cannot trust that finely.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
     <application
         android:allowBackup="true"
@@ -32,6 +49,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          Acting on a block from a notification or the widget, without opening the app. Not
+          exported: nothing outside this app has any business completing someone's tasks.
+        -->
+        <receiver
+            android:name=".domain.notifications.BlockActionReceiver"
+            android:exported="false" />
 
         <!--
           Timmy on the home screen. Home-screen only: Android has no general lock-screen widget

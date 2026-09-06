@@ -65,12 +65,18 @@ fun DayTemplateSheet(
     selectedDayLabel: String,
     suggestedName: String,
     canSaveCurrentDay: Boolean,
-    onSave: (String) -> Unit,
-    onApply: (Long) -> Unit,
+    onSave: (String, Int, Int) -> Unit,
+    onApply: (Long, Int?) -> Unit,
     onDelete: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
     var name by remember(suggestedName) { mutableStateOf(suggestedName) }
+    // Which slice of the day to capture. A morning routine is the case that matters: four things
+    // in an order with gaps between them, worth having on any morning rather than only the hours
+    // it happened to occupy the day it was saved.
+    var slice by remember { mutableStateOf(Slice.WHOLE_DAY) }
+    // Where a partial template should start when it is laid down.
+    var anchorHour by remember { mutableStateOf(7) }
 
     Surface(modifier = Modifier.fillMaxSize(), color = LightNeutralCard) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -119,8 +125,31 @@ fun DayTemplateSheet(
                                 modifier = Modifier.fillMaxWidth().testTag("input_template_name")
                             )
                             Spacer(modifier = Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Slice.entries.forEach { option ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { slice = option }
+                                            .testTag("chip_slice_${option.name}"),
+                                        color = if (slice == option) AccentIndigo else LightNeutralCard
+                                    ) {
+                                        Text(
+                                            text = option.label,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (slice == option) androidx.compose.ui.graphics.Color.White else Slate700,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
                             Button(
-                                onClick = { onSave(name) },
+                                onClick = { onSave(name, slice.fromMinutes, slice.toMinutes) },
                                 enabled = canSaveCurrentDay && name.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth().testTag("btn_save_template"),
                                 colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo)
@@ -147,17 +176,59 @@ fun DayTemplateSheet(
                     }
                 }
 
+                if (templates.any { it.isPartial }) {
+                    item {
+                        Column {
+                            Text(
+                                "A part-day template starts at",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Slate900
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(6, 7, 8, 9, 18).forEach { hour ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { anchorHour = hour }
+                                            .testTag("chip_anchor_$hour"),
+                                        color = if (anchorHour == hour) AccentIndigo else Slate100
+                                    ) {
+                                        Text(
+                                            text = "$hour:00",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (anchorHour == hour) androidx.compose.ui.graphics.Color.White else Slate700,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 items(templates, key = { it.id }) { template ->
                     TemplateRow(
                         template = template,
                         targetDayLabel = selectedDayLabel,
-                        onApply = { onApply(template.id) },
+                        // A whole day keeps the hours it was saved with; a slice is a shape and
+                        // lands where you say.
+                        onApply = { onApply(template.id, if (template.isPartial) anchorHour * 60 else null) },
                         onDelete = { onDelete(template.id) }
                     )
                 }
             }
         }
     }
+}
+
+/** Which slice of the day a save captures. */
+private enum class Slice(val label: String, val fromMinutes: Int, val toMinutes: Int) {
+    WHOLE_DAY("Whole day", 0, 24 * 60),
+    MORNING("Morning", 0, 12 * 60),
+    EVENING("Evening", 17 * 60, 24 * 60)
 }
 
 @Composable
@@ -185,6 +256,7 @@ private fun TemplateRow(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     buildString {
+                        if (template.isPartial) append("Part of a day · ")
                         append("Tap to add to $targetDayLabel")
                         if (template.timesUsed > 0) {
                             append(" · used ${template.timesUsed} time${if (template.timesUsed == 1) "" else "s"}")

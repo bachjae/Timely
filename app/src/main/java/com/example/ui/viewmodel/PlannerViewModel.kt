@@ -40,6 +40,7 @@ import com.example.domain.quickadd.QuickAddParser
 import com.example.domain.schedule.DayHours
 import com.example.domain.schedule.BlockItinerary
 import com.example.domain.schedule.DayTemplates
+import com.example.domain.schedule.Recurrence
 import com.example.domain.schedule.DurationLearner
 import com.example.widget.TimmyWidgetProvider
 import com.example.domain.schedule.WeeklyHours
@@ -143,6 +144,9 @@ class PlannerViewModel(
      * also awards badges off the same data, so was the result. One sequence, once.
      */
     private suspend fun rollOverFinishedDays() {
+        // Before settling: an occurrence generated onto a day that has already passed would be
+        // settled in the same pass, which is the right order to do it in.
+        repository.materialiseRecurrences()
         repository.settlePastDays()
         repository.closeFinishedDays().forEach { showSnackbar(it) }
         repository.awardNewBadges().forEach { badge ->
@@ -620,10 +624,17 @@ class PlannerViewModel(
         _uiState.update { it.copy(isDayTemplateSheetOpen = open) }
     }
 
-    fun saveCurrentDayAsTemplate(name: String) {
+    /**
+     * Saves the day on screen, or a slice of it.
+     *
+     * A slice is the more useful of the two in practice: a morning routine is four things in an
+     * order with gaps between them, and it belongs on any morning rather than only on the hours it
+     * happened to occupy the day it was captured.
+     */
+    fun saveCurrentDayAsTemplate(name: String, fromMinutes: Int = 0, toMinutes: Int = 24 * 60) {
         launchSafely {
             val date = _uiState.value.selectedDate
-            val id = repository.saveDayAsTemplate(date, name)
+            val id = repository.saveDayAsTemplate(date, name, fromMinutes, toMinutes)
             showSnackbar(
                 if (id == null) "Nothing on ${friendlyDay(date)} to save."
                 else "Saved \"${name.trim()}\" — apply it to any day."
@@ -637,11 +648,17 @@ class PlannerViewModel(
         weekdayLabel = weekdayLabel(_uiState.value.selectedDate)
     )
 
-    fun applyDayTemplate(templateId: Long) {
+    /**
+     * Lays a saved day down on the day on screen.
+     *
+     * @param anchorMinutes where the first block should land, for a partial template. Null keeps
+     *   the hours it was saved with, which is what a whole-day template means.
+     */
+    fun applyDayTemplate(templateId: Long, anchorMinutes: Int? = null) {
         launchSafely {
             val date = _uiState.value.selectedDate
             val template = _uiState.value.dayTemplates.firstOrNull { it.id == templateId }
-            val applied = repository.applyDayTemplate(templateId, date)
+            val applied = repository.applyDayTemplate(templateId, date, anchorMinutes)
             if (applied == null) {
                 showSnackbar("That saved day is gone.")
                 return@launchSafely
@@ -701,13 +718,90 @@ class PlannerViewModel(
         java.text.SimpleDateFormat("EEEE", Locale.getDefault()).format(parsed)
     }.getOrDefault("day")
 
+    /**
+     * Deletes one block, keeping enough to put it back.
+     *
+     * A deletion is the only action here that repeating does not reverse, and since blocks gained
+     * checklists it takes those with it too. The snapshot is held in memory until the next one
+     * replaces it.
+     */
     fun deleteTask(task: TaskBlockEntity) {
         launchSafely {
-            repository.deleteTask(task)
-            if (!task.isBacklog) {
+            val items = repository.blockItemsFor(task.id)
+            val partOfSeries = Recurrence.isPartOfSeries(task)
+
+            if (partOfSeries) {
+                repository.deleteOccurrence(task)
+            } else {
+                repository.deleteTask(task)
+            }
+            if (!task.isBacklog && task.dateString.isNotBlank()) {
                 repository.recalculateTravelBuffersForDate(task.dateString)
             }
-            showSnackbar("Deleted: ${task.title}")
+
+            _uiState.update {
+                it.copy(
+                    undoableDelete = DeletedBlock(task, items, partOfSeries),
+                    userMessage = if (partOfSeries) {
+                        "Deleted this ${task.title}. The rest of the series stays."
+                    } else {
+                        "Deleted: ${task.title}"
+                    }
+                )
+            }
+        }
+    }
+
+    /** Puts back whatever was deleted last, with its checklist. */
+    fun undoDelete() {
+        val snapshot = _uiState.value.undoableDelete ?: return
+        launchSafely {
+            repository.restoreTask(snapshot.task, snapshot.items)
+            _uiState.update { it.copy(undoableDelete = null) }
+            showSnackbar("Put '${snapshot.task.title}' back.")
+        }
+    }
+
+    fun clearUndo() {
+        _uiState.update { it.copy(undoableDelete = null) }
+    }
+
+    /** Ends a repeating block here: this one and every later occurrence, and no regeneration. */
+    fun deleteSeriesFromHere(task: TaskBlockEntity) {
+        launchSafely {
+            repository.deleteSeriesFrom(task)
+            if (!task.isBacklog && task.dateString.isNotBlank()) {
+                repository.recalculateTravelBuffersForDate(task.dateString)
+            }
+            // Deliberately not undoable: this removes an unbounded number of rows across future
+            // dates, and an "undo" that silently regenerates dozens of blocks is not an undo.
+            showSnackbar("Stopped '${task.title}' repeating from here on.")
+        }
+    }
+
+    // --- Running late ---
+
+    fun setRunningLateOpen(open: Boolean) {
+        _uiState.update { it.copy(isRunningLateOpen = open) }
+    }
+
+    /**
+     * Pushes the rest of today back by [lateMinutes].
+     *
+     * Only ever today: a day you are not living cannot be running late, and offering it on a
+     * future date would just be a clumsy way of moving blocks.
+     */
+    fun pushDayBack(lateMinutes: Int) {
+        launchSafely {
+            _uiState.update { it.copy(isRunningLateOpen = false) }
+            val today = SampleDataProvider.getTodayDateString()
+            val outcome = repository.pushDayBack(
+                dateString = today,
+                lateMinutes = lateMinutes,
+                nowMinutes = SampleDataProvider.getNowMinutesOfDay()
+            )
+            if (outcome.changedAnything) repository.recalculateTravelBuffersForDate(today)
+            showSnackbar(outcome.describe())
         }
     }
 
@@ -1342,6 +1436,17 @@ class PlannerViewModel(
     /** Masks imported event titles on the schedule so private details aren't on show. */
     fun setPrivacyMaskingEnabled(enabled: Boolean) {
         launchSafely { repository.updateSettings { it.copy(privacyMaskingEnabled = enabled) } }
+    }
+
+    /**
+     * Turns location-aware departure alerts on or off.
+     *
+     * The permission prompt is the screen's job -- this only records the intent. With the setting
+     * on and the permission refused the feature is simply inert, and the reminder still fires on
+     * the clock, which is what it did before any of this existed.
+     */
+    fun setLocationAwareRemindersEnabled(enabled: Boolean) {
+        launchSafely { repository.updateSettings { it.copy(locationAwareRemindersEnabled = enabled) } }
     }
 
     // --- Export CSV & Encryption ---

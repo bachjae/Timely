@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.MoveDown
+import androidx.compose.material.icons.filled.RunningWithErrors
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.Button
@@ -350,6 +351,16 @@ fun TodayScreen(
                                     },
                                     leadingIcon = { Icon(Icons.Filled.NightsStay, contentDescription = null) },
                                     modifier = Modifier.testTag("btn_evening_wrapup")
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("I'm running late") },
+                                    enabled = uiState.selectedDate == uiState.todayDateString,
+                                    onClick = {
+                                        viewModel.setRunningLateOpen(true)
+                                        overflowOpen = false
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.RunningWithErrors, contentDescription = null) },
+                                    modifier = Modifier.testTag("btn_running_late")
                                 )
                                 DropdownMenuItem(
                                     text = {
@@ -768,6 +779,7 @@ fun TodayScreen(
                                             onMoveToBacklog = { viewModel.moveTaskToBacklog(task) },
                                             onEdit = { viewModel.openAddTaskDialog(task) },
                                             onDelete = { viewModel.deleteTask(task) },
+                                            onStopRepeating = { viewModel.deleteSeriesFromHere(task) },
                                             items = uiState.blockItems[task.id].orEmpty(),
                                             itemsExpanded = task.id in uiState.expandedBlockIds,
                                             onToggleItemsExpanded = { viewModel.toggleBlockExpanded(task.id) },
@@ -881,6 +893,7 @@ fun TodayScreen(
                             onMoveToBacklog = { viewModel.moveTaskToBacklog(task) },
                             onEdit = { viewModel.openAddTaskDialog(task) },
                             onDelete = { viewModel.deleteTask(task) },
+                            onStopRepeating = { viewModel.deleteSeriesFromHere(task) },
                             items = uiState.blockItems[task.id].orEmpty(),
                             itemsExpanded = task.id in uiState.expandedBlockIds,
                             onToggleItemsExpanded = { viewModel.toggleBlockExpanded(task.id) },

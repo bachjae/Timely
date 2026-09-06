@@ -55,7 +55,46 @@ object AppNotifications {
         message: String
     ) {
         val id = ID_REMINDER_BASE + (taskId % 1000).toInt() * REMINDER_VARIANTS + variant
-        post(context, CHANNEL_SCHEDULE, id, title, message, NotificationCompat.PRIORITY_HIGH)
+        post(
+            context = context,
+            channelId = CHANNEL_SCHEDULE,
+            notificationId = id,
+            title = title,
+            message = message,
+            priority = NotificationCompat.PRIORITY_HIGH,
+            // Both act on the block from the shade. Opening the app to tick something off is the
+            // round trip where the habit dies.
+            actions = listOf(
+                blockAction(context, id, taskId, BlockActionReceiver.ACTION_COMPLETE, "Done"),
+                blockAction(
+                    context, id, taskId, BlockActionReceiver.ACTION_SNOOZE,
+                    "Snooze ${BlockActionReceiver.SNOOZE_MINUTES}m"
+                )
+            )
+        )
+    }
+
+    /** One action button, addressed to [BlockActionReceiver]. */
+    private fun blockAction(
+        context: Context,
+        notificationId: Int,
+        taskId: Long,
+        action: String,
+        label: String
+    ): NotificationCompat.Action {
+        val intent = Intent(context, BlockActionReceiver::class.java).apply {
+            this.action = action
+            putExtra(BlockActionReceiver.EXTRA_TASK_ID, taskId)
+            putExtra(BlockActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+        }
+        val pending = PendingIntent.getBroadcast(
+            context,
+            // Distinct per action, or the second would reuse the first's extras.
+            notificationId * 8 + action.hashCode().and(7),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Action.Builder(0, label, pending).build()
     }
 
     /** How many distinct reminders one block can have outstanding. See [postScheduleReminder]. */
@@ -67,7 +106,8 @@ object AppNotifications {
         notificationId: Int,
         title: String,
         message: String,
-        priority: Int
+        priority: Int,
+        actions: List<NotificationCompat.Action> = emptyList()
     ) {
         if (!canPost(context)) return
         ensureChannels(context)
@@ -90,6 +130,7 @@ object AppNotifications {
             .setPriority(priority)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
+            .also { builder -> actions.forEach(builder::addAction) }
             .build()
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
