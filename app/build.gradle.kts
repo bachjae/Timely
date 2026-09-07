@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -15,6 +16,27 @@ plugins {
  */
 val repoDebugKeystore = rootProject.file("debug.keystore")
 
+/**
+ * A value from local.properties, or the environment on CI, or empty.
+ *
+ * Gradle loads gradle.properties on its own but not local.properties, which is the file the
+ * Android world keeps machine-specific settings in and the one .gitignore already covers. Reading
+ * it explicitly is the difference between the key reaching the app and silently not: an empty
+ * BuildConfig field compiles perfectly and produces a build where the feature is simply off.
+ */
+fun localSecret(propertyName: String, environmentName: String): String {
+  val file = rootProject.file("local.properties")
+  if (file.exists()) {
+    val properties = Properties()
+    file.inputStream().use { properties.load(it) }
+    val value = properties.getProperty(propertyName)
+    if (!value.isNullOrBlank()) return value
+  }
+  return System.getenv(environmentName).orEmpty()
+}
+
+
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -28,15 +50,10 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    // Supabase, read from local.properties (git-ignored) or the environment on CI. Absent on a
-    // fresh clone, which is deliberate: the shared-companion transport falls back to the on-device
-    // stub rather than failing to build.
-    val supabaseUrl: String = (project.findProperty("supabase.url") as String?)
-      ?: System.getenv("SUPABASE_URL").orEmpty()
-    val supabaseAnonKey: String = (project.findProperty("supabase.anonKey") as String?)
-      ?: System.getenv("SUPABASE_ANON_KEY").orEmpty()
-    buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
-    buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
+    // Supabase, for the shared-companion transport. Absent on a fresh clone, which is
+    // deliberate: the app falls back to the on-device stub rather than failing to build.
+    buildConfigField("String", "SUPABASE_URL", "\"${localSecret("supabase.url", "SUPABASE_URL")}\"")
+    buildConfigField("String", "SUPABASE_ANON_KEY", "\"${localSecret("supabase.anonKey", "SUPABASE_ANON_KEY")}\"")
   }
 
   signingConfigs {

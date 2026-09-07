@@ -42,7 +42,16 @@ jobs:
 
       # Debug-signed on purpose: a demo build anyone can sideload without us shipping a
       # release keystore. It is NOT for the Play Store.
+      #
+      # The Supabase values come from repository secrets. Absent -- on a fork, or before they are
+      # set -- the build still succeeds and the shared-companion transport falls back to the
+      # on-device stub, which says so plainly rather than failing at runtime. The publishable key
+      # is meant to ship inside a client; row-level security is what actually guards the data, so
+      # this is a secret for tidiness rather than for safety.
       - name: Build APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: ./gradlew --no-daemon assembleDebug
 
       - name: Name the artifact after the tag
