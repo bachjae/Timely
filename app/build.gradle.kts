@@ -23,8 +23,8 @@ android {
     applicationId = "com.aistudio.autoplan.kpqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 10
-    versionName = "0.7.0-demo"
+    versionCode = 11
+    versionName = "0.8.0-demo"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -106,6 +106,10 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  // The rules both apps obey. See :shared -- everything in there is platform-free by
+  // construction, which is what lets the iOS app compute a shared companion's mood the same way
+  // rather than approximately the same way.
+  implementation(project(":shared"))
   // play-services-basement drags in androidx.fragment 1.1.0, which predates the Activity Result
   // API. registerForActivityResult -- used for the notification and calendar permission prompts --
   // is not safe against that version, and lint fails the build on it. This raises the transitive

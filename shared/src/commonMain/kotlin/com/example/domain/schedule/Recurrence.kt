@@ -1,9 +1,7 @@
 package com.example.domain.schedule
 
 import com.example.data.local.TaskBlockEntity
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
+import com.example.domain.time.CalendarDate
 
 /**
  * Blocks that happen again.
@@ -36,7 +34,7 @@ object Recurrence {
 
     val OFFERED = listOf(DAILY, WEEKDAYS, WEEKLY, FORTNIGHTLY, MONTHLY)
 
-    fun label(rule: String): String = when (rule.trim().uppercase(Locale.US)) {
+    fun label(rule: String): String = when (rule.trim().uppercase()) {
         DAILY -> "Every day"
         WEEKDAYS -> "Weekdays"
         WEEKLY -> "Every week"
@@ -45,7 +43,6 @@ object Recurrence {
         else -> "Does not repeat"
     }
 
-    private val FORMAT = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
     /**
      * The dates a series falls on, between [fromDate] and [toDate] inclusive.
@@ -60,45 +57,37 @@ object Recurrence {
         toDate: String,
         exceptions: Set<String> = emptySet()
     ): List<String> {
-        val normalised = rule.trim().uppercase(Locale.US)
+        val normalised = rule.trim().uppercase()
         if (normalised !in OFFERED) return emptyList()
 
-        val seed = calendarAt(seedDate) ?: return emptyList()
-        val end = calendarAt(toDate) ?: return emptyList()
-        val dates = mutableListOf<String>()
+        if (!CalendarDate.isValid(seedDate) || !CalendarDate.isValid(toDate)) return emptyList()
 
-        val cursor = calendarAt(seedDate) ?: return emptyList()
+        val dates = mutableListOf<String>()
+        var cursor = seedDate
         var guard = 0
-        while (!cursor.after(end) && guard < HORIZON_DAYS * 2 + 400) {
+        while (cursor <= toDate && guard < HORIZON_DAYS * 2 + 400) {
             guard++
-            val dateString = FORMAT.format(cursor.time)
-            if (dateString >= fromDate && dateString !in exceptions && matches(normalised, seed, cursor)) {
-                dates += dateString
+            if (cursor >= fromDate && cursor !in exceptions && matches(normalised, seedDate, cursor)) {
+                dates += cursor
             }
-            cursor.add(Calendar.DAY_OF_YEAR, 1)
+            cursor = CalendarDate.offset(cursor, 1)
         }
         return dates
     }
 
-    private fun matches(rule: String, seed: Calendar, day: Calendar): Boolean = when (rule) {
+    private fun matches(rule: String, seedDate: String, day: String): Boolean = when (rule) {
         DAILY -> true
-        WEEKDAYS -> day.get(Calendar.DAY_OF_WEEK) !in setOf(Calendar.SATURDAY, Calendar.SUNDAY)
-        WEEKLY -> day.get(Calendar.DAY_OF_WEEK) == seed.get(Calendar.DAY_OF_WEEK)
+        WEEKDAYS -> !CalendarDate.isWeekend(day)
+        WEEKLY -> CalendarDate.dayOfWeek(day) == CalendarDate.dayOfWeek(seedDate)
         FORTNIGHTLY ->
-            day.get(Calendar.DAY_OF_WEEK) == seed.get(Calendar.DAY_OF_WEEK) &&
-                (daysBetween(seed, day) / 7) % 2 == 0L
+            CalendarDate.dayOfWeek(day) == CalendarDate.dayOfWeek(seedDate) &&
+                (CalendarDate.daysBetween(seedDate, day) / 7) % 2 == 0
         // Falls back to the last day of a short month rather than skipping it: someone who pays
         // rent on the 31st still pays it in February.
-        MONTHLY -> {
-            val wanted = seed.get(Calendar.DAY_OF_MONTH)
-            val lastOfMonth = day.getActualMaximum(Calendar.DAY_OF_MONTH)
-            day.get(Calendar.DAY_OF_MONTH) == minOf(wanted, lastOfMonth)
-        }
+        MONTHLY -> CalendarDate.dayOfMonth(day) ==
+            minOf(CalendarDate.dayOfMonth(seedDate), CalendarDate.lastDayOfMonth(day))
         else -> false
     }
-
-    private fun daysBetween(from: Calendar, to: Calendar): Long =
-        ((to.timeInMillis - from.timeInMillis) / (1000L * 60 * 60 * 24))
 
     /**
      * The occurrences that are missing and should be written.
@@ -157,20 +146,5 @@ object Recurrence {
     fun isPartOfSeries(block: TaskBlockEntity): Boolean =
         block.recurrenceRule.isNotBlank() || block.recurrenceParentId != 0L
 
-    private fun calendarAt(dateString: String): Calendar? {
-        val parsed = runCatching { FORMAT.parse(dateString) }.getOrNull() ?: return null
-        return Calendar.getInstance().apply {
-            time = parsed
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-    }
-
-    fun dateOffset(dateString: String, days: Int): String {
-        val cursor = calendarAt(dateString) ?: return dateString
-        cursor.add(Calendar.DAY_OF_YEAR, days)
-        return FORMAT.format(cursor.time)
-    }
+    fun dateOffset(dateString: String, days: Int): String = CalendarDate.offset(dateString, days)
 }

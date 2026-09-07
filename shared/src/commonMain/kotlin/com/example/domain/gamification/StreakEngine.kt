@@ -1,9 +1,7 @@
 package com.example.domain.gamification
 
 import com.example.data.local.MascotProfileEntity
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
+import com.example.domain.time.CalendarDate
 
 /**
  * How a streak advances, survives a bad day, or ends.
@@ -113,15 +111,7 @@ object StreakEngine {
     }
 
     /** True when [later] is the calendar day immediately after [earlier]. */
-    fun isDayAfter(earlier: String, later: String): Boolean {
-        val earlierDate = runCatching { FORMAT.parse(earlier) }.getOrNull() ?: return false
-        val laterDate = runCatching { FORMAT.parse(later) }.getOrNull() ?: return false
-        val cursor = Calendar.getInstance().apply {
-            time = earlierDate
-            add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return FORMAT.format(cursor.time) == FORMAT.format(laterDate)
-    }
+    fun isDayAfter(earlier: String, later: String): Boolean = CalendarDate.isDayAfter(earlier, later)
 
     /** Something to say about where the streak stands. */
     fun describe(profile: MascotProfileEntity): String = when {
@@ -132,5 +122,4 @@ object StreakEngine {
         else -> "${profile.currentStreakDays} days — no freeze banked, so today counts."
     }
 
-    private val FORMAT = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 }

@@ -2,9 +2,7 @@ package com.example.domain.engine
 
 import com.example.data.local.HabitEntity
 import com.example.data.local.TaskBlockEntity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.domain.time.CalendarDate
 
 object CsvExportManager {
 
@@ -14,7 +12,7 @@ object CsvExportManager {
     ): String {
         val sb = StringBuilder()
         sb.append("=== TIMELY PRODUCTIVITY & TIME AUDIT LOG ===\n")
-        sb.append("Generated on: ").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())).append("\n\n")
+        sb.append("Generated on: ").append(CalendarDate.today()).append("\n\n")
 
         sb.append("--- SCHEDULED TIME BLOCKS & TASKS (WITH COMMUTE ALLOCATION) ---\n")
         sb.append("ID,Title,Category,Date,Start Time,Duration (Min),Location,Origin,Travel Time (Min),Travel Mode,Departure Time,Actual Logged (Min),Status,Energy Level,Source,Pinned,Defensive Locked\n")
@@ -22,9 +20,9 @@ object CsvExportManager {
         for (task in tasks) {
             val startHours = task.startTimeMinutes / 60
             val startMins = task.startTimeMinutes % 60
-            val formattedTime = String.format(Locale.getDefault(), "%02d:%02d", startHours, startMins)
+            val formattedTime = pad(startHours) + ":" + pad(startMins)
             val departureMins = (task.startTimeMinutes - task.travelTimeMinutes).coerceAtLeast(0)
-            val departureFormatted = String.format(Locale.getDefault(), "%02d:%02d", departureMins / 60, departureMins % 60)
+            val departureFormatted = pad(departureMins / 60) + ":" + pad(departureMins % 60)
             val status = if (task.isCompleted) "Completed" else if (task.isBacklog) "Backlog" else "Scheduled"
             
             sb.append("${task.id},")
@@ -87,4 +85,7 @@ object CsvExportManager {
 
     /** Leading characters a spreadsheet treats as the start of a formula. */
     private val FORMULA_TRIGGERS = setOf('=', '+', '-', '@', '\t')
+
+    /** Two-digit minutes and hours, since there is no shared string formatter. */
+    private fun pad(value: Int): String = value.toString().padStart(2, '0')
 }

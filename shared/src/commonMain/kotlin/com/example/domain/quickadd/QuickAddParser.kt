@@ -1,9 +1,8 @@
 package com.example.domain.quickadd
 
 import com.example.domain.engine.ActivityMatcher
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
+import com.example.domain.time.CalendarDate
+import kotlinx.datetime.DayOfWeek
 
 /**
  * Turns one typed line into a block.
@@ -40,17 +39,16 @@ object QuickAddParser {
         val isUsable: Boolean get() = title.isNotBlank()
     }
 
-    private val DAY_FORMAT = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
     private val WEEKDAYS = mapOf(
-        "monday" to Calendar.MONDAY, "mon" to Calendar.MONDAY,
-        "tuesday" to Calendar.TUESDAY, "tue" to Calendar.TUESDAY, "tues" to Calendar.TUESDAY,
-        "wednesday" to Calendar.WEDNESDAY, "wed" to Calendar.WEDNESDAY,
-        "thursday" to Calendar.THURSDAY, "thu" to Calendar.THURSDAY, "thur" to Calendar.THURSDAY,
-        "thurs" to Calendar.THURSDAY,
-        "friday" to Calendar.FRIDAY, "fri" to Calendar.FRIDAY,
-        "saturday" to Calendar.SATURDAY, "sat" to Calendar.SATURDAY,
-        "sunday" to Calendar.SUNDAY, "sun" to Calendar.SUNDAY
+        "monday" to DayOfWeek.MONDAY, "mon" to DayOfWeek.MONDAY,
+        "tuesday" to DayOfWeek.TUESDAY, "tue" to DayOfWeek.TUESDAY, "tues" to DayOfWeek.TUESDAY,
+        "wednesday" to DayOfWeek.WEDNESDAY, "wed" to DayOfWeek.WEDNESDAY,
+        "thursday" to DayOfWeek.THURSDAY, "thu" to DayOfWeek.THURSDAY, "thur" to DayOfWeek.THURSDAY,
+        "thurs" to DayOfWeek.THURSDAY,
+        "friday" to DayOfWeek.FRIDAY, "fri" to DayOfWeek.FRIDAY,
+        "saturday" to DayOfWeek.SATURDAY, "sat" to DayOfWeek.SATURDAY,
+        "sunday" to DayOfWeek.SUNDAY, "sun" to DayOfWeek.SUNDAY
     )
 
     /** Words that carry a time of day but no clock reading. */
@@ -92,7 +90,7 @@ object QuickAddParser {
         var index = 0
         while (index < tokens.size) {
             val raw = tokens[index]
-            val token = raw.lowercase(Locale.US).trim(',', '.', ';')
+            val token = raw.lowercase().trim(',', '.', ';')
 
             val range = RANGE.matchEntire(token)
             if (range != null && start == null) {
@@ -255,23 +253,9 @@ object QuickAddParser {
      * "gym monday" typed on a Monday means today, not a week away — the alternative is silently
      * scheduling something seven days out.
      */
-    private fun nextWeekday(todayDateString: String, weekday: Int): String? {
-        val cursor = calendarAt(todayDateString) ?: return null
-        repeat(8) {
-            if (cursor.get(Calendar.DAY_OF_WEEK) == weekday) return DAY_FORMAT.format(cursor.time)
-            cursor.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        return null
-    }
+    private fun nextWeekday(todayDateString: String, weekday: DayOfWeek): String? =
+        CalendarDate.nextWeekday(todayDateString, weekday)
 
-    private fun addDays(dateString: String, days: Int): String? {
-        val cursor = calendarAt(dateString) ?: return null
-        cursor.add(Calendar.DAY_OF_YEAR, days)
-        return DAY_FORMAT.format(cursor.time)
-    }
-
-    private fun calendarAt(dateString: String): Calendar? {
-        val parsed = runCatching { DAY_FORMAT.parse(dateString) }.getOrNull() ?: return null
-        return Calendar.getInstance().apply { time = parsed }
-    }
+    private fun addDays(dateString: String, days: Int): String? =
+        CalendarDate.offset(dateString, days).takeIf { CalendarDate.isValid(dateString) }
 }

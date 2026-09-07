@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "Timely"
 
 include(":app")
+include(":shared")

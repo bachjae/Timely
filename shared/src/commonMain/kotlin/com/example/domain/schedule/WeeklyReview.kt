@@ -1,9 +1,7 @@
 package com.example.domain.schedule
 
 import com.example.data.local.TaskBlockEntity
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
+import com.example.domain.time.CalendarDate
 import kotlin.math.roundToInt
 
 /**
@@ -91,8 +89,6 @@ object WeeklyReview {
         }
     }
 
-    private val DAY_FORMAT = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    private val LABEL_FORMAT = SimpleDateFormat("EEE d", Locale.getDefault())
 
     /**
      * Reviews the seven days ending on [endDateString] inclusive.
@@ -151,7 +147,7 @@ object WeeklyReview {
      */
     private fun findSlips(window: List<TaskBlockEntity>): List<Slip> = window
         .filter { !it.genuinelyDone }
-        .groupBy { it.title.trim().lowercase(Locale.getDefault()) }
+        .groupBy { it.title.trim().lowercase() }
         .filter { (title, occurrences) ->
             title.isNotBlank() && occurrences.map { it.dateString }.distinct().size >= REPEAT_SLIP_THRESHOLD
         }
@@ -166,18 +162,8 @@ object WeeklyReview {
     /** Done because the user said so — not because the day ended. */
     private val TaskBlockEntity.genuinelyDone: Boolean get() = isCompleted && !wasAutoSettled
 
-    private fun datesEndingAt(endDateString: String, days: Int): List<String> {
-        val parsed = runCatching { DAY_FORMAT.parse(endDateString) }.getOrNull()
-            ?: return listOf(endDateString)
-        val cursor = Calendar.getInstance().apply {
-            time = parsed
-            add(Calendar.DAY_OF_YEAR, -(days - 1))
-        }
-        return (0 until days).map {
-            DAY_FORMAT.format(cursor.time).also { _ -> cursor.add(Calendar.DAY_OF_YEAR, 1) }
-        }
-    }
+    private fun datesEndingAt(endDateString: String, days: Int): List<String> =
+        CalendarDate.window(endDateString, days)
 
-    private fun labelFor(dateString: String): String =
-        runCatching { LABEL_FORMAT.format(DAY_FORMAT.parse(dateString)!!) }.getOrDefault(dateString)
+    private fun labelFor(dateString: String): String = CalendarDate.shortDayAndNumber(dateString)
 }

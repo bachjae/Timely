@@ -1,9 +1,8 @@
 package com.example.domain.schedule
 
 import com.example.data.local.AppSettingsEntity
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
+import com.example.domain.time.CalendarDate
+import kotlinx.datetime.DayOfWeek
 
 /**
  * The working window for a given weekday.
@@ -119,25 +118,19 @@ object WeeklyHours {
     }
 
     /** The three-letter key for a `yyyy-MM-dd` date, or null if it cannot be parsed. */
-    fun dayKeyFor(dateString: String): String? {
-        val date = runCatching { DATE_FORMAT.parse(dateString) }.getOrNull() ?: return null
-        val calendar = Calendar.getInstance().apply { time = date }
-        return when (calendar.get(Calendar.DAY_OF_WEEK)) {
-            Calendar.MONDAY -> "MON"
-            Calendar.TUESDAY -> "TUE"
-            Calendar.WEDNESDAY -> "WED"
-            Calendar.THURSDAY -> "THU"
-            Calendar.FRIDAY -> "FRI"
-            Calendar.SATURDAY -> "SAT"
-            Calendar.SUNDAY -> "SUN"
-            else -> null
-        }
+    fun dayKeyFor(dateString: String): String? = when (CalendarDate.dayOfWeek(dateString)) {
+        DayOfWeek.MONDAY -> "MON"
+        DayOfWeek.TUESDAY -> "TUE"
+        DayOfWeek.WEDNESDAY -> "WED"
+        DayOfWeek.THURSDAY -> "THU"
+        DayOfWeek.FRIDAY -> "FRI"
+        DayOfWeek.SATURDAY -> "SAT"
+        DayOfWeek.SUNDAY -> "SUN"
+        // Includes null, for a date string that is not one. An expect enum cannot be proved
+        // exhaustive from common code.
+        else -> null
     }
 
-    /**
-     * The window that applies on a given date. An unparseable date falls back to the app-wide
-     * window rather than refusing to schedule.
-     */
     fun forDate(dateString: String, settings: AppSettingsEntity): DayHours {
         val key = dayKeyFor(dateString)
             ?: return DayHours.Working(settings.dayStartMinutes, settings.dayEndMinutes)
@@ -175,5 +168,4 @@ object WeeklyHours {
         }
     }
 
-    private val DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 }

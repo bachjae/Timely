@@ -832,8 +832,12 @@ fun TodayScreen(
                                     ) {
                                         Text(text = modeEmoji, fontSize = 16.sp)
                                         Column {
-                                            val distanceLabel = if (task.distanceKm != null && task.distanceKm > 0.0) {
-                                                " • ${TravelTimeManager.formatDistance(task.distanceKm)}"
+                                            // Bound to a local: the entity now lives in :shared,
+                                            // and Kotlin will not smart-cast a public property
+                                            // declared in another module.
+                                            val km = task.distanceKm
+                                            val distanceLabel = if (km != null && km > 0.0) {
+                                                " • ${TravelTimeManager.formatDistance(km)}"
                                             } else ""
                                             Text(
                                                 text = "${task.travelTimeMinutes}m travel$distanceLabel",
