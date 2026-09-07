@@ -87,13 +87,24 @@ final class SqliteDatabase {
             isDone INTEGER NOT NULL DEFAULT 0,
             orderIndex INTEGER NOT NULL DEFAULT 0,
             durationMinutes INTEGER NOT NULL DEFAULT 0,
+            startTimeMinutes INTEGER NOT NULL DEFAULT -1,
+            hasFixedTime INTEGER NOT NULL DEFAULT 0,
             location TEXT NOT NULL DEFAULT '',
             travelTimeMinutes INTEGER NOT NULL DEFAULT 0,
+            travelMode TEXT NOT NULL DEFAULT 'DRIVING',
             latitude REAL,
             longitude REAL,
             formattedAddress TEXT
         );
         """)
+
+        // Items became real tasks after the first builds shipped, so an install made before that
+        // has the table without these columns. Added rather than recreated: dropping the table
+        // would take the user's items with it, and `CREATE TABLE IF NOT EXISTS` above is a no-op
+        // on an existing one.
+        addColumn(table: "block_items", definition: "startTimeMinutes INTEGER NOT NULL DEFAULT -1")
+        addColumn(table: "block_items", definition: "hasFixedTime INTEGER NOT NULL DEFAULT 0")
+        addColumn(table: "block_items", definition: "travelMode TEXT NOT NULL DEFAULT 'DRIVING'")
 
         exec("""
         CREATE TABLE IF NOT EXISTS mascot_profile (
@@ -242,6 +253,18 @@ final class SqliteDatabase {
         exec("CREATE INDEX IF NOT EXISTS idx_items_parent ON block_items(parentTaskId);")
     }
 
+    /// Adds a column that a newer version of the app needs, leaving an up-to-date table alone.
+    ///
+    /// SQLite has no `ADD COLUMN IF NOT EXISTS`, and the failure when the column is already there
+    /// is the expected case on every launch after the first, so it is checked for rather than
+    /// attempted blind.
+    private func addColumn(table: String, definition: String) {
+        guard let name = definition.split(separator: " ").first.map(String.init) else { return }
+        let existing = query("PRAGMA table_info(\(table));") { $0.text("name") }
+        guard !existing.contains(name) else { return }
+        exec("ALTER TABLE \(table) ADD COLUMN \(definition);")
+    }
+
     // MARK: - Tasks
 
     func readTasks() -> [TaskBlockEntity] {
@@ -368,8 +391,11 @@ final class SqliteDatabase {
                 isDone: row.bool("isDone"),
                 orderIndex: row.int32("orderIndex"),
                 durationMinutes: row.int32("durationMinutes"),
+                startTimeMinutes: row.int32("startTimeMinutes"),
+                hasFixedTime: row.bool("hasFixedTime"),
                 location: row.text("location"),
                 travelTimeMinutes: row.int32("travelTimeMinutes"),
+                travelMode: row.text("travelMode"),
                 latitude: row.optionalDouble("latitude").map(KotlinDouble.init),
                 longitude: row.optionalDouble("longitude").map(KotlinDouble.init),
                 formattedAddress: row.optionalText("formattedAddress")
@@ -393,8 +419,9 @@ final class SqliteDatabase {
             let sql = """
             INSERT OR REPLACE INTO block_items
                 (\(item.id > 0 ? "id, " : "")parentTaskId, title, isDone, orderIndex,
-                 durationMinutes, location, travelTimeMinutes, latitude, longitude, formattedAddress)
-            VALUES (\(item.id > 0 ? "?, " : "")?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                 durationMinutes, startTimeMinutes, hasFixedTime, location, travelTimeMinutes,
+                 travelMode, latitude, longitude, formattedAddress)
+            VALUES (\(item.id > 0 ? "?, " : "")?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
             var statement: OpaquePointer?
             guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { continue }
@@ -405,8 +432,11 @@ final class SqliteDatabase {
             bind(statement, &index, item.isDone)
             bind(statement, &index, Int32(position))
             bind(statement, &index, item.durationMinutes)
+            bind(statement, &index, item.startTimeMinutes)
+            bind(statement, &index, item.hasFixedTime)
             bind(statement, &index, item.location)
             bind(statement, &index, item.travelTimeMinutes)
+            bind(statement, &index, item.travelMode)
             bind(statement, &index, item.latitude?.doubleValue)
             bind(statement, &index, item.longitude?.doubleValue)
             bind(statement, &index, item.formattedAddress)

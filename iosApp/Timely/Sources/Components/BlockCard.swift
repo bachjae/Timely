@@ -88,7 +88,10 @@ struct BlockCard: View {
                             .foregroundStyle(.orange)
                     }
 
-                    ForEach(items.sorted { $0.orderIndex < $1.orderIndex }, id: \.id) { item in
+                    // Shown in the order they will actually happen, not the order they were
+                    // typed: a task pinned to 2:15 sits where 2:15 falls, and the flexible ones
+                    // read in the sequence the block will run them.
+                    ForEach(runningOrder, id: \.id) { item in
                         Button {
                             onToggleItem(item, !item.isDone)
                         } label: {
@@ -101,6 +104,19 @@ struct BlockCard: View {
                                     .strikethrough(item.isDone)
                                     .foregroundStyle(item.isDone ? .secondary : .primary)
                                 Spacer(minLength: 4)
+                                // A pinned time is a commitment, a flowed one is a consequence.
+                                // Drawn differently so a glance tells you which of the two it is.
+                                if let clock = clock(for: item) {
+                                    Text(clock)
+                                        .font(.caption2.weight(
+                                            item.hasFixedTime && item.startTimeMinutes >= 0 ? .bold : .regular
+                                        ))
+                                        .foregroundStyle(
+                                            item.hasFixedTime && item.startTimeMinutes >= 0
+                                                ? Color.primary
+                                                : Color.secondary
+                                        )
+                                }
                                 if let detail = detail(for: item) {
                                     Text(detail)
                                         .font(.caption2)
@@ -123,15 +139,30 @@ struct BlockCard: View {
         return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
     }
 
-    /// When the item falls, and what it cost to get there. Only shown for timed items — an untimed
-    /// reminder has no minute to report and inventing one would be a lie about the plan.
-    private func detail(for item: BlockItemEntity) -> String? {
+    /// The items in the order the block will run them, untimed reminders last.
+    private var runningOrder: [BlockItemEntity] {
+        guard let itinerary else { return items.sorted { $0.orderIndex < $1.orderIndex } }
+        return itinerary.placements.map(\.item) + itinerary.untimed
+    }
+
+    /// The minute a timed item falls on. Nothing for an untimed reminder — it has no minute to
+    /// report, and inventing one would be a lie about the plan.
+    private func clock(for item: BlockItemEntity) -> String? {
         guard let placement = itinerary?.placements.first(where: { $0.item.id == item.id }) else {
-            return item.location.isEmpty ? nil : item.location
+            return nil
         }
-        var parts = [CalendarDate.shared.formatClock(minutesOfDay: placement.startMinutes)]
-        if placement.travelBeforeMinutes > 0 { parts.append("+\(placement.travelBeforeMinutes)m") }
+        return CalendarDate.shared.formatClock(minutesOfDay: placement.startMinutes)
+    }
+
+    /// What it cost to get there, and where "there" is.
+    private func detail(for item: BlockItemEntity) -> String? {
+        let placement = itinerary?.placements.first { $0.item.id == item.id }
+        var parts: [String] = []
+        if let travel = placement?.travelBeforeMinutes, travel > 0 { parts.append("+\(travel)m") }
         if !item.location.isEmpty { parts.append(item.location) }
-        return parts.joined(separator: " · ")
+        if let placement, placement.item.durationMinutes > 0 {
+            parts.append("\(placement.item.durationMinutes)m")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

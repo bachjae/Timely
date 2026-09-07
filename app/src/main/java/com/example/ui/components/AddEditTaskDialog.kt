@@ -515,8 +515,15 @@ fun AddEditTaskDialog(
                         BlockItemsSection(
                             items = items,
                             savedPlaces = savedPlaces,
+                            blockStartMinutes = startMinutes,
                             blockMinutes = durationMinutes,
-                            startingAt = location.ifBlank { inferredOrigin }
+                            startingAt = location.ifBlank { inferredOrigin },
+                            onResizeBlock = {
+                                durationMinutes = it
+                                // The user chose this length by accepting it, so the category
+                                // default must stop overwriting it a moment later.
+                                durationChosen = true
+                            }
                         )
                     }
 
@@ -1451,33 +1458,52 @@ private fun StepButton(label: String, testTag: String, onClick: () -> Unit) {
     }
 }
 
+
 /**
- * The things that happen inside this block.
+ * The tasks that happen inside this block.
  *
  * The case this exists for: a nine-to-five "Work" block that contains the day's actual work, two
  * of which are at the bank and the post office. Recording those as top-level blocks was the only
  * option before, and it broke both the schedule (a day of eight ten-minute fragments) and the
- * counting (each fragment worth as much as a real block). These are items — they never reach the
- * hour grid and never earn anything. Only the block does.
+ * counting (each fragment worth as much as a real block).
  *
- * An item may still have a place and a length, because that is the whole point of the errand case:
- * the app can then say whether the block is actually long enough for what is in it, travel
- * included.
+ * These are real tasks, not a checklist. Each carries its own length, optionally its own start
+ * time, and its own journey — because the errand case demands all three: the dentist inside an
+ * "Errands" afternoon is at 2:15 whatever else happens, and the twenty minutes to get there come
+ * out of the same afternoon. Travel inside a block is time out of that block, so it is counted in
+ * the block's own accounting and the block can be resized in one tap to hold what is in it.
+ *
+ * What items still do not do: reach the hour grid, or earn anything. Only the block does.
  */
 @Composable
 private fun BlockItemsSection(
     items: SnapshotStateList<BlockItemEntity>,
     savedPlaces: List<SavedPlaceEntity>,
+    /** When the block itself starts, so an item's own clock has something to sit on. */
+    blockStartMinutes: Int,
     blockMinutes: Int,
     /** Where the user is when the block starts, so the first journey inside it is counted once. */
-    startingAt: String
+    startingAt: String,
+    /** One tap to make the block long enough for what is in it, travel included. */
+    onResizeBlock: (Int) -> Unit
 ) {
     var expandedItemId by remember { mutableStateOf<Long?>(null) }
     var nextTempId by remember { mutableLongStateOf(-1L) }
 
-    // Through the engine, not a plain sum: two items in the same place have no journey between
-    // them, and counting one for each would report a block as too short when it is not.
-    val timedMinutes = BlockItinerary.requiredMinutes(items.toList(), startingAt)
+    // A stand-in for the block being edited. The layout engine only reads its start, length and
+    // origin, and using the real draft values means what the editor shows is what the card will.
+    val draftParent = TaskBlockEntity(
+        title = "",
+        dateString = "",
+        startTimeMinutes = blockStartMinutes,
+        durationMinutes = blockMinutes,
+        location = startingAt
+    )
+    val laidOut = remember(items.toList(), blockStartMinutes, blockMinutes, startingAt) {
+        BlockItinerary.layOut(draftParent, items.toList(), startingAt)
+    }
+    val placedById = laidOut.placements.associateBy { it.item.id }
+    val usedMinutes = BlockItinerary.requiredMinutes(items.toList(), startingAt)
 
     Column(modifier = Modifier.padding(vertical = 6.dp)) {
         Row(
@@ -1501,14 +1527,44 @@ private fun BlockItemsSection(
                 )
                 Text(
                     text = when {
-                        items.isEmpty() -> "Things to do during it — they don't get their own slot"
-                        timedMinutes == 0 -> "${items.size} item${if (items.size == 1) "" else "s"}, none timed"
-                        timedMinutes > blockMinutes ->
-                            "${formatDuration(timedMinutes)} of items — ${formatDuration(timedMinutes - blockMinutes)} more than the block holds"
-                        else -> "${formatDuration(timedMinutes)} of ${formatDuration(blockMinutes)} used"
+                        items.isEmpty() -> "Tasks to do during it — they don't get their own slot"
+                        usedMinutes == 0 -> "${items.size} task${if (items.size == 1) "" else "s"}, none timed"
+                        !laidOut.fits ->
+                            "${formatDuration(usedMinutes)} of tasks — ${formatDuration(laidOut.overflowMinutes)} more than the block holds"
+                        laidOut.travelMinutes > 0 ->
+                            "${formatDuration(usedMinutes)} of ${formatDuration(blockMinutes)} used · ${laidOut.travelMinutes}m of it travel"
+                        else -> "${formatDuration(usedMinutes)} of ${formatDuration(blockMinutes)} used"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (timedMinutes > blockMinutes) Color(0xFFB45309) else Slate500
+                    color = if (!laidOut.fits) Color(0xFFB45309) else Slate500,
+                    modifier = Modifier.testTag("text_items_summary")
+                )
+            }
+        }
+
+        // Offered, never done automatically. Stretching a block on the user's behalf moves
+        // everything after it, and that is their decision to make, not the app's.
+        if (!laidOut.fits) {
+            val fitted = BlockItinerary.fittedDuration(draftParent, items.toList())
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onResizeBlock(fitted) }
+                    .padding(start = 60.dp, end = 20.dp, top = 2.dp, bottom = 8.dp)
+                    .testTag("btn_fit_block"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Filled.Schedule,
+                    contentDescription = null,
+                    tint = AccentIndigo,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Make the block ${formatDuration(fitted)} so it all fits",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = AccentIndigo
                 )
             }
         }
@@ -1518,6 +1574,12 @@ private fun BlockItemsSection(
                 item = item,
                 expanded = expandedItemId == item.id,
                 savedPlaces = savedPlaces,
+                blockStartMinutes = blockStartMinutes,
+                // Where the user is just before this task: whoever last named a place ahead of it,
+                // and the block's own origin when nobody did.
+                leavingFrom = items.take(index)
+                    .lastOrNull { it.location.isNotBlank() }?.location ?: startingAt,
+                plannedStartMinutes = placedById[item.id]?.startMinutes,
                 onToggleExpanded = { expandedItemId = if (expandedItemId == item.id) null else item.id },
                 onChange = { items[index] = it },
                 onRemove = {
@@ -1533,7 +1595,12 @@ private fun BlockItemsSection(
                 .clickable {
                     // Negative ids for rows that have never been saved. Room's autoGenerate takes
                     // over on insert; using 0 for all of them would make them collide as keys.
-                    val fresh = BlockItemEntity(id = nextTempId, parentTaskId = 0L, title = "")
+                    val fresh = BlockItemEntity(
+                        id = nextTempId,
+                        parentTaskId = 0L,
+                        title = "",
+                        orderIndex = items.size
+                    )
                     nextTempId -= 1
                     items.add(fresh)
                     expandedItemId = fresh.id
@@ -1545,7 +1612,7 @@ private fun BlockItemsSection(
             Icon(Icons.Filled.Add, contentDescription = null, tint = AccentIndigo, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Add something inside",
+                text = "Add a task inside",
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = AccentIndigo
             )
@@ -1553,15 +1620,86 @@ private fun BlockItemsSection(
     }
 }
 
+/**
+ * One task inside a block: its name, its length, when it starts and how far away it is.
+ *
+ * Collapsed, it is a line with a tick box. Opened, it has everything a block has except a date —
+ * because it is the same kind of thing, just held inside something else.
+ */
 @Composable
 private fun BlockItemRow(
     item: BlockItemEntity,
     expanded: Boolean,
     savedPlaces: List<SavedPlaceEntity>,
+    blockStartMinutes: Int,
+    leavingFrom: String,
+    /** Where the layout engine put it, shown so the running order is visible while editing. */
+    plannedStartMinutes: Int?,
     onToggleExpanded: () -> Unit,
     onChange: (BlockItemEntity) -> Unit,
     onRemove: () -> Unit
 ) {
+    var showTimePicker by remember { mutableStateOf(false) }
+    var suggestions by remember { mutableStateOf<List<PlaceSuggestion>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchFailure by remember { mutableStateOf<PlaceSearchService.Failure?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var travelState by remember { mutableStateOf<TravelEstimate?>(null) }
+    var isResolvingTravel by remember { mutableStateOf(false) }
+
+    // The same rule the block follows: candidates are shown and the user picks. Nothing is
+    // resolved from raw text, so an item cannot quietly acquire coordinates on another continent.
+    LaunchedEffect(searching, item.location) {
+        val query = item.location
+        if (!searching || query.isBlank() ||
+            savedPlaces.any { it.label.equals(query.trim(), ignoreCase = true) }
+        ) {
+            suggestions = emptyList()
+            searchFailure = null
+            return@LaunchedEffect
+        }
+        delay(ADDRESS_SEARCH_DEBOUNCE_MILLIS)
+        isSearching = true
+        val outcome = PlaceSearchService.searchDetailed(query)
+        isSearching = false
+        suggestions = outcome.suggestions
+        searchFailure = outcome.failure
+    }
+
+    // Measured, never invented. An item's journey is routed from wherever the previous one left
+    // the user, which is the number that actually belongs in the block's accounting.
+    LaunchedEffect(item.location, leavingFrom, item.travelMode, savedPlaces) {
+        val destination = item.location.trim()
+        val origin = leavingFrom.trim()
+        if (destination.isBlank() || origin.isBlank() || destination.equals(origin, ignoreCase = true)) {
+            travelState = null
+            isResolvingTravel = false
+            return@LaunchedEffect
+        }
+        isResolvingTravel = true
+        val estimate = TravelTimeManager.estimateRoute(
+            origin = savedPlaces.addressFor(origin),
+            destination = savedPlaces.addressFor(destination),
+            mode = item.travelMode,
+            originPoint = savedPlaces.pointFor(origin),
+            destinationPoint = item.latitude?.let { lat ->
+                item.longitude?.let { lon -> TravelTimeManager.GeoPoint(lat, lon, destination) }
+            } ?: savedPlaces.pointFor(destination)
+        )
+        travelState = estimate
+        isResolvingTravel = false
+        if (estimate is TravelEstimate.Routed && !estimate.needsConfirmation) {
+            onChange(
+                item.copy(
+                    travelTimeMinutes = estimate.durationMinutes,
+                    latitude = estimate.destinationLatitude,
+                    longitude = estimate.destinationLongitude,
+                    formattedAddress = estimate.destinationAddress
+                )
+            )
+        }
+    }
+
     Column(modifier = Modifier.padding(start = 60.dp, end = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1617,9 +1755,16 @@ private fun BlockItemRow(
             }
         }
 
-        // The summary line when collapsed: whatever was set, nothing when nothing was.
+        // The summary line when collapsed. A pinned task says its own time; a flowing one says
+        // where the block's running order lands it, so the list reads like a plan either way.
         if (!expanded) {
+            val clock = when {
+                item.hasFixedTime && item.startTimeMinutes >= 0 -> formatClockTime(item.startTimeMinutes)
+                plannedStartMinutes != null && item.durationMinutes > 0 -> "~${formatClockTime(plannedStartMinutes)}"
+                else -> null
+            }
             val summary = listOfNotNull(
+                clock,
                 item.durationMinutes.takeIf { it > 0 }?.let { formatDuration(it) },
                 item.location.takeIf { it.isNotBlank() },
                 item.travelTimeMinutes.takeIf { it > 0 }?.let { "${it}m travel" }
@@ -1629,7 +1774,9 @@ private fun BlockItemRow(
                     text = summary,
                     style = MaterialTheme.typography.labelSmall,
                     color = Slate500,
-                    modifier = Modifier.padding(start = 32.dp, bottom = 6.dp)
+                    modifier = Modifier
+                        .padding(start = 32.dp, bottom = 6.dp)
+                        .testTag("text_item_summary_${item.id}")
                 )
             }
         }
@@ -1654,10 +1801,84 @@ private fun BlockItemRow(
                     )
                 }
 
+                // A start time is optional on purpose. Most things inside a block just happen in
+                // order; the ones that do not — an appointment, a call someone else booked — are
+                // exactly the ones that break a block when they cannot say so.
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Starts at a set time",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Slate500
+                        )
+                        Text(
+                            text = if (item.hasFixedTime && item.startTimeMinutes >= 0) {
+                                "Pinned to ${formatClockTime(item.startTimeMinutes)} — the rest fits around it"
+                            } else {
+                                "Flows in order after whatever is above it"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Slate400
+                        )
+                    }
+                    Switch(
+                        checked = item.hasFixedTime && item.startTimeMinutes >= 0,
+                        onCheckedChange = { on ->
+                            onChange(
+                                if (on) {
+                                    item.copy(
+                                        hasFixedTime = true,
+                                        startTimeMinutes = when {
+                                            item.startTimeMinutes >= 0 -> item.startTimeMinutes
+                                            plannedStartMinutes != null -> plannedStartMinutes
+                                            else -> blockStartMinutes
+                                        }
+                                    )
+                                } else {
+                                    item.copy(hasFixedTime = false, startTimeMinutes = -1)
+                                }
+                            )
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = AccentIndigo),
+                        modifier = Modifier.testTag("switch_item_fixed_time_${item.id}")
+                    )
+                }
+
+                if (item.hasFixedTime && item.startTimeMinutes >= 0) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Slate100,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showTimePicker = true }
+                            .testTag("btn_item_start_time_${item.id}")
+                    ) {
+                        Text(
+                            text = formatClockTime(item.startTimeMinutes),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Slate700,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(8.dp))
                 BasicTextField(
                     value = item.location,
-                    onValueChange = { onChange(item.copy(location = it)) },
+                    onValueChange = {
+                        searching = true
+                        // The typed text no longer describes the pinned point.
+                        onChange(
+                            item.copy(
+                                location = it,
+                                latitude = null,
+                                longitude = null,
+                                formattedAddress = null
+                            )
+                        )
+                    },
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = Slate900),
                     cursorBrush = SolidColor(AccentIndigo),
                     singleLine = true,
@@ -1667,7 +1888,7 @@ private fun BlockItemRow(
                     decorationBox = { inner ->
                         if (item.location.isEmpty()) {
                             Text(
-                                "Somewhere else? Name it and Auto-Schedule groups the trips",
+                                "Somewhere else? Name it and the trip gets measured",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Slate400
                             )
@@ -1675,6 +1896,26 @@ private fun BlockItemRow(
                         inner()
                     }
                 )
+
+                if (searching) {
+                    ItemAddressSuggestions(
+                        suggestions = suggestions,
+                        isSearching = isSearching,
+                        failure = searchFailure,
+                        onPick = { picked ->
+                            onChange(
+                                item.copy(
+                                    location = picked.fullAddress,
+                                    latitude = picked.latitude,
+                                    longitude = picked.longitude,
+                                    formattedAddress = picked.fullAddress
+                                )
+                            )
+                            suggestions = emptyList()
+                            searching = false
+                        }
+                    )
+                }
 
                 if (savedPlaces.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1686,6 +1927,8 @@ private fun BlockItemRow(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
+                                        searching = false
+                                        suggestions = emptyList()
                                         onChange(
                                             item.copy(
                                                 location = place.label,
@@ -1709,6 +1952,17 @@ private fun BlockItemRow(
 
                 if (item.location.isNotBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
+                    ChipStrip(
+                        options = TravelTimeManager.TRAVEL_MODES.map { it.first },
+                        selected = item.travelMode,
+                        label = { mode ->
+                            TravelTimeManager.TRAVEL_MODES.firstOrNull { it.first == mode }?.second ?: mode
+                        },
+                        onSelect = { onChange(item.copy(travelMode = it)) },
+                        testTagPrefix = "chip_item_mode_${item.id}"
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Travel there", style = MaterialTheme.typography.labelMedium, color = Slate500)
                         Spacer(modifier = Modifier.width(10.dp))
@@ -1719,6 +1973,109 @@ private fun BlockItemRow(
                             testTag = "input_item_travel_${item.id}",
                             onValueChange = { onChange(item.copy(travelTimeMinutes = it)) }
                         )
+                    }
+
+                    // What the router actually said, and where it measured from. A number with no
+                    // stated basis is a number nobody can check.
+                    val routed = travelState as? TravelEstimate.Routed
+                    Text(
+                        text = when {
+                            isResolvingTravel -> "Measuring the trip from ${leavingFrom.ifBlank { "the block's start" }}…"
+                            routed != null && routed.needsConfirmation ->
+                                "That route looks wrong (${formatDuration(routed.durationMinutes)}) — check the place, or set the minutes yourself."
+                            routed != null ->
+                                "${formatDuration(routed.durationMinutes)} from ${leavingFrom.ifBlank { "the block's start" }} · counted inside this block"
+                            travelState is TravelEstimate.Unavailable ->
+                                "Couldn't measure it — set the minutes yourself and they'll still be counted."
+                            else -> "Counted inside this block, so it can't quietly overrun."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (routed?.needsConfirmation == true) Color(0xFFB45309) else Slate400,
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .testTag("text_item_travel_basis_${item.id}")
+                    )
+                }
+            }
+        }
+    }
+
+    if (showTimePicker) {
+        TimeWheelDialog(
+            title = "Starts at",
+            initialMinutes = item.startTimeMinutes.takeIf { it >= 0 } ?: blockStartMinutes,
+            onDismiss = { showTimePicker = false },
+            onConfirm = {
+                onChange(item.copy(startTimeMinutes = it, hasFixedTime = true))
+                showTimePicker = false
+            }
+        )
+    }
+}
+
+/** [AddressSuggestions] indented for the item rows, which sit one level in from a block's fields. */
+@Composable
+private fun ItemAddressSuggestions(
+    suggestions: List<PlaceSuggestion>,
+    isSearching: Boolean,
+    failure: PlaceSearchService.Failure?,
+    onPick: (PlaceSuggestion) -> Unit
+) {
+    when {
+        isSearching -> {
+            Text(
+                text = "Searching…",
+                style = MaterialTheme.typography.labelMedium,
+                color = Slate500,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+
+        failure != null && failure != PlaceSearchService.Failure.TOO_SHORT -> {
+            Text(
+                text = failure.message,
+                style = MaterialTheme.typography.labelMedium,
+                color = Slate500,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+
+        suggestions.isNotEmpty() -> {
+            Column(modifier = Modifier.padding(top = 4.dp)) {
+                suggestions.take(4).forEach { suggestion ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(suggestion) }
+                            .padding(vertical = 8.dp)
+                            .testTag("item_suggestion_${suggestion.label}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            tint = Slate400,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = suggestion.label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = Slate900,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (suggestion.detail.isNotBlank()) {
+                                Text(
+                                    text = suggestion.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Slate500,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

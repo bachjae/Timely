@@ -531,7 +531,11 @@ fun TaskBlockCard(
                         }
 
                         Spacer(modifier = Modifier.height(4.dp))
-                        items.sortedBy { it.orderIndex }.forEach { item ->
+                        // Shown in the order they will actually happen, not the order they were
+                        // typed: a task pinned to 2:15 sits where 2:15 falls, and the flexible
+                        // ones read in the sequence the block will run them.
+                        val running = itinerary.placements.map { it.item } + itinerary.untimed
+                        running.forEach { item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -556,8 +560,22 @@ fun TaskBlockCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 val placement = startsAt[item.id]
+                                val isPinned = item.hasFixedTime && item.startTimeMinutes >= 0
+                                // A pinned time is a commitment, a flowed one is a consequence.
+                                // Drawn differently so a glance tells you which of the two it is.
+                                placement?.let {
+                                    Text(
+                                        text = TravelTimeManager.formatMinutesToTime(it.startMinutes),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = if (isPinned) FontWeight.Bold else FontWeight.Normal
+                                        ),
+                                        color = if (isPinned) Slate700 else Slate400,
+                                        maxLines = 1,
+                                        modifier = Modifier.testTag("text_item_time_${item.id}")
+                                    )
+                                }
                                 val detail = listOfNotNull(
-                                    placement?.let { TravelTimeManager.formatMinutesToTime(it.startMinutes) },
                                     placement?.travelBeforeMinutes?.takeIf { it > 0 }?.let { "+${it}m" },
                                     item.location.takeIf { it.isNotBlank() },
                                     item.durationMinutes.takeIf { it > 0 }?.let { "${it}m" }

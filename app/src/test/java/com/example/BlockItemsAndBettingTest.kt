@@ -36,13 +36,16 @@ class BlockItemsAndBettingTest {
         minutes: Int = 0,
         location: String = "",
         travel: Int = 0,
-        done: Boolean = false
+        done: Boolean = false,
+        pinnedAt: Int = -1
     ) = BlockItemEntity(
         id = id,
         parentTaskId = 1,
         title = title,
         orderIndex = order,
         durationMinutes = minutes,
+        startTimeMinutes = pinnedAt,
+        hasFixedTime = pinnedAt >= 0,
         location = location,
         travelTimeMinutes = travel,
         isDone = done
@@ -257,5 +260,97 @@ class BlockItemsAndBettingTest {
         val existing = DayWagerEntity(dateString = "2026-09-07", stakedSeeds = 5, blocksAtStake = 5)
 
         assertTrue(place(date = "2026-09-07", today = "2026-09-06", existing = existing) is DayWager.PlaceResult.Refused)
+    }
+
+    // ----------------------------------------------------------------------------
+    // Items with a clock of their own
+    // ----------------------------------------------------------------------------
+
+    @Test
+    fun `a pinned item keeps its own time and the flexible ones fill the gap before it`() {
+        val laid = BlockItinerary.layOut(
+            block(start = 9 * 60, duration = 4 * 60),
+            listOf(
+                item(1, title = "Email", order = 0, minutes = 30),
+                item(2, title = "Dentist", order = 1, minutes = 45, pinnedAt = 11 * 60)
+            )
+        )
+
+        val byTitle = laid.placements.associateBy { it.item.title }
+        assertEquals(9 * 60, byTitle.getValue("Email").startMinutes)
+        assertEquals(11 * 60, byTitle.getValue("Dentist").startMinutes)
+    }
+
+    @Test
+    fun `something too long for the gap waits until after the pinned item`() {
+        val laid = BlockItinerary.layOut(
+            block(start = 9 * 60, duration = 5 * 60),
+            listOf(
+                item(1, title = "Long job", order = 0, minutes = 120),
+                item(2, title = "Call", order = 1, minutes = 15, pinnedAt = 9 * 60 + 30)
+            )
+        )
+
+        val byTitle = laid.placements.associateBy { it.item.title }
+        assertEquals(9 * 60 + 30, byTitle.getValue("Call").startMinutes)
+        assertEquals(9 * 60 + 45, byTitle.getValue("Long job").startMinutes)
+    }
+
+    @Test
+    fun `a pinned item stays put even when the journey to it does not fit`() {
+        val laid = BlockItinerary.layOut(
+            block(start = 9 * 60, duration = 3 * 60, location = "Office"),
+            listOf(
+                item(1, title = "Prep", order = 0, minutes = 55, location = "Office"),
+                item(
+                    2, title = "Bank", order = 1, minutes = 20,
+                    location = "The bank", travel = 30, pinnedAt = 9 * 60 + 60
+                )
+            )
+        )
+
+        val bank = laid.placements.first { it.item.title == "Bank" }
+        assertEquals(9 * 60 + 60, bank.startMinutes)
+        assertEquals(30, bank.travelBeforeMinutes)
+    }
+
+    @Test
+    fun `the block can be resized to hold its items with their travel`() {
+        val parent = block(start = 9 * 60, duration = 60, location = "Office")
+        val items = listOf(
+            item(1, order = 0, minutes = 30, location = "Office"),
+            item(2, title = "Bank", order = 1, minutes = 20, location = "The bank", travel = 25)
+        )
+
+        // 30 + 25 travel + 20 = 75. The travel is in the number because travel inside a block is
+        // time out of that block.
+        assertEquals(75, BlockItinerary.fittedDuration(parent, items))
+        assertTrue(BlockItinerary.layOut(parent, items).overflowMinutes > 0)
+    }
+
+    @Test
+    fun `resizing to the fitted length is enough to make it fit`() {
+        val parent = block(start = 9 * 60, duration = 60, location = "Office")
+        val items = listOf(
+            item(1, order = 0, minutes = 30, location = "Office"),
+            item(2, title = "Bank", order = 1, minutes = 20, location = "The bank", travel = 25)
+        )
+
+        val fitted = BlockItinerary.fittedDuration(parent, items)
+        assertTrue(BlockItinerary.layOut(parent.copy(durationMinutes = fitted), items).fits)
+    }
+
+    @Test
+    fun `grouping by place never moves an item the user pinned to a time`() {
+        val items = listOf(
+            item(1, title = "Bank", order = 0, location = "Town"),
+            item(2, title = "Standup", order = 1, minutes = 15, pinnedAt = 10 * 60),
+            item(3, title = "Post office", order = 2, location = "Town")
+        )
+
+        val grouped = BlockItinerary.groupByPlace(items)
+
+        assertEquals("Standup", grouped[1].title)
+        assertEquals(listOf("Bank", "Standup", "Post office"), grouped.map { it.title })
     }
 }

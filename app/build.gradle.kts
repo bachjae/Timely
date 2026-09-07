@@ -45,8 +45,8 @@ android {
     applicationId = "com.aistudio.autoplan.kpqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 13
-    versionName = "0.9.1-demo"
+    versionCode = 14
+    versionName = "0.10.0-demo"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

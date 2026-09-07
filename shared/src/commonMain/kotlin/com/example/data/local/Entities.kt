@@ -500,9 +500,19 @@ data class BlockItemEntity(
     val orderIndex: Int = 0,
     /** 0 when the user did not give one — an untimed thing to remember, not a slot to fill. */
     val durationMinutes: Int = 0,
+    /**
+     * A time the user pinned this to, or -1 to let it flow.
+     *
+     * The reason an item needs its own clock: a dentist appointment inside a "Errands" afternoon
+     * is at 2:15 whatever else you do, and an item that could only ever flow in order could not
+     * say so. A pinned item anchors the block's running order; everything flexible fits around it.
+     */
+    val startTimeMinutes: Int = -1,
+    val hasFixedTime: Boolean = false,
     val location: String = "",
     /** Measured by the router or entered by the user. Never invented, exactly as for a block. */
     val travelTimeMinutes: Int = 0,
+    val travelMode: String = "DRIVING",
     val latitude: Double? = null,
     val longitude: Double? = null,
     val formattedAddress: String? = null

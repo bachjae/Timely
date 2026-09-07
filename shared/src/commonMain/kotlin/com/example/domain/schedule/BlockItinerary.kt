@@ -10,12 +10,17 @@ import com.example.data.local.TaskBlockEntity
  * the post office, and the whole reason they were never recorded properly is that making each one
  * its own block wrecks the schedule and the counting alike.
  *
+ * Items are real tasks, not a checklist. Each can carry its own start time, its own length and
+ * its own journey, because the case they exist for demands it: a dentist appointment inside an
+ * "Errands" afternoon is at 2:15 whatever else happens, and the trip to it is twenty minutes that
+ * have to come out of the same afternoon.
+ *
  * Two jobs here, both pure:
  *
- * - **Lay them out.** Walk the items in order, adding the journey between any two that are in
- *   different places, and say where each one falls and whether the block is long enough to hold
- *   them. Travel is only ever taken from what has been measured — the same rule blocks follow, for
- *   the same reason: a number nobody measured is a number that will be wrong.
+ * - **Lay them out.** Pinned items anchor where they were put; everything flexible flows around
+ *   them, with the journey between any two in different places counted once. Travel is only ever
+ *   taken from what has been measured — the same rule blocks follow, for the same reason: a number
+ *   nobody measured is a number that will be wrong.
  * - **Group them by place.** Auto-Schedule may reorder items, but only within their own block: a
  *   block is a promise about a span of the day, and moving something out of it is not a
  *   rearrangement, it is a different plan. Grouping is the whole win — three separate trips into
@@ -69,40 +74,93 @@ object BlockItinerary {
         items: List<BlockItemEntity>,
         startingAt: String = parent.location
     ): Itinerary {
+        val ordered = items.sortedBy { it.orderIndex }
+        val timed = ordered.filter { it.durationMinutes > 0 }
+        val untimed = ordered.filter { it.durationMinutes <= 0 }
+
+        // Pinned items are laid down first, at the minute they were given, and the flexible ones
+        // fill in around them. Doing it the other way -- flowing everything and then trying to
+        // honour the pins -- means a pinned item either moves or lands on top of something.
+        val anchored = timed.filter { it.hasFixedTime && it.startTimeMinutes >= 0 }
+            .sortedBy { it.startTimeMinutes }
+        val flexible = timed.filter { !it.hasFixedTime || it.startTimeMinutes < 0 }
+
+        val placements = mutableListOf<Placement>()
+        var travelTotal = 0
         var cursor = parent.startTimeMinutes
         var here = startingAt.trim()
-        var travelTotal = 0
-        val placements = mutableListOf<Placement>()
-        val untimed = mutableListOf<BlockItemEntity>()
 
-        for (item in items.sortedBy { it.orderIndex }) {
-            if (item.durationMinutes <= 0) {
-                untimed += item
-                continue
-            }
-
-            val destination = item.location.trim()
-            // Only when it is actually a different place, and only when somebody measured it.
-            val travel = if (destination.isNotEmpty() && !destination.equals(here, ignoreCase = true)) {
-                item.travelTimeMinutes.coerceAtLeast(0)
-            } else {
-                0
-            }
-
-            cursor += travel
-            travelTotal += travel
-            placements += Placement(item, cursor, travel)
-            cursor += item.durationMinutes
+        /** Where the user is once [placement] is done, for the next journey's origin. */
+        fun settle(placement: Placement) {
+            placements += placement
+            travelTotal += placement.travelBeforeMinutes
+            cursor = placement.endMinutes
+            val destination = placement.item.location.trim()
             if (destination.isNotEmpty()) here = destination
         }
 
+        /** The journey to [item] from wherever the user currently is. Zero when already there. */
+        fun travelTo(item: BlockItemEntity): Int {
+            val destination = item.location.trim()
+            if (destination.isEmpty() || destination.equals(here, ignoreCase = true)) return 0
+            return item.travelTimeMinutes.coerceAtLeast(0)
+        }
+
+        val remaining = flexible.toMutableList()
+        for (pinned in anchored) {
+            // Anything flexible that genuinely fits before this anchor -- including the journey to
+            // it and the journey on to the anchor -- goes in the gap rather than being pushed past.
+            var index = 0
+            while (index < remaining.size) {
+                val candidate = remaining[index]
+                val travel = travelTo(candidate)
+                val start = cursor + travel
+                val end = start + candidate.durationMinutes
+                val onwardTravel = if (candidate.location.trim().isNotEmpty() &&
+                    !candidate.location.trim().equals(pinned.location.trim(), ignoreCase = true)
+                ) pinned.travelTimeMinutes.coerceAtLeast(0) else 0
+
+                if (end + onwardTravel <= pinned.startTimeMinutes) {
+                    settle(Placement(candidate, start, travel))
+                    remaining.removeAt(index)
+                } else {
+                    index++
+                }
+            }
+
+            val travel = travelTo(pinned)
+            // A pinned item keeps its minute even when the journey to it does not fit -- that is
+            // the overrun the caller is told about, not something to paper over by moving it.
+            settle(Placement(pinned, pinned.startTimeMinutes, travel))
+        }
+
+        for (item in remaining) {
+            val travel = travelTo(item)
+            settle(Placement(item, cursor + travel, travel))
+        }
+
         val blockEnd = parent.startTimeMinutes + parent.durationMinutes
+        val lastEnd = placements.maxOfOrNull { it.endMinutes } ?: parent.startTimeMinutes
+
         return Itinerary(
-            placements = placements,
+            placements = placements.sortedBy { it.startMinutes },
             untimed = untimed,
-            overflowMinutes = (cursor - blockEnd).coerceAtLeast(0),
+            overflowMinutes = (lastEnd - blockEnd).coerceAtLeast(0),
             travelMinutes = travelTotal
         )
+    }
+
+    /**
+     * How long the block would have to be to hold everything in it.
+     *
+     * The number the editor offers as a one-tap fix. Includes travel, because travel inside a
+     * block is time out of that block -- twenty minutes to the bank is twenty minutes of the
+     * afternoon, and a block sized as though it were free is a block that will overrun.
+     */
+    fun fittedDuration(parent: TaskBlockEntity, items: List<BlockItemEntity>): Int {
+        val laid = layOut(parent, items)
+        val lastEnd = laid.placements.maxOfOrNull { it.endMinutes } ?: return parent.durationMinutes
+        return (lastEnd - parent.startTimeMinutes).coerceAtLeast(1)
     }
 
     /**
@@ -111,6 +169,8 @@ object BlockItinerary {
      * Rules, in order of importance:
      *
      * - Finished items never move. They already happened; reordering history is a lie.
+     * - Items pinned to a time never move either. A time the user set is the one thing in a block
+     *   that grouping is not allowed to trade away.
      * - Groups appear in the order they were first mentioned, and items keep their order inside a
      *   group. Someone who wrote the list in a sensible order still sees a list they recognise —
      *   the only change is that the three errands in town are now adjacent.
@@ -120,18 +180,21 @@ object BlockItinerary {
     fun groupByPlace(items: List<BlockItemEntity>): List<BlockItemEntity> {
         val sorted = items.sortedBy { it.orderIndex }
 
+        fun immovable(item: BlockItemEntity) =
+            item.isDone || (item.hasFixedTime && item.startTimeMinutes >= 0)
+
         val groups = LinkedHashMap<String, MutableList<BlockItemEntity>>()
         for (item in sorted) {
-            if (item.isDone) continue
+            if (immovable(item)) continue
             groups.getOrPut(item.location.trim().lowercase()) { mutableListOf() }.add(item)
         }
         val regrouped = groups.values.flatten().iterator()
 
-        // Finished items keep the positions they finished in; the pending ones are dealt back into
-        // the gaps between them. Sweeping the done ones to the front would have been simpler and
-        // would also have rewritten what happened, which is not a rearrangement.
+        // Finished and pinned items keep their positions; the movable ones are dealt back into the
+        // gaps between them. Sweeping the done ones to the front would have been simpler and would
+        // also have rewritten what happened, which is not a rearrangement.
         return sorted
-            .map { if (it.isDone) it else regrouped.next() }
+            .map { if (immovable(it)) it else regrouped.next() }
             .mapIndexed { index, item -> item.copy(orderIndex = index) }
     }
 

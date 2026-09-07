@@ -76,7 +76,28 @@ struct EditBlockView: View {
     /// How much time the items actually need, travel included — through the shared engine, so two
     /// items in the same place share one journey rather than being charged for two.
     private var itemsMinutes: Int32 {
-        BlockItinerary.shared.requiredMinutes(items: items, startingAt: location.isEmpty ? inferredOrigin : location)
+        BlockItinerary.shared.requiredMinutes(items: items, startingAt: itemsOrigin)
+    }
+
+    /// Where the user is when the block begins, so the first journey inside it is counted once.
+    private var itemsOrigin: String { location.isEmpty ? inferredOrigin : location }
+
+    /// A stand-in for the block being edited, so the editor lays items out exactly as the card will.
+    private var draftParent: TaskBlockEntity {
+        TaskBlockEntity(
+            id: existing?.id ?? 0,
+            title: title,
+            description: "",
+            category: category,
+            dateString: existing?.dateString ?? model.selectedDate,
+            startTimeMinutes: startMinutes,
+            durationMinutes: durationMinutes,
+            location: itemsOrigin
+        )
+    }
+
+    private var itemsItinerary: BlockItinerary.Itinerary {
+        BlockItinerary.shared.layOut(parent: draftParent, items: items, startingAt: itemsOrigin)
     }
 
     var body: some View {
@@ -198,9 +219,23 @@ struct EditBlockView: View {
 
     @ViewBuilder
     private var blockItemsSection: some View {
+        let itinerary = itemsItinerary
+        let placed = Dictionary(
+            itinerary.placements.map { ($0.item.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
         Section {
-            ForEach($items, id: \.id) { $item in
-                BlockItemEditorRow(item: $item) {
+            ForEach(Array($items.enumerated()), id: \.element.id) { index, $item in
+                BlockItemEditorRow(
+                    item: $item,
+                    savedPlaces: model.savedPlaces,
+                    blockStartMinutes: startMinutes,
+                    // Where the user is just before this task: whoever last named a place ahead of
+                    // it, and the block's own origin when nobody did.
+                    leavingFrom: items.prefix(index).last { !$0.location.isEmpty }?.location ?? itemsOrigin,
+                    plannedStartMinutes: placed[item.id]?.startMinutes
+                ) {
                     items.removeAll { $0.id == item.id }
                 }
             }
@@ -210,18 +245,38 @@ struct EditBlockView: View {
                 // store maps anything at or below zero to a real id on write — writing a
                 // placeholder as a key would let two blocks both claim -1.
                 let nextId = (items.map(\.id).min() ?? 0) - 1
-                items.append(BlockItemEntity(id: nextId, parentTaskId: existing?.id ?? 0, title: ""))
+                items.append(
+                    BlockItemEntity(
+                        id: nextId,
+                        parentTaskId: existing?.id ?? 0,
+                        title: "",
+                        orderIndex: Int32(items.count)
+                    )
+                )
             } label: {
-                Label("Add something inside", systemImage: "plus")
+                Label("Add a task inside", systemImage: "plus")
+            }
+
+            // Offered, never done for them. Stretching a block moves everything after it, and that
+            // is the user's decision.
+            if !itinerary.fits {
+                let fitted = BlockItinerary.shared.fittedDuration(parent: draftParent, items: items)
+                Button {
+                    durationMinutes = fitted
+                } label: {
+                    Label("Make the block \(fitted)m so it all fits", systemImage: "clock.arrow.circlepath")
+                }
             }
         } header: {
             Text("Inside this block")
         } footer: {
             if items.isEmpty {
-                Text("Things to do during it — they don't get their own slot, and they don't earn anything on their own. The block is the unit of work.")
-            } else if itemsMinutes > durationMinutes {
-                Text("\(itemsMinutes)m of items — \(itemsMinutes - durationMinutes)m more than this block holds.")
+                Text("Real tasks that happen during it — each can have its own length, its own start time and its own journey. They don't get their own slot on the grid, and only the block earns.")
+            } else if !itinerary.fits {
+                Text("\(itemsMinutes)m of tasks — \(itinerary.overflowMinutes)m more than this block holds.")
                     .foregroundStyle(.orange)
+            } else if itinerary.travelMinutes > 0 {
+                Text("\(itemsMinutes)m of \(durationMinutes)m used · \(itinerary.travelMinutes)m of it travel, counted inside the block.")
             } else {
                 Text("\(itemsMinutes)m of \(durationMinutes)m used.")
             }
@@ -408,12 +463,27 @@ struct EditBlockView: View {
     }
 }
 
-/// One item inside a block: a name, optionally a length and a place.
+/// One task inside a block: a name, a length, optionally its own start time and its own journey.
+///
+/// The same controls a block has, minus the date, because it is the same kind of thing — just held
+/// inside something else. A pinned start time is what makes the dentist-inside-Errands case work;
+/// a measured journey is what stops the block quietly overrunning by the length of the trip.
 private struct BlockItemEditorRow: View {
     @Binding var item: BlockItemEntity
+    let savedPlaces: [SavedPlace]
+    let blockStartMinutes: Int32
+    let leavingFrom: String
+    /// Where the layout engine put it, so the running order is visible while editing.
+    let plannedStartMinutes: KotlinInt?
     let onRemove: () -> Void
 
     @State private var expanded = false
+    @State private var suggestions: [PlaceSuggestion] = []
+    @State private var searchFailure: PlaceSearch.Failure?
+    @State private var searchTask: Task<Void, Never>?
+    @State private var travelNote = ""
+
+    private var isPinned: Bool { item.hasFixedTime && item.startTimeMinutes >= 0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -448,6 +518,14 @@ private struct BlockItemEditorRow: View {
                 .buttonStyle(.plain)
             }
 
+            // Collapsed, the row still says when it happens: a pinned time as a commitment, a
+            // flowed one as the consequence of what sits above it.
+            if !expanded, !summary.isEmpty {
+                Text(summary)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
             if expanded {
                 HStack {
                     Text("Takes").font(.caption).foregroundStyle(.secondary)
@@ -465,13 +543,94 @@ private struct BlockItemEditorRow: View {
                     }
                 }
 
-                TextField("Somewhere else? Auto-schedule groups the trips", text: Binding(
-                    get: { item.location },
-                    set: { item = item.doCopy(location: $0) }
+                // Optional on purpose. Most things inside a block just happen in order; the ones
+                // that do not — an appointment, a call someone else booked — are exactly the ones
+                // that break a block when they cannot say so.
+                Toggle("Starts at a set time", isOn: Binding(
+                    get: { isPinned },
+                    set: { on in
+                        if on {
+                            let seed = item.startTimeMinutes >= 0
+                                ? item.startTimeMinutes
+                                : (plannedStartMinutes?.int32Value ?? blockStartMinutes)
+                            item = item.doCopy(startTimeMinutes: seed, hasFixedTime: true)
+                        } else {
+                            item = item.doCopy(startTimeMinutes: -1, hasFixedTime: false)
+                        }
+                    }
                 ))
                 .font(.caption)
 
+                if isPinned {
+                    Stepper(
+                        "Starts \(CalendarDate.shared.formatClock(minutesOfDay: item.startTimeMinutes))",
+                        onIncrement: { item = item.doCopy(startTimeMinutes: min(1439, item.startTimeMinutes + 5)) },
+                        onDecrement: { item = item.doCopy(startTimeMinutes: max(0, item.startTimeMinutes - 5)) }
+                    )
+                    .font(.caption)
+                } else if let planned = plannedStartMinutes, item.durationMinutes > 0 {
+                    Text("Flows in after whatever is above it — about \(CalendarDate.shared.formatClock(minutesOfDay: planned.int32Value)).")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                TextField("Somewhere else? Name it and the trip gets measured", text: Binding(
+                    get: { item.location },
+                    // The typed text no longer describes the pinned point.
+                    set: { typed in
+                        item = item.doCopy(location: typed, latitude: nil, longitude: nil, formattedAddress: nil)
+                        search(typed)
+                    }
+                ))
+                .font(.caption)
+                .autocorrectionDisabled()
+
+                if let searchFailure, !item.location.isEmpty, searchFailure != .tooShort {
+                    Text(searchFailure.message).font(.caption2).foregroundStyle(.secondary)
+                }
+
+                // Candidates are shown and the user picks. Nothing is resolved from raw text, so
+                // an item cannot quietly acquire coordinates on another continent.
+                ForEach(suggestions) { suggestion in
+                    Button {
+                        choose(suggestion)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(suggestion.label).font(.caption)
+                            if !suggestion.detail.isEmpty {
+                                Text(suggestion.detail).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                if !savedPlaces.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(savedPlaces) { place in
+                                Button(place.label) { choose(place) }
+                                    .font(.caption2)
+                                    .buttonStyle(.bordered)
+                            }
+                        }
+                    }
+                }
+
                 if !item.location.isEmpty {
+                    Picker("Travelling by", selection: Binding(
+                        get: { item.travelMode },
+                        set: { mode in
+                            item = item.doCopy(travelMode: mode)
+                            Task { await measureTravel() }
+                        }
+                    )) {
+                        Text("Driving").tag("DRIVING")
+                        Text("Transit").tag("TRANSIT")
+                        Text("Walking").tag("WALKING")
+                        Text("Cycling").tag("CYCLING")
+                    }
+                    .font(.caption)
+
                     HStack {
                         Text("Travel there").font(.caption).foregroundStyle(.secondary)
                         Stepper(
@@ -485,8 +644,103 @@ private struct BlockItemEditorRow: View {
                             Text("\(item.travelTimeMinutes)m").font(.caption).monospacedDigit()
                         }
                     }
+
+                    // What the router actually said, and where it measured from. A number with no
+                    // stated basis is a number nobody can check.
+                    Text(travelNote.isEmpty
+                        ? "Counted inside this block, so it can't quietly overrun."
+                        : travelNote)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
+    }
+
+    private var summary: String {
+        var parts: [String] = []
+        if isPinned {
+            parts.append(CalendarDate.shared.formatClock(minutesOfDay: item.startTimeMinutes))
+        } else if let planned = plannedStartMinutes, item.durationMinutes > 0 {
+            parts.append("~" + CalendarDate.shared.formatClock(minutesOfDay: planned.int32Value))
+        }
+        if item.durationMinutes > 0 { parts.append("\(item.durationMinutes)m") }
+        if !item.location.isEmpty { parts.append(item.location) }
+        if item.travelTimeMinutes > 0 { parts.append("\(item.travelTimeMinutes)m travel") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func search(_ query: String) {
+        searchTask?.cancel()
+        guard query.count >= PlaceSearch.minimumQueryLength,
+              !savedPlaces.contains(where: { $0.label.caseInsensitiveCompare(query) == .orderedSame })
+        else {
+            suggestions = []
+            searchFailure = nil
+            return
+        }
+        searchTask = Task {
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled else { return }
+            let outcome = await PlaceSearch.search(query)
+            guard !Task.isCancelled else { return }
+            suggestions = outcome.suggestions
+            searchFailure = outcome.failure
+        }
+    }
+
+    private func choose(_ suggestion: PlaceSuggestion) {
+        item = item.doCopy(
+            location: suggestion.fullAddress,
+            latitude: KotlinDouble(double: suggestion.latitude),
+            longitude: KotlinDouble(double: suggestion.longitude),
+            formattedAddress: suggestion.fullAddress
+        )
+        suggestions = []
+        searchFailure = nil
+        Task { await measureTravel() }
+    }
+
+    private func choose(_ place: SavedPlace) {
+        item = item.doCopy(
+            location: place.label,
+            latitude: KotlinDouble(double: place.latitude),
+            longitude: KotlinDouble(double: place.longitude),
+            formattedAddress: place.address
+        )
+        suggestions = []
+        searchFailure = nil
+        Task { await measureTravel() }
+    }
+
+    /// Measures the journey from wherever the previous task left the user.
+    ///
+    /// Only ever from two real points. Re-geocoding the typed text is how "Gym" once resolved to
+    /// another continent and the router faithfully measured 600 miles to it.
+    private func measureTravel() async {
+        let origin = savedPlaces.first { $0.label.caseInsensitiveCompare(leavingFrom) == .orderedSame }
+        guard let origin,
+              let lat = item.latitude?.doubleValue,
+              let lon = item.longitude?.doubleValue
+        else {
+            travelNote = "Couldn't measure it from \(leavingFrom.isEmpty ? "the block's start" : leavingFrom) — set the minutes yourself and they'll still be counted."
+            return
+        }
+
+        let journey = await Routing.journey(
+            fromLat: origin.latitude, fromLon: origin.longitude,
+            toLat: lat, toLon: lon,
+            mode: item.travelMode
+        )
+        // Flagged rather than applied silently when it looks wrong — the app never quietly asserts
+        // a three-hour hop between two tasks in one block.
+        if Routing.looksWrong(journey) {
+            travelNote = "That route came back as \(journey.minutes)m — check the place, or set the minutes yourself."
+            return
+        }
+        item = item.doCopy(travelTimeMinutes: journey.minutes)
+        travelNote = journey.isMeasured
+            ? "\(journey.minutes)m from \(leavingFrom) · counted inside this block"
+            : "About \(journey.minutes)m from \(leavingFrom), straight-line — the router couldn't be reached."
     }
 }
