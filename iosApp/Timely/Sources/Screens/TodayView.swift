@@ -75,12 +75,35 @@ struct TodayView: View {
                                 onToggleCompletion: { Task { await model.toggleCompletion(task) } },
                                 onToggleItem: { item, done in Task { await model.toggleItem(item, done: done) } }
                             )
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.openEditor(task) }
+                            .swipeActions(edge: .leading) {
+                                Button("Focus", systemImage: "timer") { model.focusing = task }
+                                    .tint(.indigo)
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button("Delete", role: .destructive) {
+                                    Task { await model.delete(task) }
+                                }
+                                Button("Tomorrow", systemImage: "arrow.right") {
+                                    Task { await model.deferToTomorrow(task) }
+                                }
+                                .tint(.orange)
+                            }
                         }
                     }
                 }
             }
             .navigationTitle(model.companionName)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        model.openEditor()
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("New block")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showQuickAdd.toggle()
@@ -100,6 +123,26 @@ struct TodayView: View {
                             Task { await model.fillGaps() }
                         }
                         .disabled(model.backlog.isEmpty)
+
+                        Button("Auto-schedule the day", systemImage: "wand.and.stars") {
+                            Task { await model.autoSchedule() }
+                        }
+
+                        Divider()
+
+                        Button("Morning kick-off", systemImage: "sun.max") {
+                            model.isMorningKickoffOpen = true
+                        }
+                        Button("Evening wrap-up", systemImage: "moon.stars") {
+                            model.isEveningWrapupOpen = true
+                        }
+
+                        Divider()
+
+                        Button("Saved days", systemImage: "bookmark") { model.isTemplatesOpen = true }
+                        Button("Connected calendars", systemImage: "calendar.badge.plus") {
+                            model.isSyncHubOpen = true
+                        }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }

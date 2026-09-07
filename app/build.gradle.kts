@@ -23,10 +23,20 @@ android {
     applicationId = "com.aistudio.autoplan.kpqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "0.8.0-demo"
+    versionCode = 12
+    versionName = "0.9.0-demo"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Supabase, read from local.properties (git-ignored) or the environment on CI. Absent on a
+    // fresh clone, which is deliberate: the shared-companion transport falls back to the on-device
+    // stub rather than failing to build.
+    val supabaseUrl: String = (project.findProperty("supabase.url") as String?)
+      ?: System.getenv("SUPABASE_URL").orEmpty()
+    val supabaseAnonKey: String = (project.findProperty("supabase.anonKey") as String?)
+      ?: System.getenv("SUPABASE_ANON_KEY").orEmpty()
+    buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
+    buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
   }
 
   signingConfigs {

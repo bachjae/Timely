@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>Timely</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.9.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>UILaunchScreen</key>
+    <dict/>
+
+    <!--
+      Every string here is shown to a person deciding whether to say yes, so each one says what
+      the app actually does with the permission rather than restating the permission's name.
+    -->
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Timely reads the calendars already on your phone so your existing events show up in your day. It never adds, edits or deletes anything.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Timely reads the calendars already on your phone so your existing events show up in your day. It never adds, edits or deletes anything.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Only used to decide whether a "leave now" reminder is worth sending — it stays quiet when you are already there. Nothing is stored, and the feature is off unless you turn it on.</string>
+</dict>
+</plist>

@@ -15,7 +15,7 @@ import TimelyShared
 final class SqlitePlannerStore: PlannerStore {
 
     private let queue = DispatchQueue(label: "com.example.timely.store")
-    private let database: SqliteDatabase
+    fileprivate let database: SqliteDatabase
     private let tasksSubject = CurrentValueSubject<[TaskBlockEntity], Never>([])
     private let itemsSubject = CurrentValueSubject<[BlockItemEntity], Never>([])
     private let profileSubject = CurrentValueSubject<MascotProfileEntity?, Never>(nil)
@@ -162,4 +162,33 @@ final class SqlitePlannerStore: PlannerStore {
             queue.async { continuation.resume(returning: work()) }
         }
     }
+}
+
+// MARK: - The tables the shared interface does not describe
+//
+// Wagers, badges, templates and saved places are the app's, not the rules'. `PlannerStore`
+// describes what the shared module needs in order to run anywhere; widening it to cover these
+// would force Android to reimplement an interface over storage it already has, for no gain.
+
+extension SqlitePlannerStore {
+    func wager(on dateString: String) -> DayWagerEntity? { database.readWager(dateString) }
+    func saveWager(_ wager: DayWagerEntity) { database.saveWager(wager) }
+    func unsettledWagers(before dateString: String) -> [DayWagerEntity] {
+        database.unsettledWagersBefore(dateString)
+    }
+
+    func badgeIds() -> Set<String> { database.earnedBadgeIds() }
+    func awardBadge(_ id: String, on date: String) { database.awardBadge(id, on: date) }
+
+    func templates() -> [DayTemplateEntity] { database.readTemplates() }
+    func templateBlocks(_ id: Int64) -> [DayTemplateBlockEntity] { database.readTemplateBlocks(id) }
+    func saveTemplate(_ template: DayTemplateEntity, blocks: [DayTemplateBlockEntity]) {
+        database.saveTemplate(template, blocks: blocks)
+    }
+    func markTemplateUsed(_ id: Int64) { database.markTemplateUsed(id) }
+    func deleteTemplate(_ id: Int64) { database.deleteTemplate(id) }
+
+    func savedPlaces() -> [SavedPlace] { database.readSavedPlaces() }
+    func savePlace(_ place: SavedPlace) { database.savePlace(place) }
+    func deletePlace(_ id: Int64) { database.deletePlace(id) }
 }

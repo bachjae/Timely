@@ -1,0 +1,15 @@
+# Local Supabase config, for `supabase start` and `supabase db push`.
+#
+# The project id is a local label only; the linked remote project is set by `supabase link`, and
+# its keys belong in the environment rather than in this file.
+project_id = "timely"
+
+[db]
+port = 54322
+major_version = 15
+
+[api]
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000

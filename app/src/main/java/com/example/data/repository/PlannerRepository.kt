@@ -35,7 +35,8 @@ import com.example.domain.companion.SharedGoal
 import com.example.domain.companion.SharedGoalProgress
 import com.example.domain.companion.CompanionSync
 import com.example.domain.companion.DaySummary
-import com.example.domain.companion.LocalCompanionSync
+import com.example.BuildConfig
+import com.example.domain.companion.CompanionTransport
 import com.example.data.local.BlockItemEntity
 import com.example.data.local.DayTemplateBlockEntity
 import com.example.data.local.DayTemplateEntity
@@ -139,7 +140,34 @@ class PlannerRepository(
     }
 
     /** The only implementation today keeps everything on this device -- see [CompanionSync]. */
-    private val companionSync: CompanionSync = LocalCompanionSync(companionStore)
+    /**
+     * The transport, chosen from whatever configuration exists.
+     *
+     * With no Supabase keys this is the local stub, and the app behaves exactly as it did before
+     * any of that existed: the companion card says plainly that nothing reaches another phone.
+     * That is what keeps a build with no project configured no riskier than the last one.
+     *
+     * The seat is a random id this device generates once and keeps. It is not an account and
+     * identifies nothing outside a pairing -- which is the whole reason the no-login rule survives
+     * a feature that fundamentally needs a server.
+     */
+    private val companionSync: CompanionSync by lazy {
+        CompanionTransport.forConfig(
+            projectUrl = BuildConfig.SUPABASE_URL.takeIf { it.isNotBlank() },
+            anonKey = BuildConfig.SUPABASE_ANON_KEY.takeIf { it.isNotBlank() },
+            seatId = deviceSeatId(),
+            store = companionStore
+        )
+    }
+
+    /** This device's seat, generated once and kept. */
+    private fun deviceSeatId(): String {
+        val prefs = appContext.getSharedPreferences("timely_companion", Context.MODE_PRIVATE)
+        prefs.getString("seat_id", null)?.let { return it }
+        val fresh = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString("seat_id", fresh).apply()
+        return fresh
+    }
 
     val canReachCompanionPartner: Boolean get() = companionSync.canReachPartner
 

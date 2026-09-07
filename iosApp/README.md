@@ -38,11 +38,38 @@ For a device build, swap `IosSimulatorArm64` for `IosArm64`.
 
 | Path | What it is |
 | --- | --- |
-| `Sources/TimelyApp.swift` | App entry point and the tab shell |
-| `Sources/Store/` | `SqlitePlannerStore` — the iOS half of `PlannerStore` |
-| `Sources/Screens/` | Today, Calendar, Companion, Analytics, Settings |
-| `Sources/Components/` | Block cards, the checklist, the hero |
-| `Sources/Companion/` | The shared-pet screens |
+| `Timely/Sources/TimelyApp.swift` | Entry point, the six-tab shell, every sheet |
+| `Timely/Sources/PlannerModel.swift` | All app state; every decision delegated to `:shared` |
+| `Timely/Sources/Store/` | `SqlitePlannerStore` and the raw SQLite schema |
+| `Timely/Sources/Screens/` | Today, Calendar, Explore, Insights, Settings, the editor, focus, templates, sync, rituals, progression, backlog, onboarding |
+| `Timely/Sources/Services/` | Notifications, EventKit, place search, OSRM routing, location |
+| `Timely/Sources/Components/` | Block card, hero, quick add, week strip, the portrait |
+| `Timely/Sources/Companion/` | The shared-pet screen |
+| `TimelyWidget/` | Home-screen widget with a tick action |
+| `project.yml` | XcodeGen spec — run `xcodegen generate` to produce the project |
+
+## Parity with Android
+
+Everything Android does, iOS now does:
+
+| | Android | iOS |
+| --- | --- | --- |
+| Planner, checklist inside a block, quick add | ✓ | ✓ |
+| Auto-schedule, fill gaps, running late, saved days | ✓ | ✓ |
+| Repeats, undo, travel and origin inference | ✓ | ✓ |
+| Streaks, freezes, quests, badges, the wager | ✓ | ✓ |
+| Weekly review, learned durations, CSV export | ✓ | ✓ |
+| Calendar import, no account | CalendarProvider | EventKit |
+| Reminders with Done / Snooze | WorkManager | UNUserNotificationCenter |
+| Home-screen widget with a tick | RemoteViews | WidgetKit + AppIntent |
+| Location-aware departures, opt-in | LocationManager | CoreLocation |
+| Focus session with generated noise | AudioTrack | AVAudioEngine |
+| Shared companion | `CompanionSync` | the same `CompanionSync` |
+
+Two differences are structural rather than missing features. Android wakes a worker on a cadence
+and decides which reminders are due; iOS cannot, so reminders are scheduled ahead and rewritten
+whenever the plan changes — the shared planner still decides *what* deserves one. And the widget
+reads the database through an app group, because a widget is its own process.
 
 ## Honest status
 

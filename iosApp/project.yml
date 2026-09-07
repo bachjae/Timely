@@ -1,0 +1,75 @@
+# Generated with XcodeGen rather than a hand-written .pbxproj.
+#
+# A pbxproj is thousands of lines of UUIDs that no human reviews and no diff explains; this is the
+# same project in a form you can read and merge. `brew install xcodegen && xcodegen generate` in
+# this directory produces Timely.xcodeproj.
+
+name: Timely
+options:
+  bundleIdPrefix: com.example.timely
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    # Where the Kotlin framework lands. Build it first:
+    #   ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64
+    FRAMEWORK_SEARCH_PATHS:
+      - $(inherited)
+      - $(SRCROOT)/../shared/build/bin/iosSimulatorArm64/debugFramework
+      - $(SRCROOT)/../shared/build/bin/iosArm64/debugFramework
+
+targets:
+  Timely:
+    type: application
+    platform: iOS
+    sources:
+      - path: Timely/Sources
+      - path: Timely/Resources
+    dependencies:
+      - framework: ../shared/build/bin/iosSimulatorArm64/debugFramework/TimelyShared.framework
+        embed: false
+    settings:
+      base:
+        INFOPLIST_FILE: Timely/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.timely
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    entitlements:
+      path: Timely/Timely.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.example.timely
+    preBuildScripts:
+      - name: Build the shared Kotlin framework
+        # Keeps the framework in step with the Kotlin source, so editing a rule and pressing Run
+        # does not silently link yesterday's build.
+        script: |
+          cd "$SRCROOT/.."
+          ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64
+        basedOnDependencyAnalysis: false
+
+  TimelyWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: TimelyWidget
+      - path: Timely/Resources
+      # The widget reads the same tables, so it shares the store rather than keeping a second
+      # copy of the schema that can drift from the app's.
+      - path: Timely/Sources/Store/SqliteDatabase.swift
+    dependencies:
+      - framework: ../shared/build/bin/iosSimulatorArm64/debugFramework/TimelyShared.framework
+        embed: false
+    settings:
+      base:
+        INFOPLIST_FILE: TimelyWidget/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.timely.widget
+    entitlements:
+      path: TimelyWidget/TimelyWidget.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.example.timely

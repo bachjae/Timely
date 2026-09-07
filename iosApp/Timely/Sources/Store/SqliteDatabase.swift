@@ -15,7 +15,10 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 /// only for now; they are additive and the migration numbering leaves room for them.
 final class SqliteDatabase {
 
-    private var handle: OpaquePointer?
+    fileprivate var handle: OpaquePointer?
+
+    /// The raw handle, for the one place a last-insert id is needed.
+    fileprivate var handleForInsert: OpaquePointer? { handle }
 
     init(url: URL) {
         if sqlite3_open(url.path, &handle) != SQLITE_OK {
@@ -168,6 +171,70 @@ final class SqliteDatabase {
             seedsAwarded INTEGER NOT NULL,
             reason TEXT NOT NULL DEFAULT '',
             awardedAtMillis INTEGER NOT NULL DEFAULT 0
+        );
+        """)
+
+        // Tables the shared PlannerStore does not need but the app does. Kept off that interface
+        // deliberately: it describes what the shared *rules* require, and widening it would force
+        // Android to reimplement things it already has in Room for no gain.
+        exec("""
+        CREATE TABLE IF NOT EXISTS day_wagers (
+            dateString TEXT PRIMARY KEY,
+            stakedSeeds INTEGER NOT NULL,
+            blocksAtStake INTEGER NOT NULL,
+            placedAtMillis INTEGER NOT NULL DEFAULT 0,
+            isSettled INTEGER NOT NULL DEFAULT 0,
+            wasWon INTEGER NOT NULL DEFAULT 0
+        );
+        """)
+
+        exec("""
+        CREATE TABLE IF NOT EXISTS earned_badges (
+            badgeId TEXT PRIMARY KEY,
+            earnedOnDate TEXT NOT NULL,
+            earnedAtMillis INTEGER NOT NULL DEFAULT 0
+        );
+        """)
+
+        exec("""
+        CREATE TABLE IF NOT EXISTS day_templates (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            capturedFromDate TEXT NOT NULL DEFAULT '',
+            createdAtMillis INTEGER NOT NULL DEFAULT 0,
+            lastUsedAtMillis INTEGER NOT NULL DEFAULT 0,
+            timesUsed INTEGER NOT NULL DEFAULT 0,
+            isPartial INTEGER NOT NULL DEFAULT 0
+        );
+        """)
+
+        exec("""
+        CREATE TABLE IF NOT EXISTS day_template_blocks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            templateId INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'Work',
+            startTimeMinutes INTEGER NOT NULL,
+            durationMinutes INTEGER NOT NULL,
+            hasFixedTime INTEGER NOT NULL DEFAULT 1,
+            energyLevel TEXT NOT NULL DEFAULT 'HIGH_DEEP',
+            location TEXT NOT NULL DEFAULT '',
+            travelTimeMinutes INTEGER NOT NULL DEFAULT 0,
+            travelMode TEXT NOT NULL DEFAULT 'DRIVING',
+            returnsHomeAfter INTEGER NOT NULL DEFAULT 0,
+            isMeeting INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT ''
+        );
+        """)
+
+        exec("""
+        CREATE TABLE IF NOT EXISTS saved_places (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            label TEXT NOT NULL,
+            address TEXT NOT NULL DEFAULT '',
+            latitude REAL NOT NULL DEFAULT 0,
+            longitude REAL NOT NULL DEFAULT 0,
+            sortOrder INTEGER NOT NULL DEFAULT 0
         );
         """)
 
@@ -380,12 +447,12 @@ final class SqliteDatabase {
             (id, name, hasBeenNamed, level, currentXp, xpToNextLevel, seedsAvailable,
              totalSeedsHarvested, goldenSeeds, totalGoldenSeedsHarvested, autopilotEnergy,
              lastFedTimestamp, currentStreakDays, bestStreakDays, lastStreakDate, streakFreezes)
-        VALUES (0, '\(escape(profile.name))', \(profile.hasBeenNamed ? 1 : 0), \(profile.level),
+        VALUES (0, '\(escapeText(profile.name))', \(profile.hasBeenNamed ? 1 : 0), \(profile.level),
                 \(profile.currentXp), \(profile.xpToNextLevel), \(profile.seedsAvailable),
                 \(profile.totalSeedsHarvested), \(profile.goldenSeeds),
                 \(profile.totalGoldenSeedsHarvested), \(profile.autopilotEnergy),
                 \(profile.lastFedTimestamp), \(profile.currentStreakDays),
-                \(profile.bestStreakDays), '\(escape(profile.lastStreakDate))',
+                \(profile.bestStreakDays), '\(escapeText(profile.lastStreakDate))',
                 \(profile.streakFreezes));
         """)
     }
@@ -421,13 +488,13 @@ final class SqliteDatabase {
                 \(settings.moodNudgesEnabled ? 1 : 0), \(settings.taskRemindersEnabled ? 1 : 0),
                 \(settings.reminderLeadMinutes), \(settings.autoSyncCalendarsEnabled ? 1 : 0),
                 \(settings.privacyMaskingEnabled ? 1 : 0), \(settings.onboardingCompleted ? 1 : 0),
-                '\(escape(settings.weeklyHoursCsv))',
+                '\(escapeText(settings.weeklyHoursCsv))',
                 \(settings.locationAwareRemindersEnabled ? 1 : 0));
         """)
     }
 
     func readRitual(_ dateString: String) -> DailyRitualEntity? {
-        query("SELECT * FROM daily_rituals WHERE dateString = '\(escape(dateString))' LIMIT 1") { row in
+        query("SELECT * FROM daily_rituals WHERE dateString = '\(escapeText(dateString))' LIMIT 1") { row in
             DailyRitualEntity(
                 dateString: row.text("dateString"),
                 morningKickoffCompleted: row.bool("morningKickoffCompleted"),
@@ -442,9 +509,9 @@ final class SqliteDatabase {
         exec("""
         INSERT OR REPLACE INTO daily_rituals
             (dateString, morningKickoffCompleted, eveningWrapupCompleted, intention, reflection)
-        VALUES ('\(escape(ritual.dateString))', \(ritual.morningKickoffCompleted ? 1 : 0),
-                \(ritual.eveningWrapupCompleted ? 1 : 0), '\(escape(ritual.intention))',
-                '\(escape(ritual.reflection))');
+        VALUES ('\(escapeText(ritual.dateString))', \(ritual.morningKickoffCompleted ? 1 : 0),
+                \(ritual.eveningWrapupCompleted ? 1 : 0), '\(escapeText(ritual.intention))',
+                '\(escapeText(ritual.reflection))');
         """)
     }
 
@@ -474,8 +541,8 @@ final class SqliteDatabase {
             (id, pairingCode, myName, partnerName, partnerDateString, partnerCompleted,
              partnerTotal, partnerOverdue, partnerProgress, partnerUpdatedAtMillis,
              partnerStreakDays, partnerStreakFreezes, partnerKeptDaysThisWeek)
-        VALUES (0, '\(escape(pairing.pairingCode))', '\(escape(pairing.myName))',
-                '\(escape(pairing.partnerName))', '\(escape(pairing.partnerDateString))',
+        VALUES (0, '\(escapeText(pairing.pairingCode))', '\(escapeText(pairing.myName))',
+                '\(escapeText(pairing.partnerName))', '\(escapeText(pairing.partnerDateString))',
                 \(pairing.partnerCompleted), \(pairing.partnerTotal), \(pairing.partnerOverdue),
                 \(pairing.partnerProgress), \(pairing.partnerUpdatedAtMillis),
                 \(pairing.partnerStreakDays), \(pairing.partnerStreakFreezes),
@@ -492,7 +559,7 @@ final class SqliteDatabase {
         let before = sqlite3_total_changes(handle)
         exec("""
         INSERT OR IGNORE INTO seed_ledger (eventKey, seedsAwarded, reason, awardedAtMillis)
-        VALUES ('\(escape(eventKey))', \(seeds), '\(escape(reason))',
+        VALUES ('\(escapeText(eventKey))', \(seeds), '\(escapeText(reason))',
                 \(Int64(Date().timeIntervalSince1970 * 1000)));
         """)
         return sqlite3_total_changes(handle) > before
@@ -500,16 +567,16 @@ final class SqliteDatabase {
 
     /// Reclaims an award, returning how many seeds it was worth. Zero when there was none.
     func deleteLedger(_ eventKey: String) -> Int32 {
-        let amount = query("SELECT seedsAwarded FROM seed_ledger WHERE eventKey = '\(escape(eventKey))'") {
+        let amount = query("SELECT seedsAwarded FROM seed_ledger WHERE eventKey = '\(escapeText(eventKey))'") {
             $0.int32("seedsAwarded")
         }.first ?? 0
-        exec("DELETE FROM seed_ledger WHERE eventKey = '\(escape(eventKey))';")
+        exec("DELETE FROM seed_ledger WHERE eventKey = '\(escapeText(eventKey))';")
         return amount
     }
 
     // MARK: - Raw helpers
 
-    private func exec(_ sql: String) {
+    fileprivate func exec(_ sql: String) {
         var error: UnsafeMutablePointer<Int8>?
         if sqlite3_exec(handle, sql, nil, nil, &error) != SQLITE_OK, let error {
             assertionFailure("SQL failed: \(String(cString: error))\n\(sql)")
@@ -517,7 +584,7 @@ final class SqliteDatabase {
         }
     }
 
-    private func query<T>(_ sql: String, _ read: (Row) -> T) -> [T] {
+    fileprivate func query<T>(_ sql: String, _ read: (Row) -> T) -> [T] {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { return [] }
         defer { sqlite3_finalize(statement) }
@@ -531,7 +598,7 @@ final class SqliteDatabase {
 
     /// Doubling a quote is SQLite's own escape. Used only for the singleton writes above, which
     /// are built as literals; everything with user text in bulk goes through bound parameters.
-    private func escape(_ value: String) -> String { value.replacingOccurrences(of: "'", with: "''") }
+    fileprivate func escapeText(_ value: String) -> String { value.replacingOccurrences(of: "'", with: "''") }
 
     private func bind(_ statement: OpaquePointer?, _ index: inout Int32, _ value: String?) {
         if let value {
@@ -563,11 +630,161 @@ final class SqliteDatabase {
     }
 }
 
+
+// MARK: - Wagers, badges, templates, places
+
+extension SqliteDatabase {
+
+    func readWager(_ dateString: String) -> DayWagerEntity? {
+        query("SELECT * FROM day_wagers WHERE dateString = '\(escapeText(dateString))' LIMIT 1") { row in
+            DayWagerEntity(
+                dateString: row.text("dateString"),
+                stakedSeeds: row.int32("stakedSeeds"),
+                blocksAtStake: row.int32("blocksAtStake"),
+                placedAtMillis: row.int64("placedAtMillis"),
+                isSettled: row.bool("isSettled"),
+                wasWon: row.bool("wasWon")
+            )
+        }.first
+    }
+
+    func saveWager(_ wager: DayWagerEntity) {
+        exec("""
+        INSERT OR REPLACE INTO day_wagers
+            (dateString, stakedSeeds, blocksAtStake, placedAtMillis, isSettled, wasWon)
+        VALUES ('\(escapeText(wager.dateString))', \(wager.stakedSeeds), \(wager.blocksAtStake),
+                \(wager.placedAtMillis), \(wager.isSettled ? 1 : 0), \(wager.wasWon ? 1 : 0));
+        """)
+    }
+
+    func unsettledWagersBefore(_ dateString: String) -> [DayWagerEntity] {
+        query("SELECT * FROM day_wagers WHERE isSettled = 0 AND dateString < '\(escapeText(dateString))'") { row in
+            DayWagerEntity(
+                dateString: row.text("dateString"),
+                stakedSeeds: row.int32("stakedSeeds"),
+                blocksAtStake: row.int32("blocksAtStake"),
+                placedAtMillis: row.int64("placedAtMillis"),
+                isSettled: row.bool("isSettled"),
+                wasWon: row.bool("wasWon")
+            )
+        }
+    }
+
+    func earnedBadgeIds() -> Set<String> {
+        Set(query("SELECT badgeId FROM earned_badges") { $0.text("badgeId") })
+    }
+
+    func awardBadge(_ id: String, on date: String) {
+        exec("""
+        INSERT OR IGNORE INTO earned_badges (badgeId, earnedOnDate, earnedAtMillis)
+        VALUES ('\(escapeText(id))', '\(escapeText(date))', \(Int64(Date().timeIntervalSince1970 * 1000)));
+        """)
+    }
+
+    func readTemplates() -> [DayTemplateEntity] {
+        query("SELECT * FROM day_templates ORDER BY lastUsedAtMillis DESC, createdAtMillis DESC") { row in
+            DayTemplateEntity(
+                id: row.int64("id"),
+                name: row.text("name"),
+                capturedFromDate: row.text("capturedFromDate"),
+                createdAtMillis: row.int64("createdAtMillis"),
+                lastUsedAtMillis: row.int64("lastUsedAtMillis"),
+                timesUsed: row.int32("timesUsed"),
+                isPartial: row.bool("isPartial")
+            )
+        }
+    }
+
+    func readTemplateBlocks(_ templateId: Int64) -> [DayTemplateBlockEntity] {
+        query("SELECT * FROM day_template_blocks WHERE templateId = \(templateId) ORDER BY startTimeMinutes") { row in
+            DayTemplateBlockEntity(
+                id: row.int64("id"),
+                templateId: row.int64("templateId"),
+                title: row.text("title"),
+                category: row.text("category"),
+                startTimeMinutes: row.int32("startTimeMinutes"),
+                durationMinutes: row.int32("durationMinutes"),
+                hasFixedTime: row.bool("hasFixedTime"),
+                energyLevel: row.text("energyLevel"),
+                location: row.text("location"),
+                travelTimeMinutes: row.int32("travelTimeMinutes"),
+                travelMode: row.text("travelMode"),
+                returnsHomeAfter: row.bool("returnsHomeAfter"),
+                isMeeting: row.bool("isMeeting"),
+                notes: row.text("notes")
+            )
+        }
+    }
+
+    /// Saves a template and its blocks together, replacing any previous contents.
+    func saveTemplate(_ template: DayTemplateEntity, blocks: [DayTemplateBlockEntity]) {
+        exec("BEGIN TRANSACTION;")
+        exec("""
+        INSERT INTO day_templates (name, capturedFromDate, createdAtMillis, lastUsedAtMillis, timesUsed, isPartial)
+        VALUES ('\(escapeText(template.name))', '\(escapeText(template.capturedFromDate))',
+                \(template.createdAtMillis), \(template.lastUsedAtMillis), \(template.timesUsed),
+                \(template.isPartial ? 1 : 0));
+        """)
+        let newId = sqlite3_last_insert_rowid(handleForInsert)
+        for block in blocks {
+            exec("""
+            INSERT INTO day_template_blocks
+                (templateId, title, category, startTimeMinutes, durationMinutes, hasFixedTime,
+                 energyLevel, location, travelTimeMinutes, travelMode, returnsHomeAfter, isMeeting, notes)
+            VALUES (\(newId), '\(escapeText(block.title))', '\(escapeText(block.category))',
+                    \(block.startTimeMinutes), \(block.durationMinutes), \(block.hasFixedTime ? 1 : 0),
+                    '\(escapeText(block.energyLevel))', '\(escapeText(block.location))',
+                    \(block.travelTimeMinutes), '\(escapeText(block.travelMode))',
+                    \(block.returnsHomeAfter ? 1 : 0), \(block.isMeeting ? 1 : 0),
+                    '\(escapeText(block.notes))');
+            """)
+        }
+        exec("COMMIT;")
+    }
+
+    func markTemplateUsed(_ templateId: Int64) {
+        exec("""
+        UPDATE day_templates
+           SET timesUsed = timesUsed + 1, lastUsedAtMillis = \(Int64(Date().timeIntervalSince1970 * 1000))
+         WHERE id = \(templateId);
+        """)
+    }
+
+    func deleteTemplate(_ templateId: Int64) {
+        exec("BEGIN TRANSACTION;")
+        exec("DELETE FROM day_template_blocks WHERE templateId = \(templateId);")
+        exec("DELETE FROM day_templates WHERE id = \(templateId);")
+        exec("COMMIT;")
+    }
+
+    func readSavedPlaces() -> [SavedPlace] {
+        query("SELECT * FROM saved_places ORDER BY sortOrder, label") { row in
+            SavedPlace(
+                id: row.int64("id"),
+                label: row.text("label"),
+                address: row.text("address"),
+                latitude: row.optionalDouble("latitude") ?? 0,
+                longitude: row.optionalDouble("longitude") ?? 0
+            )
+        }
+    }
+
+    func savePlace(_ place: SavedPlace) {
+        exec("""
+        INSERT OR REPLACE INTO saved_places (\(place.id > 0 ? "id, " : "")label, address, latitude, longitude)
+        VALUES (\(place.id > 0 ? "\(place.id), " : "")'\(escapeText(place.label))',
+                '\(escapeText(place.address))', \(place.latitude), \(place.longitude));
+        """)
+    }
+
+    func deletePlace(_ id: Int64) { exec("DELETE FROM saved_places WHERE id = \(id);") }
+}
+
 /// One row, read by column name so the reads survive a column being added in the middle.
-private struct Row {
+fileprivate struct Row {
     let statement: OpaquePointer
 
-    private func index(_ name: String) -> Int32? {
+    fileprivate func index(_ name: String) -> Int32? {
         let count = sqlite3_column_count(statement)
         for i in 0..<count where String(cString: sqlite3_column_name(statement, i)) == name {
             return i
