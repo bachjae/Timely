@@ -39,17 +39,33 @@ class CompanionAndDragTest {
         updatedAtMillis = updatedAt
     )
 
-    // --- A shared Timmy is only as happy as the worse day ---
+    // --- A good day lifts a bad one, part of the way and not for ever ---
 
     @Test
-    fun `one person having a good day cannot carry the pair`() {
+    fun `a good day carries a bad one, without erasing it`() {
         val mine = day(completed = 5, total = 5, harmony = 95)
         val theirs = day(name = "Sam", completed = 0, total = 4, harmony = 20)
 
         val state = SharedCompanion.evaluate(mine, theirs, now)
 
-        assertEquals("the joint score averaged instead of taking the worse day", 20, state.jointProgress)
+        // Half the gap of 75 would be 37, but the ceiling is 25: Sam's 20 becomes 45, not the
+        // average of 57 and not the bare 20. Sam is still the one the day is about.
+        assertEquals(45, state.jointProgress)
+        assertEquals(25, state.carryApplied)
+        assertEquals("Sam", state.carriedName)
         assertEquals("Sam", state.needsAttentionFrom)
+    }
+
+    @Test
+    fun `the carry is spent after three days, so it cannot become the arrangement`() {
+        val mine = day(completed = 5, total = 5, harmony = 95)
+        val theirs = day(name = "Sam", completed = 0, total = 4, harmony = 20)
+
+        val fourthDay = SharedCompanion.evaluate(mine, theirs, now, carriedDaysRunning = 3)
+
+        assertEquals(0, fourthDay.carryApplied)
+        // Back to the worse day on its own, which is what the pair actually did.
+        assertEquals(20, fourthDay.jointProgress)
     }
 
     @Test
@@ -79,7 +95,9 @@ class CompanionAndDragTest {
         val state = SharedCompanion.evaluate(mine, theirs, now)
 
         assertEquals("You", state.needsAttentionFrom)
-        assertTrue("got: ${state.summary}", state.summary.contains("holding him back"))
+        // Being carried is the headline when it happens, and it names both sides of it: whose day
+        // covered for whose is the thing worth saying out loud.
+        assertTrue("got: ${state.summary}", state.summary.contains("Sam is carrying you"))
     }
 
     @Test

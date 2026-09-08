@@ -4,13 +4,13 @@ package com.example.domain.companion
  * The seam where a shared Timmy meets the network.
  *
  * Timely is offline-first with no accounts, and two phones cannot share anything without something
- * in between — so this is the one place that rule would have to bend. Rather than bend it now, the
- * whole feature is built against this interface, and the only implementation today is
- * [LocalCompanionSync], which keeps everything on the device.
+ * in between — so this is the one place that rule bends, and it bends here and nowhere else. Two
+ * implementations exist: [SupabaseCompanionSync], which reaches a real second phone, and
+ * [LocalCompanionSync], which keeps everything on the device and says so.
  *
- * That means the pairing flow, the joint-mood rules and the UI are all real and settled. Adding a
- * transport later is a new implementation of these four methods and nothing else — no change to
- * the domain, the storage, or any screen.
+ * The split is what keeps a build with no backend configured honest. The device-only version fails
+ * every method that needs another person rather than returning an empty success, because a shared
+ * streak nobody else can see is worse than no shared streak at all.
  */
 interface CompanionSync {
 
@@ -46,7 +46,57 @@ interface CompanionSync {
      * failure here means the action did not reach them, so the seeds should not be spent.
      */
     suspend fun send(code: String, action: CompanionAction, fromName: String): Result<Unit>
+
+    // --- Pair-owned state -------------------------------------------------------------------
+    //
+    // Everything below describes the two of them rather than either one, so it lives somewhere
+    // both phones can read it. Each has a default that fails honestly, which is what
+    // [LocalCompanionSync] wants: on a device-only build there is no second phone, and returning
+    // a cheerful empty result would let the UI show a shared streak that no one else can see.
+
+    /** The joint streak, the shared days, the carry allowance and the jar. */
+    suspend fun readPairState(code: String): Result<PairState> = notShared()
+
+    suspend fun writePairState(code: String, state: PairState): Result<Unit> = notShared()
+
+    /** Adds to the jar in one statement, so two simultaneous contributions cannot lose one. */
+    suspend fun addToJar(code: String, seeds: Int): Result<Int> = notShared()
+
+    /** Spends from it. Fails rather than overdrawing when the jar is short. */
+    suspend fun spendFromJar(code: String, seeds: Int): Result<Int> = notShared()
+
+    /** Offers to take something off the partner's day. Lands as something to accept or decline. */
+    suspend fun offerHandoff(code: String, handoff: Handoff): Result<Unit> = notShared()
+
+    /** Everything still waiting to be answered, in both directions. */
+    suspend fun fetchHandoffs(code: String): Result<List<Handoff>> = notShared()
+
+    suspend fun decideHandoff(code: String, id: String, accepted: Boolean): Result<Unit> = notShared()
+
+    suspend fun keepMemory(code: String, memory: Memory): Result<Unit> = notShared()
+
+    suspend fun fetchMemories(code: String): Result<List<Memory>> = notShared()
+
+    private fun <T> notShared(): Result<T> =
+        Result.failure(IllegalStateException("Nothing is shared with another phone yet."))
 }
+
+/**
+ * The state a pairing owns jointly.
+ *
+ * Written by whichever phone happens to be awake when a day closes, which is why it lives on the
+ * far side of the transport rather than on one device: two copies of a joint streak would disagree
+ * the first time one of them was offline at midnight, and there would be no way to say which was
+ * right.
+ */
+data class PairState(
+    val streak: SharedStreak.State = SharedStreak.State(),
+    /** Days both of them kept. What the pet's growth is counted from, and nothing else. */
+    val sharedDays: Int = 0,
+    /** Days running that one of them has been carried, so the carry can run out. */
+    val carriedDays: Int = 0,
+    val jar: SeedJar = SeedJar()
+)
 
 /**
  * The on-device implementation: everything is stored locally and nothing leaves the phone.

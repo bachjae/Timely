@@ -30,6 +30,7 @@ import com.example.domain.gamification.HabitatCatalog
 import com.example.domain.gamification.StreakEngine
 import com.example.data.local.CompanionPairingEntity
 import com.example.domain.companion.CompanionAction
+import com.example.domain.companion.Handoff
 import com.example.domain.companion.CompanionStore
 import com.example.domain.companion.SharedGoal
 import com.example.domain.companion.SharedGoalProgress
@@ -191,9 +192,31 @@ class PlannerRepository(
         val cost = when (action) {
             is CompanionAction.Nudge -> CompanionAction.Nudge.COST_SEEDS
             CompanionAction.Rescue -> CompanionAction.Rescue.COST_SEEDS
+            // Free, both of them, and for different reasons. A thinking-of-you asks nothing of the
+            // other person, so charging for it would be charging for affection; a hand-over is an
+            // offer to do work, and charging someone to volunteer is simply backwards.
+            CompanionAction.Thinking -> CompanionAction.Thinking.COST_SEEDS
+            is CompanionAction.HandOver -> CompanionAction.HandOver.COST_SEEDS
         }
         if (profile.seedsAvailable < cost) {
             return Result.failure(IllegalStateException("Not enough seeds — that costs $cost."))
+        }
+
+        // A hand-over is not a doorbell: it waits in its own table until the other person answers,
+        // so it goes down a different path rather than through the action feed.
+        if (action is CompanionAction.HandOver) {
+            return companionSync.offerHandoff(
+                code = pairing.pairingCode,
+                handoff = Handoff(
+                    id = "",
+                    fromName = profile.name,
+                    title = action.title,
+                    category = action.category,
+                    durationMinutes = action.durationMinutes,
+                    dateString = action.dateString,
+                    note = action.note
+                )
+            )
         }
 
         return companionSync.send(pairing.pairingCode, action, profile.name)
