@@ -208,6 +208,26 @@ class CalendarSyncServiceTest {
         override suspend fun getTasksForSubscription(subscriptionId: Long): List<TaskBlockEntity> =
             tasks.values.filter { it.calendarSubscriptionId == subscriptionId }
 
+        override suspend fun getTasksWithLocation(): List<TaskBlockEntity> =
+            tasks.values.filter { it.location.isNotBlank() }
+
+        override suspend fun getRecurrenceSeeds(): List<TaskBlockEntity> =
+            tasks.values.filter { it.recurrenceRule.isNotBlank() && !it.isBacklog }
+
+        override suspend fun getSeries(seriesId: Long): List<TaskBlockEntity> =
+            tasks.values
+                .filter { it.id == seriesId || it.recurrenceParentId == seriesId }
+                .sortedBy { it.dateString }
+
+        override suspend fun deleteSeriesFrom(seriesId: Long, fromDate: String) {
+            tasks.values
+                .filter { it.recurrenceParentId == seriesId && it.dateString >= fromDate }
+                .forEach { tasks.remove(it.id) }
+        }
+
+        override suspend fun getImportedTasksExcludingSubscription(subscriptionId: Long): List<TaskBlockEntity> =
+            tasks.values.filter { it.calendarSubscriptionId != 0L && it.calendarSubscriptionId != subscriptionId }
+
         override suspend fun deleteTasksForSubscription(subscriptionId: Long) {
             tasks.values.filter { it.calendarSubscriptionId == subscriptionId }
                 .forEach { tasks.remove(it.id) }

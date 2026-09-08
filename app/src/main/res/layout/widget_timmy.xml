@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The home-screen widget.
+
+  RemoteViews rather than Glance on purpose: a widget is inflated by the launcher's process, and a
+  plain layout has no dependency that can go missing there. The whole surface is one click target
+  that opens the app.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:padding="12dp"
+    android:background="@drawable/widget_background">
+
+    <ImageView
+        android:id="@+id/widget_timmy"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:contentDescription="@string/widget_timmy_description"
+        android:scaleType="fitCenter"
+        android:src="@drawable/timmy_mood_flow" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="12dp"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_phrase"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:textColor="#0F172A"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textColor="#64748B"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!--
+      Ticking the next block off without opening the app. Its own click target, separate from the
+      root's, so the rest of the widget still opens the app.
+    -->
+    <TextView
+        android:id="@+id/widget_tick"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:gravity="center"
+        android:text="@string/widget_tick_label"
+        android:textSize="20sp"
+        android:textColor="#4F46E5"
+        android:contentDescription="@string/widget_tick_description"
+        android:background="@drawable/widget_tick_background" />
+</LinearLayout>

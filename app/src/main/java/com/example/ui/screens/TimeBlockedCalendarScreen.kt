@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -39,17 +41,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
+import com.example.data.local.BlockItemEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.engine.TravelTimeManager
 import com.example.data.repository.SampleDataProvider
 import com.example.ui.components.TaskBlockCard
 import com.example.ui.theme.AccentEmerald
@@ -58,9 +71,12 @@ import com.example.ui.theme.BorderCrisp
 import com.example.ui.theme.Slate100
 import com.example.ui.theme.Slate200
 import com.example.ui.theme.Slate400
+import com.example.ui.theme.Slate450
 import com.example.ui.theme.Slate500
 import com.example.ui.theme.Slate700
 import com.example.ui.theme.Slate900
+import com.example.ui.schedule.VisibleHourRange
+import com.example.ui.schedule.DragReschedule
 import com.example.ui.viewmodel.NavigationTab
 import com.example.ui.viewmodel.PlannerUiState
 import com.example.ui.viewmodel.PlannerViewModel
@@ -68,6 +84,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun TimeBlockedCalendarScreen(
@@ -77,17 +94,23 @@ fun TimeBlockedCalendarScreen(
 ) {
     val listState = rememberLazyListState()
 
-    // Hourly range: 07:00 to 22:00 (7 AM to 10 PM)
-    val startHour = 7
-    val endHour = 22
-    val hoursRange = remember { (startHour..endHour).toList() }
+    // Derived from the working window and widened to cover every block on the day, so nothing
+    // scheduled can fall outside the grid. This was hardcoded 07:00-22:00, which silently hid
+    // early-morning and late-night blocks with no indication they existed.
+    val visibleHours = remember(uiState.scheduledTasks, uiState.settings) {
+        VisibleHourRange.forDay(uiState.scheduledTasks, uiState.settings)
+    }
+    val startHour = visibleHours.first
+    val hoursRange = remember(visibleHours) { visibleHours.toList() }
 
-    // Current hour & minute for auto-scroll and current-time line
-    val currentCalendar = remember { Calendar.getInstance() }
-    val currentHourNow = currentCalendar.get(Calendar.HOUR_OF_DAY)
-    val currentMinuteNow = currentCalendar.get(Calendar.MINUTE)
-    val todayString = remember { SampleDataProvider.getTodayDateString() }
-    val isTodaySelected = uiState.selectedDate == todayString
+    // The clock is read from the ViewModel's minute tick rather than captured once at composition.
+    // A remembered Calendar froze "now" at whatever time the screen first opened, so the
+    // current-time line and today's highlight stopped moving -- and stayed on yesterday's date
+    // after midnight.
+    val nowMinutes = uiState.currentMinuteOfDay
+    val currentHourNow = nowMinutes / 60
+    val currentMinuteNow = nowMinutes % 60
+    val isTodaySelected = uiState.selectedDate == uiState.todayDateString
 
     // Filter mode: ALL, PENDING, COMPLETED
     var statusFilter by remember { mutableStateOf("ALL") }
@@ -109,17 +132,24 @@ fun TimeBlockedCalendarScreen(
         uiState.scheduledTasks.count { it.isCompleted }
     }
 
+    // The day's journeys, so travel is visible on the calendar rather than only in analytics.
+    val dayTrips = remember(uiState.scheduledTasks) {
+        TravelTimeManager.extractCommuteTrips(uiState.scheduledTasks)
+    }
+    val dayTravelMinutes = remember(dayTrips) { dayTrips.sumOf { it.travelTimeMinutes } }
+
     // Auto-scroll to current hour slot on launch or date change
-    LaunchedEffect(uiState.selectedDate) {
+    LaunchedEffect(uiState.selectedDate, hoursRange.size) {
+        if (hoursRange.isEmpty()) return@LaunchedEffect
         val targetSlotIndex = (currentHourNow - startHour).coerceIn(0, hoursRange.size - 1)
-        // Add 3 to offset the header items (top bar, week strip, metrics)
-        listState.animateScrollToItem((targetSlotIndex + 3).coerceAtLeast(0))
+        // Offset past the header items (top bar, week strip, metrics) that precede the hour rows.
+        listState.animateScrollToItem((targetSlotIndex + HEADER_ITEM_COUNT).coerceAtLeast(0))
     }
 
     // Date formatting helpers
     val displayMonthYear = remember(uiState.selectedDate) {
         try {
-            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             val date = sdf.parse(uiState.selectedDate) ?: Date()
             val monthSdf = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
             monthSdf.format(date)
@@ -199,7 +229,7 @@ fun TimeBlockedCalendarScreen(
                             color = if (isTodaySelected) Slate900 else Slate100,
                             border = BorderStroke(1.dp, if (isTodaySelected) Slate900 else BorderCrisp),
                             modifier = Modifier
-                                .clickable { viewModel.setSelectedDate(todayString) }
+                                .clickable { viewModel.setSelectedDate(uiState.todayDateString) }
                                 .testTag("btn_jump_today")
                         ) {
                             Text(
@@ -268,7 +298,7 @@ fun TimeBlockedCalendarScreen(
             ) {
                 items(weekDays) { day ->
                     val isSelected = day.dateString == uiState.selectedDate
-                    val isDayToday = day.dateString == todayString
+                    val isDayToday = day.dateString == uiState.todayDateString
                     val hasTasks = uiState.allTasks.any { it.dateString == day.dateString }
 
                     Column(
@@ -326,7 +356,12 @@ fun TimeBlockedCalendarScreen(
             }
         }
 
-        // 3. Daily Summary & Filter Bar
+        // 3. Daily summary, then the filter.
+        //
+        //    These shared one `SpaceBetween` row: three stat columns on the left and three chips
+        //    on the right, all fighting for the same width. The chips were squeezed to a few
+        //    characters and the stat labels wrapped into each other. They are two different
+        //    things, so they get two rows.
         item(key = "metrics_bar") {
             Card(
                 modifier = Modifier
@@ -336,26 +371,21 @@ fun TimeBlockedCalendarScreen(
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, BorderCrisp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Stats
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${uiState.scheduledTasks.size} blocks",
+                                text = "${uiState.scheduledTasks.size} block${if (uiState.scheduledTasks.size == 1) "" else "s"}",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 ),
-                                color = Slate900
+                                color = Slate900,
+                                maxLines = 1
                             )
                             val durationFormatted = if (totalPlannedMinutes >= 60) {
                                 "${totalPlannedMinutes / 60}h ${totalPlannedMinutes % 60}m"
@@ -365,55 +395,98 @@ fun TimeBlockedCalendarScreen(
                             Text(
                                 text = "$durationFormatted planned",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate500
+                                color = Slate500,
+                                maxLines = 1
                             )
                         }
 
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(28.dp)
+                                .height(30.dp)
                                 .background(BorderCrisp)
                         )
 
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "$completedCount done",
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 ),
-                                color = AccentEmerald
+                                color = AccentEmerald,
+                                maxLines = 1
                             )
                             val progressPercent = if (uiState.scheduledTasks.isNotEmpty()) {
                                 (completedCount * 100) / uiState.scheduledTasks.size
                             } else 0
                             Text(
-                                text = "$progressPercent% progress",
+                                text = "$progressPercent% complete",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Slate500
+                                color = Slate500,
+                                maxLines = 1
                             )
+                        }
+
+                        if (dayTravelMinutes > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(30.dp)
+                                    .background(BorderCrisp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (dayTravelMinutes >= 60) {
+                                        "${dayTravelMinutes / 60}h ${dayTravelMinutes % 60}m"
+                                    } else {
+                                        "${dayTravelMinutes}m"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    ),
+                                    color = Slate900,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "travelling",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Slate500,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
 
-                    // Filter Chips (All, Pending, Done)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("ALL" to "All", "PENDING" to "Todo", "COMPLETED" to "Done").forEach { (key, label) ->
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("ALL" to "All", "PENDING" to "To do", "COMPLETED" to "Done").forEach { (key, label) ->
                             val active = statusFilter == key
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = if (active) Slate900 else Slate100,
                                 border = BorderStroke(1.dp, if (active) Slate900 else BorderCrisp),
-                                modifier = Modifier.clickable { statusFilter = key }
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { statusFilter = key }
+                                    .testTag("calendar_filter_$key")
                             ) {
                                 Text(
                                     text = label,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelSmall.copy(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                    style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp
+                                        fontSize = 12.sp
                                     ),
-                                    color = if (active) Color.White else Slate700
+                                    color = if (active) Color.White else Slate700,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -422,7 +495,7 @@ fun TimeBlockedCalendarScreen(
             }
         }
 
-        // 4. Hourly Timeline Partition (07:00 to 22:00)
+        // 4. Hourly timeline, over the derived visible range
         items(hoursRange, key = { "hour_slot_$it" }) { hour ->
             val slotStartMinutes = hour * 60
             val slotEndMinutes = (hour + 1) * 60
@@ -453,6 +526,12 @@ fun TimeBlockedCalendarScreen(
                 onMoveToBacklog = { task -> viewModel.moveTaskToBacklog(task) },
                 onEdit = { task -> viewModel.openAddTaskDialog(task) },
                 onDelete = { task -> viewModel.deleteTask(task) },
+                onStopRepeating = { task -> viewModel.deleteSeriesFromHere(task) },
+                onRescheduleTo = { task, minutes -> viewModel.rescheduleTaskTo(task, minutes) },
+                blockItems = uiState.blockItems,
+                expandedBlockIds = uiState.expandedBlockIds,
+                onToggleItemsExpanded = { id -> viewModel.toggleBlockExpanded(id) },
+                onToggleItem = { item, done -> viewModel.setBlockItemDone(item, done) },
                 maskTitles = uiState.settings.privacyMaskingEnabled
             )
         }
@@ -466,6 +545,7 @@ private fun HourlySlotRow(
     currentMinute: Int?,
     tasks: List<TaskBlockEntity>,
     onSlotClick: () -> Unit,
+    onRescheduleTo: (TaskBlockEntity, Int) -> Unit,
     onToggleCompletion: (TaskBlockEntity) -> Unit,
     onTogglePin: (TaskBlockEntity) -> Unit,
     onToggleDefensiveLock: (TaskBlockEntity) -> Unit,
@@ -475,6 +555,17 @@ private fun HourlySlotRow(
     onMoveToBacklog: (TaskBlockEntity) -> Unit,
     onEdit: (TaskBlockEntity) -> Unit,
     onDelete: (TaskBlockEntity) -> Unit,
+    onStopRepeating: (TaskBlockEntity) -> Unit,
+    /**
+     * What lives inside each block, keyed by block.
+     *
+     * Threaded through rather than looked up per row: the hour grid renders every hour of the day,
+     * and a subscription per row would be dozens of them for a handful of blocks.
+     */
+    blockItems: Map<Long, List<BlockItemEntity>>,
+    expandedBlockIds: Set<Long>,
+    onToggleItemsExpanded: (Long) -> Unit,
+    onToggleItem: (BlockItemEntity, Boolean) -> Unit,
     maskTitles: Boolean
 ) {
     val displayTimeLabel = remember(hour) {
@@ -484,7 +575,7 @@ private fun HourlySlotRow(
             else -> hour
         }
         val amPm = if (hour >= 12) "PM" else "AM"
-        String.format("%02d:00 %s", displayHour, amPm)
+        String.format(Locale.getDefault(), "%02d:00 %s", displayHour, amPm)
     }
 
     Row(
@@ -545,19 +636,35 @@ private fun HourlySlotRow(
                     modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
                 ) {
                     tasks.forEach { task ->
-                        TaskBlockCard(
+                        // The journey to a block belongs on the calendar next to it, not only in
+                        // analytics. Travel time was being held open in the schedule and shown
+                        // nowhere in the day, so the gap before a block looked like dead space.
+                        if (task.travelTimeMinutes > 0) {
+                            TravelLegRow(task)
+                        }
+                        DraggableBlock(
                             task = task,
-                            onToggleCompletion = { onToggleCompletion(task) },
-                            onTogglePin = { onTogglePin(task) },
-                            onToggleDefensiveLock = { onToggleDefensiveLock(task) },
-                            onStartFocus = { onStartFocus(task) },
-                            onMeetingRanLong = { extra -> onMeetingRanLong(task, extra) },
-                            onDeferToTomorrow = { onDeferToTomorrow(task) },
-                            onMoveToBacklog = { onMoveToBacklog(task) },
-                            onEdit = { onEdit(task) },
-                            onDelete = { onDelete(task) },
-                            maskTitle = maskTitles
-                        )
+                            onRescheduleTo = { minutes -> onRescheduleTo(task, minutes) }
+                        ) {
+                            TaskBlockCard(
+                                task = task,
+                                onToggleCompletion = { onToggleCompletion(task) },
+                                onTogglePin = { onTogglePin(task) },
+                                onToggleDefensiveLock = { onToggleDefensiveLock(task) },
+                                onStartFocus = { onStartFocus(task) },
+                                onMeetingRanLong = { extra -> onMeetingRanLong(task, extra) },
+                                onDeferToTomorrow = { onDeferToTomorrow(task) },
+                                onMoveToBacklog = { onMoveToBacklog(task) },
+                                onEdit = { onEdit(task) },
+                                onDelete = { onDelete(task) },
+                                onStopRepeating = { onStopRepeating(task) },
+                                items = blockItems[task.id].orEmpty(),
+                                itemsExpanded = task.id in expandedBlockIds,
+                                onToggleItemsExpanded = { onToggleItemsExpanded(task.id) },
+                                onToggleItem = onToggleItem,
+                                maskTitle = maskTitles
+                            )
+                        }
                     }
                 }
             } else {
@@ -590,12 +697,148 @@ private fun HourlySlotRow(
                         Text(
                             text = "Add block at $displayTimeLabel",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = Slate400
+                            color = Slate450
                         )
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Wraps a block so it can be picked up and moved to another time.
+ *
+ * Long-press to lift, drag to move. A long press rather than a plain drag because the grid is
+ * inside a vertically scrolling list, and a bare drag gesture would fight the scroll — pressing
+ * first is what tells the two apart.
+ *
+ * A pinned block refuses to move: the pin is a promise that Auto-Schedule will not move it, and a
+ * gesture that quietly overrode that would make the pin meaningless. Everything else lifts.
+ */
+@Composable
+private fun DraggableBlock(
+    task: TaskBlockEntity,
+    onRescheduleTo: (Int) -> Unit,
+    content: @Composable () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val pxPerHour = with(density) { DragReschedule.DP_PER_HOUR.dp.toPx() }
+
+    var dragPx by remember(task.id) { mutableFloatStateOf(0f) }
+    var isDragging by remember(task.id) { mutableStateOf(false) }
+
+    val proposedStart = DragReschedule.startForDrag(
+        originalStartMinutes = task.startTimeMinutes,
+        dragPx = dragPx,
+        pxPerHour = pxPerHour,
+        durationMinutes = task.durationMinutes
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(if (isDragging) 1f else 0f)
+            .offset { IntOffset(0, dragPx.roundToInt()) }
+            .pointerInput(task.id, task.isPinned) {
+                if (task.isPinned) return@pointerInput
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        isDragging = true
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        dragPx += amount.y
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        val landedOn = DragReschedule.startForDrag(
+                            task.startTimeMinutes, dragPx, pxPerHour, task.durationMinutes
+                        )
+                        dragPx = 0f
+                        if (DragReschedule.isRealMove(task.startTimeMinutes, landedOn)) {
+                            onRescheduleTo(landedOn)
+                        }
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        dragPx = 0f
+                    }
+                )
+            }
+    ) {
+        content()
+
+        // The time it will land on, following the finger. Dragging without this is guesswork.
+        if (isDragging) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 10.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = Slate900
+            ) {
+                Text(
+                    text = TravelTimeManager.formatMinutesToTime(proposedStart),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The journey that has to happen before a block starts: how long, how far, and when to leave.
+ *
+ * Only rendered for a block that actually carries a measured or entered travel time -- the app
+ * never invents one, so an empty leg means "we do not know", not "no distance".
+ */
+@Composable
+private fun TravelLegRow(task: TaskBlockEntity) {
+    val departure = (task.startTimeMinutes - task.travelTimeMinutes).coerceAtLeast(0)
+    val origin = task.originLocation.trim().ifBlank { "your last stop" }
+    val destination = task.location.trim().ifBlank { "there" }
+    val distance = task.distanceKm
+        ?.takeIf { it > 0.0 }
+        ?.let { " · ${TravelTimeManager.formatDistance(it)}" }
+        .orEmpty()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Slate100)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(text = TravelTimeManager.getTravelModeEmoji(task.travelMode), fontSize = 14.sp)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${task.travelTimeMinutes}m to $destination$distance",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+                color = Slate900,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "from $origin",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = Slate500,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = "Leave ${TravelTimeManager.formatMinutesToTime(departure)}",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
+            color = Slate700,
+            maxLines = 1
+        )
     }
 }
 
@@ -606,7 +849,7 @@ private data class DayInfo(
 )
 
 private fun generateWeekDays(centerDate: String): List<DayInfo> {
-    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     val cal = Calendar.getInstance()
     try {
         cal.time = sdf.parse(centerDate) ?: Date()
@@ -635,3 +878,9 @@ private fun generateWeekDays(centerDate: String): List<DayInfo> {
     }
     return days
 }
+
+/**
+ * Header rows that precede the hour grid in the calendar's LazyColumn (top bar, week strip,
+ * metrics). Auto-scroll skips past them to land on the current hour.
+ */
+private const val HEADER_ITEM_COUNT = 3

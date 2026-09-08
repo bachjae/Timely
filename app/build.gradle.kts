@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -9,6 +10,33 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+/**
+ * Optional local debug keystore. Present on a machine that has one, absent on a fresh clone and
+ * on CI; the debug signing config adapts rather than failing the build.
+ */
+val repoDebugKeystore = rootProject.file("debug.keystore")
+
+/**
+ * A value from local.properties, or the environment on CI, or empty.
+ *
+ * Gradle loads gradle.properties on its own but not local.properties, which is the file the
+ * Android world keeps machine-specific settings in and the one .gitignore already covers. Reading
+ * it explicitly is the difference between the key reaching the app and silently not: an empty
+ * BuildConfig field compiles perfectly and produces a build where the feature is simply off.
+ */
+fun localSecret(propertyName: String, environmentName: String): String {
+  val file = rootProject.file("local.properties")
+  if (file.exists()) {
+    val properties = Properties()
+    file.inputStream().use { properties.load(it) }
+    val value = properties.getProperty(propertyName)
+    if (!value.isNullOrBlank()) return value
+  }
+  return System.getenv(environmentName).orEmpty()
+}
+
+
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -17,10 +45,15 @@ android {
     applicationId = "com.aistudio.autoplan.kpqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0-demo"
+    versionCode = 15
+    versionName = "0.11.0-demo"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Supabase, for the shared-companion transport. Absent on a fresh clone, which is
+    // deliberate: the app falls back to the on-device stub rather than failing to build.
+    buildConfigField("String", "SUPABASE_URL", "\"${localSecret("supabase.url", "SUPABASE_URL")}\"")
+    buildConfigField("String", "SUPABASE_ANON_KEY", "\"${localSecret("supabase.anonKey", "SUPABASE_ANON_KEY")}\"")
   }
 
   signingConfigs {
@@ -31,11 +64,21 @@ android {
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+    // A checked-out-fresh clone has no debug.keystore -- the file is gitignored, since it is a
+    // local convenience rather than something the project ships. Declaring the config
+    // unconditionally made `validateSigningDebug` fail on any machine that had not built before,
+    // CI included, so the release workflow could never produce an APK.
+    //
+    // When the file is there it is used, which keeps a developer's successive debug builds
+    // signed by the same key so they install over each other. When it is not, the debug variant
+    // falls back to AGP's own auto-generated debug key below.
+    if (repoDebugKeystore.exists()) {
+      create("debugConfig") {
+        storeFile = repoDebugKeystore
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+      }
     }
   }
 
@@ -46,7 +89,13 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
-    debug { signingConfig = signingConfigs.getByName("debugConfig") }
+    debug {
+      // "debug" is the signing config AGP always provides, backed by the standard
+      // ~/.android/debug.keystore it generates on demand.
+      signingConfig = signingConfigs.getByName(
+        if (repoDebugKeystore.exists()) "debugConfig" else "debug"
+      )
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
@@ -84,6 +133,20 @@ googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.W
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  // The rules both apps obey. See :shared -- everything in there is platform-free by
+  // construction, which is what lets the iOS app compute a shared companion's mood the same way
+  // rather than approximately the same way.
+  implementation(project(":shared"))
+  // play-services-basement drags in androidx.fragment 1.1.0, which predates the Activity Result
+  // API. registerForActivityResult -- used for the notification and calendar permission prompts --
+  // is not safe against that version, and lint fails the build on it. This raises the transitive
+  // version without adding Fragment as a direct dependency; the app itself uses no Fragments.
+  constraints {
+    implementation(libs.androidx.fragment) {
+      because("registerForActivityResult requires Fragment 1.3.0+; a transitive dep pins 1.1.0")
+    }
+  }
+
   implementation(platform(libs.androidx.compose.bom))
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
@@ -106,6 +169,10 @@ dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
+  // Drawing the pairing code as a QR, on the device, with no service involved. Reading six
+  // characters aloud is the step where a shared pet dies: one mistyped character, two confused
+  // people, nobody tries again.
+  implementation(libs.zxing.core)
   // implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)

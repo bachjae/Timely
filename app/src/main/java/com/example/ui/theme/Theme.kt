@@ -1,7 +1,6 @@
 package com.example.ui.theme
 
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -73,9 +72,17 @@ fun AutoPlanTheme(
     )
 }
 
+/**
+ * Legacy alias kept for any preview or entry point still referring to the template's theme name.
+ *
+ * It deliberately does *not* default to [isSystemInDarkTheme]. Dark mode is unfinished: the
+ * screens still paint a number of surfaces with literal light colours, so switching the scheme
+ * under them produces dark-on-dark text rather than a dark theme. Until that pass happens, a
+ * device in dark mode gets the light design, which is legible, instead of a broken one.
+ */
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {

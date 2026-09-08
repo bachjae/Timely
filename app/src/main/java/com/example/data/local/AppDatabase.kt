@@ -13,9 +13,21 @@ import androidx.room.RoomDatabase
         MascotProfileEntity::class,
         DailyContractEntity::class,
         CalendarSubscriptionEntity::class,
-        AppSettingsEntity::class
+        AppSettingsEntity::class,
+        SeedLedgerEntity::class,
+        SavedPlaceEntity::class,
+        CompanionPairingEntity::class,
+        DayWagerEntity::class,
+        EarnedBadgeEntity::class,
+        HabitatItemEntity::class,
+        DailyQuestEntity::class,
+        DayTemplateEntity::class,
+        DayTemplateBlockEntity::class,
+        BlockItemEntity::class,
+        SharedMemoryEntity::class,
+        HandoffEntity::class
     ],
-    version = 5,
+    version = 14,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -26,6 +38,17 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dailyContractDao(): DailyContractDao
     abstract fun calendarSubscriptionDao(): CalendarSubscriptionDao
     abstract fun appSettingsDao(): AppSettingsDao
+    abstract fun seedLedgerDao(): SeedLedgerDao
+    abstract fun savedPlaceDao(): SavedPlaceDao
+    abstract fun companionPairingDao(): CompanionPairingDao
+    abstract fun dayWagerDao(): DayWagerDao
+    abstract fun earnedBadgeDao(): EarnedBadgeDao
+    abstract fun habitatItemDao(): HabitatItemDao
+    abstract fun dailyQuestDao(): DailyQuestDao
+    abstract fun dayTemplateDao(): DayTemplateDao
+    abstract fun blockItemDao(): BlockItemDao
+    abstract fun sharedMemoryDao(): SharedMemoryDao
+    abstract fun handoffDao(): HandoffDao
 
     companion object {
         @Volatile

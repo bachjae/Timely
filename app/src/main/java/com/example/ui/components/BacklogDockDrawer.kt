@@ -48,7 +48,7 @@ import com.example.ui.theme.OnLimeContainer
 @Composable
 fun BacklogDockDrawer(
     backlogTasks: List<TaskBlockEntity>,
-    onScheduleTask: (TaskBlockEntity, Int) -> Unit,
+    onScheduleTask: (TaskBlockEntity) -> Unit,
     onAddNewBacklogTask: () -> Unit,
     onDeleteTask: (TaskBlockEntity) -> Unit,
     onClose: () -> Unit,
@@ -77,7 +77,7 @@ fun BacklogDockDrawer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Backlog & Unscheduled Dock",
+                        text = "Unscheduled",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = DarkCharcoal
                     )
@@ -101,7 +101,7 @@ fun BacklogDockDrawer(
             }
 
             Text(
-                text = "Tap 'Schedule' to drop tasks into your dynamic calendar",
+                text = "Tap Schedule and Timely finds the next slot that fits.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 4.dp)
@@ -117,7 +117,7 @@ fun BacklogDockDrawer(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "All tasks scheduled! Tap '+ New Task' to add more.",
+                        text = "Everything's scheduled.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -132,7 +132,9 @@ fun BacklogDockDrawer(
                     items(backlogTasks, key = { it.id }) { task ->
                         BacklogItemCard(
                             task = task,
-                            onSchedule = { onScheduleTask(task, 540) }, // default 9:00 AM
+                            // No fixed hour. This used to ask for 9:00 AM for every task, which
+                            // dropped it on top of whatever was already there.
+                            onSchedule = { onScheduleTask(task) },
                             onDelete = { onDeleteTask(task) }
                         )
                     }
@@ -159,7 +161,7 @@ fun BacklogDockDrawer(
                     Icon(Icons.Filled.Add, contentDescription = "Add", tint = Color.White, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Add Unscheduled Task",
+                        text = "Add an unscheduled task",
                         color = Color.White,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                     )

@@ -44,12 +44,45 @@ class TaskReminderWorker(
             alreadyNotified = notified
         )
 
+        // Read once for the whole pass, not once per reminder: it is the same position either way,
+        // and this is only ever the fix the system already had.
+        val whereIAm = if (settings.locationAwareRemindersEnabled) {
+            WhereYouAre.lastKnown(context)
+        } else {
+            WhereYouAre.Reading.Unknown
+        }
+
         for (reminder in due) {
+            val verdict = if (reminder.kind == ScheduleReminderPlanner.Kind.LEAVE_NOW) {
+                WhereYouAre.judge(
+                    reading = whereIAm,
+                    destinationLat = reminder.task.latitude,
+                    destinationLon = reminder.task.longitude,
+                    expectedMetres = reminder.task.distanceKm?.times(1000)
+                )
+            } else {
+                WhereYouAre.Verdict.NO_OPINION
+            }
+
+            // Already standing in the gym: being told to set off for it is noise. Marked as
+            // handled so it does not come round again on the next wake.
+            if (verdict == WhereYouAre.Verdict.ALREADY_THERE) {
+                notified += reminder.dedupeKey
+                continue
+            }
+
+            val message = if (verdict == WhereYouAre.Verdict.FURTHER_THAN_PLANNED) {
+                reminder.message + " You're further out than that journey assumed — go now."
+            } else {
+                reminder.message
+            }
+
             AppNotifications.postScheduleReminder(
                 context = context,
                 taskId = reminder.task.id,
+                variant = reminder.kind.ordinal,
                 title = reminder.title,
-                message = reminder.message
+                message = message
             )
             notified += reminder.dedupeKey
         }

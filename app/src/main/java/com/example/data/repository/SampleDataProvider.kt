@@ -10,8 +10,16 @@ import java.util.Locale
 
 object SampleDataProvider {
 
+    /**
+     * The date key every table is written under.
+     *
+     * Locale.US is deliberate and load-bearing, not boilerplate. With Locale.getDefault() a device
+     * set to a non-Gregorian calendar (Thai Buddhist, Umm al-Qura) formats the year in that
+     * calendar -- "2569-09-04" -- so keys written on one device would not match keys parsed on
+     * another, and the day's schedule would simply not be found.
+     */
     fun getTodayDateString(): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         return sdf.format(Date())
     }
 
@@ -22,7 +30,7 @@ object SampleDataProvider {
     }
 
     fun getDateOffset(daysOffset: Int, fromDate: String? = null): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val calendar = Calendar.getInstance()
         if (!fromDate.isNullOrBlank()) {
             try {

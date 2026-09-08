@@ -2,20 +2,25 @@ package com.example
 
 import android.Manifest
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
+import com.example.domain.companion.PairingLink
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +35,11 @@ import com.example.domain.notifications.BackgroundWork
 import com.example.ui.components.AddEditTaskDialog
 import com.example.ui.components.AddHabitDialog
 import com.example.ui.components.CsvExportDialog
+import com.example.ui.components.DayTemplateSheet
+import com.example.ui.components.RunningLateSheet
 import com.example.ui.components.CustomBottomNavDock
 import com.example.ui.components.EveningWrapupDialog
+import com.example.ui.screens.WeeklyReviewScreen
 import com.example.ui.components.MorningKickoffDialog
 import com.example.ui.components.SyncHubDialog
 import com.example.ui.screens.AnalyticsScreen
@@ -77,6 +85,8 @@ class MainActivity : ComponentActivity() {
         // just wakes the app on a cadence; no server or push service is involved.
         BackgroundWork.schedule(applicationContext)
 
+        joinFromLink(intent)
+
         setContent {
             AutoPlanTheme {
                 // The permission prompt is no longer fired on launch: onboarding asks in the
@@ -94,6 +104,32 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /**
+     * A link arriving while the app is already open.
+     *
+     * Without this, tapping the same link twice in one session does nothing the second time --
+     * Android delivers it here rather than through onCreate, and the pairing would silently not
+     * happen.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        joinFromLink(intent)
+    }
+
+    /**
+     * Joins a shared companion from a tapped link or a scanned QR.
+     *
+     * Ignored when this phone is already sharing with someone: arriving at a link should never
+     * quietly move a person from one pairing to another, because the pet, the streak and the jar
+     * they had are all on the first one.
+     */
+    private fun joinFromLink(intent: Intent?) {
+        val code = intent?.data?.toString()?.let { PairingLink.decode(it) } ?: return
+        if (viewModel.uiState.value.pairingCode.isNotBlank()) return
+        viewModel.pairCompanion(code, "You")
     }
 }
 
@@ -140,11 +176,24 @@ fun AutoPlanApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    // Observe snackbar messages
+    // Observe snackbar messages.
+    //
+    // A message raised alongside a deletion carries an Undo action. The snapshot is dropped when
+    // the snackbar goes, which is the honest lifetime for it: an undo that outlives the offer is
+    // a bin, and a bin is a different feature.
     LaunchedEffect(uiState.userMessage) {
         uiState.userMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
+            val undoable = uiState.undoableDelete != null
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = if (undoable) "Undo" else null,
+                withDismissAction = false,
+                duration = if (undoable) SnackbarDuration.Long else SnackbarDuration.Short
+            )
             viewModel.clearUserMessage()
+            if (undoable) {
+                if (result == SnackbarResult.ActionPerformed) viewModel.undoDelete() else viewModel.clearUndo()
+            }
         }
     }
 
@@ -158,7 +207,8 @@ fun AutoPlanApp(
             bottomBar = {
                 CustomBottomNavDock(
                     currentTab = uiState.activeTab,
-                    onTabSelected = { viewModel.setActiveTab(it) }
+                    onTabSelected = { viewModel.setActiveTab(it) },
+                    companionName = uiState.mascotProfile.name
                 )
             }
         ) { innerPadding ->
@@ -167,8 +217,43 @@ fun AutoPlanApp(
                     .fillMaxSize()
                     .padding(bottom = innerPadding.calculateBottomPadding())
             ) {
-                Crossfade(targetState = uiState.activeTab, label = "tab_crossfade") { tab ->
-                    when (tab) {
+                // Swipeable pages.
+                //
+                // A Crossfade could only be driven by the nav bar, so the five tabs were
+                // unreachable by the gesture every other app on the phone supports. A pager keeps
+                // the dock working exactly as before and adds the swipe -- the two stay in step
+                // because each drives the other rather than each keeping its own idea of the tab.
+                val tabs = NavigationTab.entries
+                val pagerState = rememberPagerState(
+                    initialPage = tabs.indexOf(uiState.activeTab).coerceAtLeast(0),
+                    pageCount = { tabs.size }
+                )
+
+                // Dock tap -> page. Animated so a tap reads as movement between pages, not a cut.
+                LaunchedEffect(uiState.activeTab) {
+                    val target = tabs.indexOf(uiState.activeTab)
+                    if (target >= 0 && target != pagerState.currentPage) {
+                        pagerState.animateScrollToPage(target)
+                    }
+                }
+
+                // Swipe -> dock. Only once the gesture has settled, so the highlighted tab does
+                // not flicker through every page the finger passes over.
+                LaunchedEffect(pagerState.settledPage) {
+                    tabs.getOrNull(pagerState.settledPage)?.let { settled ->
+                        if (settled != uiState.activeTab) viewModel.setActiveTab(settled)
+                    }
+                }
+
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    // The task editor and focus session sit above this; a swipe underneath them
+                    // would move the page out from under an open form.
+                    userScrollEnabled = !uiState.isAddTaskDialogOpen && !uiState.isFocusSessionVisible,
+                    beyondViewportPageCount = 1
+                ) { page ->
+                    when (tabs[page]) {
                         NavigationTab.TODAY -> TodayScreen(
                             uiState = uiState,
                             viewModel = viewModel
@@ -219,7 +304,11 @@ fun AutoPlanApp(
                 taskToEdit = uiState.taskToEdit,
                 currentDateString = uiState.selectedDate,
                 onDismiss = { viewModel.closeAddTaskDialog() },
-                onSave = { task -> viewModel.saveTask(task) }
+                onSave = { task, items -> viewModel.saveTask(task, blockItems = items) },
+                savedPlaces = uiState.savedPlaces,
+                dayBlocks = uiState.scheduledTasks,
+                existingItems = uiState.taskToEdit?.let { uiState.blockItems[it.id] }.orEmpty(),
+                partnerName = uiState.partnerName
             )
         }
 
@@ -276,6 +365,37 @@ fun AutoPlanApp(
             )
         }
 
+        if (uiState.isRunningLateOpen) {
+            RunningLateSheet(
+                remainingBlocks = uiState.scheduledTasks.count {
+                    !it.isCompleted && it.startTimeMinutes >= uiState.currentMinuteOfDay
+                },
+                onPush = { minutes -> viewModel.pushDayBack(minutes) },
+                onDismiss = { viewModel.setRunningLateOpen(false) }
+            )
+        }
+
+        if (uiState.isDayTemplateSheetOpen) {
+            DayTemplateSheet(
+                templates = uiState.dayTemplates,
+                selectedDayLabel = friendlyDayLabel(uiState.selectedDate, uiState.todayDateString),
+                suggestedName = viewModel.suggestedTemplateName(),
+                canSaveCurrentDay = uiState.scheduledTasks.isNotEmpty(),
+                onSave = { name, from, to -> viewModel.saveCurrentDayAsTemplate(name, from, to) },
+                onApply = { id, anchor -> viewModel.applyDayTemplate(id, anchor) },
+                onDelete = { id -> viewModel.deleteDayTemplate(id) },
+                onDismiss = { viewModel.setDayTemplateSheetOpen(false) }
+            )
+        }
+
+        uiState.weeklyReview?.let { review ->
+            WeeklyReviewScreen(
+                review = review,
+                insights = uiState.durationInsights,
+                onClose = { viewModel.closeWeeklyReview() }
+            )
+        }
+
         if (uiState.isCsvExportOpen) {
             CsvExportDialog(
                 csvContent = uiState.generatedCsvContent,
@@ -290,3 +410,17 @@ fun AutoPlanApp(
     }
 }
 
+
+/**
+ * A day as a person would say it.
+ *
+ * The sheet was showing the stored form -- "Save 2026-09-08" -- which is a date only a database
+ * writes.
+ */
+private fun friendlyDayLabel(dateString: String, todayDateString: String): String {
+    if (dateString == todayDateString) return "today"
+    return runCatching {
+        val parsed = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(dateString)!!
+        java.text.SimpleDateFormat("EEEE d MMM", java.util.Locale.getDefault()).format(parsed)
+    }.getOrDefault(dateString)
+}

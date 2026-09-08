@@ -16,3 +16,6 @@
 local.properties
 .env
 debug.keystore
+
+# Gradle output for every module, including the new :shared one.
+shared/build/
