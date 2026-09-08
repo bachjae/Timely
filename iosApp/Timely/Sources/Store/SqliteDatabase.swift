@@ -169,7 +169,104 @@ final class SqliteDatabase {
             partnerUpdatedAtMillis INTEGER NOT NULL DEFAULT 0,
             partnerStreakDays INTEGER NOT NULL DEFAULT 0,
             partnerStreakFreezes INTEGER NOT NULL DEFAULT 0,
-            partnerKeptDaysThisWeek INTEGER NOT NULL DEFAULT 0
+            partnerKeptDaysThisWeek INTEGER NOT NULL DEFAULT 0,
+            isActive INTEGER NOT NULL DEFAULT 1,
+            createdAtMillis INTEGER NOT NULL DEFAULT 0,
+            myDateString TEXT NOT NULL DEFAULT '',
+            myCompleted INTEGER NOT NULL DEFAULT 0,
+            myTotal INTEGER NOT NULL DEFAULT 0,
+            myOverdue INTEGER NOT NULL DEFAULT 0,
+            myProgress INTEGER NOT NULL DEFAULT 0,
+            myUpdatedAtMillis INTEGER NOT NULL DEFAULT 0,
+            myStreakDays INTEGER NOT NULL DEFAULT 0,
+            sharingLevel TEXT NOT NULL DEFAULT 'BUSY',
+            quietHoursEnabled INTEGER NOT NULL DEFAULT 1,
+            quietStartMinutes INTEGER NOT NULL DEFAULT 1320,
+            quietEndMinutes INTEGER NOT NULL DEFAULT 420,
+            partnerUtcOffsetMinutes INTEGER NOT NULL DEFAULT 0,
+            partnerBusyJson TEXT NOT NULL DEFAULT '',
+            partnerQuietEnabled INTEGER NOT NULL DEFAULT 1,
+            partnerQuietStartMinutes INTEGER NOT NULL DEFAULT 1320,
+            partnerQuietEndMinutes INTEGER NOT NULL DEFAULT 420,
+            partnerFocusUntilMinutes INTEGER NOT NULL DEFAULT -1,
+            sharedStreakDays INTEGER NOT NULL DEFAULT 0,
+            sharedFreezes INTEGER NOT NULL DEFAULT 0,
+            sharedStreakLastDate TEXT NOT NULL DEFAULT '',
+            sharedDays INTEGER NOT NULL DEFAULT 0,
+            carriedDays INTEGER NOT NULL DEFAULT 0,
+            jarSeeds INTEGER NOT NULL DEFAULT 0,
+            myJarContribution INTEGER NOT NULL DEFAULT 0,
+            partnerJarContribution INTEGER NOT NULL DEFAULT 0,
+            nudgesSentOnDate TEXT NOT NULL DEFAULT '',
+            nudgesSentToday INTEGER NOT NULL DEFAULT 0,
+            lastNudgeAtMillis INTEGER NOT NULL DEFAULT 0
+        );
+        """)
+
+        // The pair grew a great deal after the first builds shipped -- a joint streak, a jar, the
+        // other person's clock. Added rather than recreated, so an existing pairing survives.
+        for column in [
+            "isActive INTEGER NOT NULL DEFAULT 1",
+            "createdAtMillis INTEGER NOT NULL DEFAULT 0",
+            "myDateString TEXT NOT NULL DEFAULT ''",
+            "myCompleted INTEGER NOT NULL DEFAULT 0",
+            "myTotal INTEGER NOT NULL DEFAULT 0",
+            "myOverdue INTEGER NOT NULL DEFAULT 0",
+            "myProgress INTEGER NOT NULL DEFAULT 0",
+            "myUpdatedAtMillis INTEGER NOT NULL DEFAULT 0",
+            "myStreakDays INTEGER NOT NULL DEFAULT 0",
+            "sharingLevel TEXT NOT NULL DEFAULT 'BUSY'",
+            "quietHoursEnabled INTEGER NOT NULL DEFAULT 1",
+            "quietStartMinutes INTEGER NOT NULL DEFAULT 1320",
+            "quietEndMinutes INTEGER NOT NULL DEFAULT 420",
+            "partnerUtcOffsetMinutes INTEGER NOT NULL DEFAULT 0",
+            "partnerBusyJson TEXT NOT NULL DEFAULT ''",
+            "partnerQuietEnabled INTEGER NOT NULL DEFAULT 1",
+            "partnerQuietStartMinutes INTEGER NOT NULL DEFAULT 1320",
+            "partnerQuietEndMinutes INTEGER NOT NULL DEFAULT 420",
+            "partnerFocusUntilMinutes INTEGER NOT NULL DEFAULT -1",
+            "sharedStreakDays INTEGER NOT NULL DEFAULT 0",
+            "sharedFreezes INTEGER NOT NULL DEFAULT 0",
+            "sharedStreakLastDate TEXT NOT NULL DEFAULT ''",
+            "sharedDays INTEGER NOT NULL DEFAULT 0",
+            "carriedDays INTEGER NOT NULL DEFAULT 0",
+            "jarSeeds INTEGER NOT NULL DEFAULT 0",
+            "myJarContribution INTEGER NOT NULL DEFAULT 0",
+            "partnerJarContribution INTEGER NOT NULL DEFAULT 0",
+            "nudgesSentOnDate TEXT NOT NULL DEFAULT ''",
+            "nudgesSentToday INTEGER NOT NULL DEFAULT 0",
+            "lastNudgeAtMillis INTEGER NOT NULL DEFAULT 0"
+        ] {
+            addColumn(table: "companion_pairing", definition: column)
+        }
+
+        // Milestones the pair reached, kept once each. Detected from real days only; there is no
+        // writer here that invents one to fill the shelf.
+        exec("""
+        CREATE TABLE IF NOT EXISTS shared_memories (
+            kind TEXT PRIMARY KEY,
+            pairingCode TEXT NOT NULL DEFAULT '',
+            dateString TEXT NOT NULL DEFAULT '',
+            caption TEXT NOT NULL DEFAULT '',
+            keptAtMillis INTEGER NOT NULL DEFAULT 0
+        );
+        """)
+
+        // Offers to take something off the other's day. Cached so one is visible before the
+        // network answers, and so declining is instant. The server row is still the record.
+        exec("""
+        CREATE TABLE IF NOT EXISTS handoffs (
+            id TEXT PRIMARY KEY,
+            pairingCode TEXT NOT NULL DEFAULT '',
+            isMine INTEGER NOT NULL DEFAULT 0,
+            fromName TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL DEFAULT 'Home',
+            durationMinutes INTEGER NOT NULL DEFAULT 0,
+            dateString TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT '',
+            state TEXT NOT NULL DEFAULT 'OFFERED',
+            createdAtMillis INTEGER NOT NULL DEFAULT 0
         );
         """)
 
@@ -545,13 +642,25 @@ final class SqliteDatabase {
         """)
     }
 
+    /// The pairing, with everything the pair own between them.
+    ///
+    /// Every field the Kotlin entity declares is read back. A partial read would look harmless and
+    /// then quietly reset the joint streak on the next save, because saving writes the whole row.
     func readPairing() -> CompanionPairingEntity? {
         query("SELECT * FROM companion_pairing WHERE id = 0 LIMIT 1") { row in
             CompanionPairingEntity(
-                id: row.int32("id"),
                 pairingCode: row.text("pairingCode"),
                 myName: row.text("myName"),
                 partnerName: row.text("partnerName"),
+                isActive: row.bool("isActive"),
+                createdAtMillis: row.int64("createdAtMillis"),
+                myDateString: row.text("myDateString"),
+                myCompleted: row.int32("myCompleted"),
+                myTotal: row.int32("myTotal"),
+                myOverdue: row.int32("myOverdue"),
+                myProgress: row.int32("myProgress"),
+                myUpdatedAtMillis: row.int64("myUpdatedAtMillis"),
+                myStreakDays: row.int32("myStreakDays"),
                 partnerDateString: row.text("partnerDateString"),
                 partnerCompleted: row.int32("partnerCompleted"),
                 partnerTotal: row.int32("partnerTotal"),
@@ -560,27 +669,183 @@ final class SqliteDatabase {
                 partnerUpdatedAtMillis: row.int64("partnerUpdatedAtMillis"),
                 partnerStreakDays: row.int32("partnerStreakDays"),
                 partnerStreakFreezes: row.int32("partnerStreakFreezes"),
-                partnerKeptDaysThisWeek: row.int32("partnerKeptDaysThisWeek")
+                partnerKeptDaysThisWeek: row.int32("partnerKeptDaysThisWeek"),
+                sharingLevel: row.text("sharingLevel"),
+                quietHoursEnabled: row.bool("quietHoursEnabled"),
+                quietStartMinutes: row.int32("quietStartMinutes"),
+                quietEndMinutes: row.int32("quietEndMinutes"),
+                partnerUtcOffsetMinutes: row.int32("partnerUtcOffsetMinutes"),
+                partnerBusyJson: row.text("partnerBusyJson"),
+                partnerQuietEnabled: row.bool("partnerQuietEnabled"),
+                partnerQuietStartMinutes: row.int32("partnerQuietStartMinutes"),
+                partnerQuietEndMinutes: row.int32("partnerQuietEndMinutes"),
+                partnerFocusUntilMinutes: row.int32("partnerFocusUntilMinutes"),
+                sharedStreakDays: row.int32("sharedStreakDays"),
+                sharedFreezes: row.int32("sharedFreezes"),
+                sharedStreakLastDate: row.text("sharedStreakLastDate"),
+                sharedDays: row.int32("sharedDays"),
+                carriedDays: row.int32("carriedDays"),
+                jarSeeds: row.int32("jarSeeds"),
+                myJarContribution: row.int32("myJarContribution"),
+                partnerJarContribution: row.int32("partnerJarContribution"),
+                nudgesSentOnDate: row.text("nudgesSentOnDate"),
+                nudgesSentToday: row.int32("nudgesSentToday"),
+                lastNudgeAtMillis: row.int64("lastNudgeAtMillis")
             )
         }.first
     }
 
     func savePairing(_ pairing: CompanionPairingEntity) {
-        exec("""
+        let sql = """
         INSERT OR REPLACE INTO companion_pairing
-            (id, pairingCode, myName, partnerName, partnerDateString, partnerCompleted,
-             partnerTotal, partnerOverdue, partnerProgress, partnerUpdatedAtMillis,
-             partnerStreakDays, partnerStreakFreezes, partnerKeptDaysThisWeek)
-        VALUES (0, '\(escapeText(pairing.pairingCode))', '\(escapeText(pairing.myName))',
-                '\(escapeText(pairing.partnerName))', '\(escapeText(pairing.partnerDateString))',
-                \(pairing.partnerCompleted), \(pairing.partnerTotal), \(pairing.partnerOverdue),
-                \(pairing.partnerProgress), \(pairing.partnerUpdatedAtMillis),
-                \(pairing.partnerStreakDays), \(pairing.partnerStreakFreezes),
-                \(pairing.partnerKeptDaysThisWeek));
-        """)
+            (id, pairingCode, myName, partnerName, isActive, createdAtMillis,
+             myDateString, myCompleted, myTotal, myOverdue, myProgress, myUpdatedAtMillis,
+             myStreakDays, partnerDateString, partnerCompleted, partnerTotal, partnerOverdue,
+             partnerProgress, partnerUpdatedAtMillis, partnerStreakDays, partnerStreakFreezes,
+             partnerKeptDaysThisWeek, sharingLevel, quietHoursEnabled, quietStartMinutes,
+             quietEndMinutes, partnerUtcOffsetMinutes, partnerBusyJson, partnerQuietEnabled,
+             partnerQuietStartMinutes, partnerQuietEndMinutes, partnerFocusUntilMinutes,
+             sharedStreakDays, sharedFreezes, sharedStreakLastDate, sharedDays, carriedDays,
+             jarSeeds, myJarContribution, partnerJarContribution, nudgesSentOnDate,
+             nudgesSentToday, lastNudgeAtMillis)
+        VALUES (0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { return }
+        var index: Int32 = 1
+        bind(statement, &index, pairing.pairingCode)
+        bind(statement, &index, pairing.myName)
+        bind(statement, &index, pairing.partnerName)
+        bind(statement, &index, pairing.isActive)
+        bind(statement, &index, pairing.createdAtMillis)
+        bind(statement, &index, pairing.myDateString)
+        bind(statement, &index, pairing.myCompleted)
+        bind(statement, &index, pairing.myTotal)
+        bind(statement, &index, pairing.myOverdue)
+        bind(statement, &index, pairing.myProgress)
+        bind(statement, &index, pairing.myUpdatedAtMillis)
+        bind(statement, &index, pairing.myStreakDays)
+        bind(statement, &index, pairing.partnerDateString)
+        bind(statement, &index, pairing.partnerCompleted)
+        bind(statement, &index, pairing.partnerTotal)
+        bind(statement, &index, pairing.partnerOverdue)
+        bind(statement, &index, pairing.partnerProgress)
+        bind(statement, &index, pairing.partnerUpdatedAtMillis)
+        bind(statement, &index, pairing.partnerStreakDays)
+        bind(statement, &index, pairing.partnerStreakFreezes)
+        bind(statement, &index, pairing.partnerKeptDaysThisWeek)
+        bind(statement, &index, pairing.sharingLevel)
+        bind(statement, &index, pairing.quietHoursEnabled)
+        bind(statement, &index, pairing.quietStartMinutes)
+        bind(statement, &index, pairing.quietEndMinutes)
+        bind(statement, &index, pairing.partnerUtcOffsetMinutes)
+        bind(statement, &index, pairing.partnerBusyJson)
+        bind(statement, &index, pairing.partnerQuietEnabled)
+        bind(statement, &index, pairing.partnerQuietStartMinutes)
+        bind(statement, &index, pairing.partnerQuietEndMinutes)
+        bind(statement, &index, pairing.partnerFocusUntilMinutes)
+        bind(statement, &index, pairing.sharedStreakDays)
+        bind(statement, &index, pairing.sharedFreezes)
+        bind(statement, &index, pairing.sharedStreakLastDate)
+        bind(statement, &index, pairing.sharedDays)
+        bind(statement, &index, pairing.carriedDays)
+        bind(statement, &index, pairing.jarSeeds)
+        bind(statement, &index, pairing.myJarContribution)
+        bind(statement, &index, pairing.partnerJarContribution)
+        bind(statement, &index, pairing.nudgesSentOnDate)
+        bind(statement, &index, pairing.nudgesSentToday)
+        bind(statement, &index, pairing.lastNudgeAtMillis)
+        sqlite3_step(statement)
+        sqlite3_finalize(statement)
     }
 
     func clearPairing() { exec("DELETE FROM companion_pairing;") }
+
+    // MARK: - What the pair keep
+
+    func readMemories() -> [SharedMemoryEntity] {
+        query("SELECT * FROM shared_memories ORDER BY keptAtMillis ASC") { row in
+            SharedMemoryEntity(
+                kind: row.text("kind"),
+                pairingCode: row.text("pairingCode"),
+                dateString: row.text("dateString"),
+                caption: row.text("caption"),
+                keptAtMillis: row.int64("keptAtMillis")
+            )
+        }
+    }
+
+    /// Kept once each. The second sighting of the same milestone is expected, not an error --
+    /// both phones may notice the same seven-day streak on the same evening.
+    func keepMemories(_ memories: [SharedMemoryEntity]) {
+        for memory in memories {
+            let sql = """
+            INSERT OR IGNORE INTO shared_memories
+                (kind, pairingCode, dateString, caption, keptAtMillis)
+            VALUES (?, ?, ?, ?, ?);
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { continue }
+            var index: Int32 = 1
+            bind(statement, &index, memory.kind)
+            bind(statement, &index, memory.pairingCode)
+            bind(statement, &index, memory.dateString)
+            bind(statement, &index, memory.caption)
+            bind(statement, &index, memory.keptAtMillis)
+            sqlite3_step(statement)
+            sqlite3_finalize(statement)
+        }
+    }
+
+    func readOpenHandoffs() -> [HandoffEntity] {
+        query("SELECT * FROM handoffs WHERE state = 'OFFERED' ORDER BY createdAtMillis DESC") { row in
+            HandoffEntity(
+                id: row.text("id"),
+                pairingCode: row.text("pairingCode"),
+                isMine: row.bool("isMine"),
+                fromName: row.text("fromName"),
+                title: row.text("title"),
+                category: row.text("category"),
+                durationMinutes: row.int32("durationMinutes"),
+                dateString: row.text("dateString"),
+                note: row.text("note"),
+                state: row.text("state"),
+                createdAtMillis: row.int64("createdAtMillis")
+            )
+        }
+    }
+
+    func saveHandoffs(_ handoffs: [HandoffEntity]) {
+        for offer in handoffs {
+            let sql = """
+            INSERT OR REPLACE INTO handoffs
+                (id, pairingCode, isMine, fromName, title, category, durationMinutes,
+                 dateString, note, state, createdAtMillis)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            """
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else { continue }
+            var index: Int32 = 1
+            bind(statement, &index, offer.id)
+            bind(statement, &index, offer.pairingCode)
+            bind(statement, &index, offer.isMine)
+            bind(statement, &index, offer.fromName)
+            bind(statement, &index, offer.title)
+            bind(statement, &index, offer.category)
+            bind(statement, &index, offer.durationMinutes)
+            bind(statement, &index, offer.dateString)
+            bind(statement, &index, offer.note)
+            bind(statement, &index, offer.state)
+            bind(statement, &index, offer.createdAtMillis)
+            sqlite3_step(statement)
+            sqlite3_finalize(statement)
+        }
+    }
+
+    func setHandoffState(id: String, state: String) {
+        exec("UPDATE handoffs SET state = '\(escapeText(state))' WHERE id = '\(escapeText(id))';")
+    }
 
     // MARK: - Ledger
 

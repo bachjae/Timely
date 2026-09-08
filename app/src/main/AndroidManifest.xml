@@ -48,6 +48,23 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!--
+              Joining a shared companion from a tapped link or a scanned QR.
+
+              The link carries a pairing code and nothing else. It is not a credential: claiming a
+              seat still goes through the pairing, and a code whose two seats are taken cannot be
+              joined by a third phone. Exported because the whole point is that it arrives from a
+              message somebody else sent.
+            -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="timely" android:host="pair" />
+            </intent-filter>
         </activity>
 
         <!--

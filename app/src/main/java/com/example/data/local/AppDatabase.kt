@@ -23,9 +23,11 @@ import androidx.room.RoomDatabase
         DailyQuestEntity::class,
         DayTemplateEntity::class,
         DayTemplateBlockEntity::class,
-        BlockItemEntity::class
+        BlockItemEntity::class,
+        SharedMemoryEntity::class,
+        HandoffEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -45,6 +47,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dailyQuestDao(): DailyQuestDao
     abstract fun dayTemplateDao(): DayTemplateDao
     abstract fun blockItemDao(): BlockItemDao
+    abstract fun sharedMemoryDao(): SharedMemoryDao
+    abstract fun handoffDao(): HandoffDao
 
     companion object {
         @Volatile

@@ -123,7 +123,9 @@ fun AddEditTaskDialog(
     /** The rest of the day, so the journey's starting point can be worked out rather than asked for. */
     dayBlocks: List<TaskBlockEntity> = emptyList(),
     /** What is already inside this block, when one is being edited. */
-    existingItems: List<BlockItemEntity> = emptyList()
+    existingItems: List<BlockItemEntity> = emptyList(),
+    /** Who the companion is shared with, so a block can be marked as one you're both in. */
+    partnerName: String = ""
 ) {
     // Held as a plain list rather than one state per row: the whole set is written on save, and a
     // half-saved checklist is worse than none.
@@ -157,6 +159,7 @@ fun AddEditTaskDialog(
     var location by remember { mutableStateOf(taskToEdit?.location ?: "") }
     var originLocation by remember { mutableStateOf(taskToEdit?.originLocation ?: "") }
     var returnsHomeAfter by remember { mutableStateOf(taskToEdit?.returnsHomeAfter ?: false) }
+    var isSharedWithPartner by remember { mutableStateOf(taskToEdit?.isSharedWithPartner ?: false) }
     // Only the first of a series carries the rule; an occurrence shows it read-only, because
     // editing "every Tuesday" from inside one Tuesday is how people accidentally rewrite a month.
     var recurrenceRule by remember { mutableStateOf(taskToEdit?.recurrenceRule ?: "") }
@@ -352,6 +355,7 @@ fun AddEditTaskDialog(
                                         location = location.trim(),
                                         originLocation = if (location.isBlank()) "" else inferredOrigin,
                                         returnsHomeAfter = returnsHomeAfter,
+                                        isSharedWithPartner = isSharedWithPartner,
                                         recurrenceRule = if (isGeneratedOccurrence) "" else recurrenceRule,
                                         recurrenceParentId = taskToEdit?.recurrenceParentId ?: 0L,
                                         recurrenceEndDate = taskToEdit?.recurrenceEndDate ?: "",
@@ -758,6 +762,19 @@ fun AddEditTaskDialog(
                                 checked = isPinned,
                                 onCheckedChange = { isPinned = it }
                             )
+                            if (partnerName.isNotBlank()) {
+                                FullDivider()
+                                // Its title crosses to them whatever the sharing level says. The
+                                // level is about privacy, and a block they are also in is not
+                                // private from them -- they are standing in it.
+                                ToggleRow(
+                                    icon = Icons.Filled.Home,
+                                    label = "$partnerName and I are both in this",
+                                    supporting = "They see it by name on their day, whatever else you share.",
+                                    checked = isSharedWithPartner,
+                                    onCheckedChange = { isSharedWithPartner = it }
+                                )
+                            }
                             FullDivider()
                             ToggleRow(
                                 icon = Icons.Filled.Inbox,

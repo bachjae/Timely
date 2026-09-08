@@ -1,4 +1,7 @@
 [versions]
+# QR encoding, offline. Apache-2, no network, no service -- the pairing link is drawn on
+# the device that owns it.
+zxingCore = "3.5.3"
 agp = "9.1.1"
 coreKtx = "1.18.0"
 junit = "4.13.2"
@@ -46,6 +49,7 @@ workRuntimeKtx = "2.10.0"
 
 
 [libraries]
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-fragment = { group = "androidx.fragment", name = "fragment", version.ref = "fragment" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }

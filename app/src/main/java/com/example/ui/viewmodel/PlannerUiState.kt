@@ -16,6 +16,14 @@ import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.HamsterMood
 import com.example.domain.companion.SharedGoalProgress
 import com.example.domain.companion.SharedState
+import com.example.domain.companion.BusySpan
+import com.example.domain.companion.QuietHours
+import com.example.domain.companion.SeedJar
+import com.example.domain.companion.SharingLevel
+import com.example.domain.companion.TranslatedSpan
+import com.example.domain.companion.WeStats
+import com.example.data.local.HandoffEntity
+import com.example.data.local.SharedMemoryEntity
 import com.example.domain.gamification.MoodContext
 import com.example.data.local.BlockItemEntity
 import com.example.data.local.DayTemplateEntity
@@ -105,6 +113,30 @@ data class PlannerUiState(
     val canRescuePartner: Boolean = false,
     /** False while the only sync implementation is the on-device one -- see CompanionSync. */
     val companionSyncReachesPartner: Boolean = false,
+
+    // --- Two people, two clocks ------------------------------------------------------------
+
+    /** The partner's day, moved into this phone's clock. Empty unless they share their shape. */
+    val partnerDay: List<TranslatedSpan> = emptyList(),
+    /** Windows today when neither of them is busy. The question this feature exists to answer. */
+    val bothFreeWindows: List<BusySpan> = emptyList(),
+    /** "Alex is 5h 30m ahead of you." Blank when they are in the same zone. */
+    val timeZoneLine: String = "",
+    /** What their clock reads right now, so nobody pokes anybody at 3am by accident. */
+    val partnerClockMinutes: Int = -1,
+    /** How much of my day they can see. Mine to set; BUSY by default. */
+    val sharingLevel: SharingLevel = SharingLevel.BUSY,
+    val quietHours: QuietHours = QuietHours(),
+
+    // --- What the two of them own together --------------------------------------------------
+
+    val weStats: WeStats = WeStats(),
+    val seedJar: SeedJar = SeedJar(),
+    val sharedMemories: List<SharedMemoryEntity> = emptyList(),
+    /** Offers waiting to be answered, in both directions. */
+    val openHandoffs: List<HandoffEntity> = emptyList(),
+    /** Why a poke is not available right now, when it is not. Null when it may be sent. */
+    val nudgeBlockedReason: String? = null,
     val recentSeedGain: Int? = null, // transient -- one-shot toast/animation trigger, cleared after consumption
 
     // Dialogs & Modals

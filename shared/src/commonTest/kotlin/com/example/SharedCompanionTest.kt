@@ -342,4 +342,55 @@ class SharedCompanionTest {
         assertEquals("HUZVZ8", PairingLink.decode(" huzvz8 "))
         assertNull(PairingLink.decode("timely://pair/NOPE"))
     }
+
+    // ------------------------------------------------------------------------------------------
+    // What crosses, and what does not
+    // ------------------------------------------------------------------------------------------
+
+    @Test
+    fun `busy is the default, and it carries no titles`() {
+        assertTrue(SharingLevel.BUSY.showsShape)
+        assertFalse(SharingLevel.BUSY.showsTitles)
+        assertFalse(SharingLevel.COUNTS.showsShape)
+        assertTrue(SharingLevel.TITLES.showsTitles)
+    }
+
+    @Test
+    fun `two blocks that touch read as one busy stretch`() {
+        val merged = FreeBusy.merge(
+            listOf(BusySpan(9 * 60, 10 * 60, "Standup"), BusySpan(10 * 60, 11 * 60, "Email"))
+        )
+
+        assertEquals(1, merged.size)
+        assertEquals(9 * 60, merged[0].startMinutes)
+        assertEquals(11 * 60, merged[0].endMinutes)
+        // Two different things merged into one stretch have no single name, so it loses the label
+        // rather than claiming to be one of them.
+        assertNull(merged[0].label)
+    }
+
+    @Test
+    fun `quiet hours wrap past midnight, because that is what a night is`() {
+        val night = QuietHours(enabled = true, startMinutes = 22 * 60, endMinutes = 7 * 60)
+
+        assertTrue(night.contains(23 * 60))
+        assertTrue(night.contains(3 * 60))
+        assertFalse(night.contains(12 * 60))
+        assertFalse(QuietHours(enabled = false).contains(3 * 60))
+    }
+
+    @Test
+    fun `a hand-over describes itself without deciding anything for the other person`() {
+        val offer = com.example.domain.companion.Handoff(
+            id = "1",
+            fromName = "Alex",
+            title = "Pick up the shopping",
+            category = "Home",
+            durationMinutes = 30,
+            dateString = "2026-09-08"
+        )
+
+        assertEquals(com.example.domain.companion.Handoff.State.OFFERED, offer.state)
+        assertTrue(offer.describe().contains("Alex asked"), offer.describe())
+    }
 }

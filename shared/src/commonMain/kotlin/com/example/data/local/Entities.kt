@@ -55,6 +55,14 @@ data class TaskBlockEntity(
      */
     val returnsHomeAfter: Boolean = false,
     /**
+     * True when this block is one the pair are in together.
+     *
+     * Dinner at seven, the gym on Tuesday. Its title travels to the partner whatever the sharing
+     * level says, because the level is about privacy and this block is not private from them --
+     * they are in it. Nothing else about it crosses.
+     */
+    val isSharedWithPartner: Boolean = false,
+    /**
      * True when [isCompleted] was set by the clock rather than by the user.
      *
      * A day that has passed gets its leftover blocks marked done so Timmy is not permanently cross
@@ -372,7 +380,90 @@ data class CompanionPairingEntity(
     val partnerStreakDays: Int = 0,
     val partnerStreakFreezes: Int = 0,
     /** Kept days this week, for the shared weekly goal. */
-    val partnerKeptDaysThisWeek: Int = 0
+    val partnerKeptDaysThisWeek: Int = 0,
+
+    // --- What I share, and when I am not to be disturbed -----------------------------------
+
+    /** COUNTS, BUSY or TITLES. Defaults to BUSY: when I'm free, never what I'm doing. */
+    val sharingLevel: String = "BUSY",
+    val quietHoursEnabled: Boolean = true,
+    val quietStartMinutes: Int = 22 * 60,
+    val quietEndMinutes: Int = 7 * 60,
+
+    // --- Where the other person is, in time ------------------------------------------------
+
+    /**
+     * Their offset from UTC in minutes, as last published.
+     *
+     * Stored rather than derived because it is the only way this phone can say what time it is
+     * where they are -- and that is what stops a "still with me?" landing at 3am.
+     */
+    val partnerUtcOffsetMinutes: Int = 0,
+    /** Their day's shape as published JSON, in their own clock. Empty at COUNTS. */
+    val partnerBusyJson: String = "",
+    val partnerQuietEnabled: Boolean = true,
+    val partnerQuietStartMinutes: Int = 22 * 60,
+    val partnerQuietEndMinutes: Int = 7 * 60,
+    /** Their local minute a focus session ends, or -1. Never what they are focusing on. */
+    val partnerFocusUntilMinutes: Int = -1,
+
+    // --- What the pair own together --------------------------------------------------------
+
+    val sharedStreakDays: Int = 0,
+    val sharedFreezes: Int = 0,
+    val sharedStreakLastDate: String = "",
+    /** Days both of them kept. The only thing the shared pet's growth is counted from. */
+    val sharedDays: Int = 0,
+    /** Days running one of them has been carried, so the carry can run out at three. */
+    val carriedDays: Int = 0,
+    val jarSeeds: Int = 0,
+    val myJarContribution: Int = 0,
+    val partnerJarContribution: Int = 0,
+
+    // --- Rate limiting, so a companion never becomes a nag ----------------------------------
+
+    val nudgesSentOnDate: String = "",
+    val nudgesSentToday: Int = 0,
+    val lastNudgeAtMillis: Long = 0L
+)
+
+/**
+ * A milestone the pair reached, kept once.
+ *
+ * Mirrors the `memories` table so the shelf still reads on a plane. Every row was detected from
+ * something that actually happened -- there is no writer anywhere that invents one to fill it.
+ */
+@Entity(tableName = "shared_memories")
+data class SharedMemoryEntity(
+    @PrimaryKey
+    val kind: String,
+    val pairingCode: String = "",
+    val dateString: String = "",
+    val caption: String = "",
+    val keptAtMillis: Long = 0L
+)
+
+/**
+ * Something one person offered to take off the other's day.
+ *
+ * Cached locally so an offer is visible before the network answers, and so declining is instant.
+ * The authority is still the server row: this is a copy, not the record.
+ */
+@Entity(tableName = "handoffs")
+data class HandoffEntity(
+    @PrimaryKey
+    val id: String,
+    val pairingCode: String = "",
+    /** True when this device made the offer, which decides whether it is answerable here. */
+    val isMine: Boolean = false,
+    val fromName: String = "",
+    val title: String = "",
+    val category: String = "Home",
+    val durationMinutes: Int = 0,
+    val dateString: String = "",
+    val note: String = "",
+    val state: String = "OFFERED",
+    val createdAtMillis: Long = 0L
 )
 
 /**

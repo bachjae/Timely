@@ -105,6 +105,76 @@ final class SqlitePlannerStore: PlannerStore {
         await MainActor.run { self.pairingSubject.send(nil) }
     }
 
+    // MARK: - What the pair own together
+
+    /// The transport, or the honest stub when this build has no keys.
+    ///
+    /// `CompanionTransport` decides which, from the same configuration the Android app reads. With
+    /// no keys the device-only implementation fails every method that needs another phone rather
+    /// than returning an empty success — a shared streak nobody else can see would be worse than
+    /// none at all.
+    private var companionSync: CompanionSync {
+        CompanionTransport.shared.forConfig(
+            projectUrl: Secrets.supabaseUrl,
+            anonKey: Secrets.supabaseAnonKey,
+            seatId: Seat.id,
+            store: LocalCompanionStore(database: database)
+        )
+    }
+
+    func sendCompanionAction(action: CompanionAction) async throws {
+        guard let pairing = database.readPairing(), !pairing.pairingCode.isEmpty else {
+            throw CompanionError.notPaired
+        }
+        let result = try await companionSync.send(
+            code: pairing.pairingCode,
+            action: action,
+            fromName: pairing.myName
+        )
+        _ = result
+    }
+
+    /// Adds to the jar, in one statement on the far side.
+    ///
+    /// The total that comes back is the server's, not this phone's arithmetic: two people can
+    /// contribute in the same second, and a read-add-write loses one of them — silently, in the
+    /// direction that makes someone feel their seeds evaporated.
+    func contributeToJar(seeds: Int32) async throws -> Int32 {
+        guard let pairing = database.readPairing(), !pairing.pairingCode.isEmpty else {
+            throw CompanionError.notPaired
+        }
+        let total = try await companionSync.addToJar(code: pairing.pairingCode, seeds: seeds)
+        let updated = pairing.doCopy(
+            jarSeeds: total.int32Value,
+            myJarContribution: pairing.myJarContribution + seeds
+        )
+        try await savePairing(pairing: updated)
+        return total.int32Value
+    }
+
+    /// Answers an offer. Accepting is the only path by which it becomes a real block, and the
+    /// block is created here, on this device, from something this person tapped.
+    func decideHandoff(id: String, accepted: Bool) async throws {
+        guard let pairing = database.readPairing(), !pairing.pairingCode.isEmpty else {
+            throw CompanionError.notPaired
+        }
+        try await companionSync.decideHandoff(code: pairing.pairingCode, id: id, accepted: accepted)
+        try await run { self.database.setHandoffState(id: id, state: accepted ? "ACCEPTED" : "DECLINED") }
+
+        guard accepted, let offer = database.readOpenHandoffs().first(where: { $0.id == id }) else { return }
+        try await saveTask(task: TaskBlockEntity(
+            title: offer.title,
+            dateString: offer.dateString.isEmpty ? CalendarDate.shared.today() : offer.dateString,
+            startTimeMinutes: 540,
+            durationMinutes: max(offer.durationMinutes, 15),
+            // No time was agreed, so the scheduler finds one rather than the app inventing an hour
+            // on someone else's behalf.
+            hasFixedTime: false
+        ))
+    }
+
+    enum CompanionError: Error { case notPaired }
+
     /// Pays for an event exactly once.
     ///
     /// The insert ignores a conflict on the event key and reports whether it was the one that

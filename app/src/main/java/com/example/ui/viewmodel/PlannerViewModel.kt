@@ -25,6 +25,17 @@ import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.gamification.AccessoryCatalog
 import com.example.domain.gamification.GamificationEngine
 import com.example.domain.companion.CompanionAction
+import com.example.domain.companion.FreeBusy
+import com.example.domain.companion.NudgeHistory
+import com.example.domain.companion.Nudges
+import com.example.domain.companion.PartnerAvailability
+import com.example.domain.companion.QuietHours
+import com.example.domain.companion.SeedJar
+import com.example.domain.companion.SharedState
+import com.example.domain.companion.SharedStreak
+import com.example.domain.companion.SharingLevel
+import com.example.domain.companion.WeStats
+import kotlinx.coroutines.flow.firstOrNull
 import com.example.domain.companion.DaySummary
 import com.example.domain.companion.PairingCode
 import com.example.domain.companion.SharedCompanion
@@ -345,6 +356,24 @@ class PlannerViewModel(
                     )
                 }
                 if (pairing != null) refreshSharedCompanion()
+            }
+        }
+
+        // The shelf and the offers, straight off the database, so both survive a flight. The
+        // network fills them in when it can; neither waits for it to draw.
+        viewModelScope.launch {
+            repository.observeSharedMemories().collect { memories ->
+                _uiState.update {
+                    it.copy(
+                        sharedMemories = memories,
+                        weStats = it.weStats.copy(memoriesKept = memories.size)
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeOpenHandoffs().collect { offers ->
+                _uiState.update { it.copy(openHandoffs = offers) }
             }
         }
     }
@@ -1736,9 +1765,18 @@ class PlannerViewModel(
             val state = _uiState.value
             if (state.pairingCode.isBlank()) return@launchSafely
 
+            val pairing = repository.observeCompanionPairing().firstOrNull()
             val todayTasks = state.allTasks.filter {
                 it.dateString == state.todayDateString && !it.isBacklog
             }
+            val level = SharingLevel.entries.find { it.name == pairing?.sharingLevel }
+                ?: SharingLevel.BUSY
+            val quiet = QuietHours(
+                enabled = pairing?.quietHoursEnabled ?: true,
+                startMinutes = pairing?.quietStartMinutes ?: (22 * 60),
+                endMinutes = pairing?.quietEndMinutes ?: (7 * 60)
+            )
+
             val mine = DaySummary(
                 displayName = "You",
                 dateString = state.todayDateString,
@@ -1751,26 +1789,278 @@ class PlannerViewModel(
                         (it.startTimeMinutes + it.durationMinutes) < state.currentMinuteOfDay - 30
                 },
                 progressPercent = (state.dayProgress.fraction * 100).roundToInt(),
-                updatedAtMillis = System.currentTimeMillis()
+                updatedAtMillis = System.currentTimeMillis(),
+                // My own offset, read here and sent, so the other phone never has to guess where
+                // I am. Half-hour zones are real, hence minutes.
+                utcOffsetMinutes = localUtcOffsetMinutes(),
+                sharingLevel = level,
+                busy = repository.busySpansFor(todayTasks, level),
+                quietHours = quiet,
+                // Only the minute it ends, and only while one is running. What they are focusing
+                // on is never sent.
+                focusUntilMinutes = if (state.focusTimerRunning) {
+                    state.currentMinuteOfDay + (state.focusRemainingSeconds / 60)
+                } else -1
             )
 
             repository.syncCompanion(mine)
                 .onSuccess { partner ->
                     val goal = repository.sharedGoalProgress()
+                    repository.refreshPairLedger()
+                    val ledger = repository.observeCompanionPairing().firstOrNull()
+                    val shared = SharedCompanion.evaluate(
+                        mine = mine,
+                        partner = partner,
+                        nowMillis = System.currentTimeMillis(),
+                        carriedDaysRunning = ledger?.carriedDays ?: 0
+                    )
+                    settleYesterdayTogether(ledger, shared)
+
+                    val myOffset = mine.utcOffsetMinutes
+                    val theirOffset = partner?.utcOffsetMinutes ?: myOffset
+                    val theirDay = partner?.let {
+                        FreeBusy.translate(it.busy, theirOffset, myOffset)
+                    }.orEmpty()
+
                     _uiState.update {
                         it.copy(
-                            sharedState = SharedCompanion.evaluate(
-                                mine, partner, System.currentTimeMillis()
-                            ),
+                            sharedState = shared,
                             sharedGoal = goal,
                             canRescuePartner = SharedCompanion.canRescue(
                                 partner, it.mascotProfile.seedsAvailable
-                            )
+                            ),
+                            sharingLevel = level,
+                            quietHours = quiet,
+                            partnerDay = theirDay,
+                            bothFreeWindows = FreeBusy.bothFree(
+                                mine = mine.busy,
+                                theirsTranslated = theirDay,
+                                windowStart = it.settings.dayStartMinutes,
+                                windowEnd = it.settings.dayEndMinutes
+                            ),
+                            timeZoneLine = if (partner == null || theirOffset == myOffset) "" else {
+                                FreeBusy.describeDifference(theirOffset, myOffset, partner.displayName)
+                            },
+                            partnerClockMinutes = if (partner == null) -1 else {
+                                FreeBusy.theirClockNow(it.currentMinuteOfDay, myOffset, theirOffset)
+                            },
+                            seedJar = SeedJar(
+                                total = ledger?.jarSeeds ?: 0,
+                                myContribution = ledger?.myJarContribution ?: 0,
+                                partnerContribution = ledger?.partnerJarContribution ?: 0
+                            ),
+                            weStats = WeStats(
+                                blocksDoneTogether = todayTasks.count { task -> task.isCompleted } +
+                                    (partner?.completedCount ?: 0),
+                                jointStreakDays = ledger?.sharedStreakDays ?: 0,
+                                daysSharedTogether = ledger?.sharedDays ?: 0,
+                                memoriesKept = it.sharedMemories.size,
+                                seedsInJar = ledger?.jarSeeds ?: 0
+                            ),
+                            nudgeBlockedReason = nudgeBlockedReason(ledger, partner, myOffset, it.currentMinuteOfDay)
                         )
                     }
                 }
                 .onFailure { showSnackbar("Couldn't reach your partner's companion.") }
         }
+    }
+
+    /**
+     * This device's offset from UTC, in minutes.
+     *
+     * Read at the moment of publishing rather than stored, so it follows someone who travels --
+     * and it is what the other phone uses to work out what time it is here. Minutes because
+     * half-hour and 45-minute zones are real places.
+     */
+    private fun localUtcOffsetMinutes(): Int =
+        java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+
+    /**
+     * Rolls yesterday into the joint streak, once both sides have published it.
+     *
+     * Yesterday rather than today, because a run you are still in the middle of is not a day you
+     * kept. The partner's half is reconstructed from what they last sent; when that is not
+     * yesterday, the day waits rather than being scored as a miss -- breaking a shared streak
+     * because someone's phone was in a tunnel is exactly the unfairness that makes a joint number
+     * untrustworthy.
+     */
+    private suspend fun settleYesterdayTogether(
+        pairing: com.example.data.local.CompanionPairingEntity?,
+        state: SharedState
+    ) {
+        if (pairing == null) return
+        val yesterday = SampleDataProvider.getDateOffset(-1)
+        if (pairing.sharedStreakLastDate == yesterday) return
+        if (pairing.partnerDateString != yesterday) return
+
+        val current = _uiState.value
+        val myBlocks = current.allTasks.filter { it.dateString == yesterday && !it.isBacklog }
+        val mine = DaySummary(
+            displayName = "You",
+            dateString = yesterday,
+            completedCount = myBlocks.count { it.isCompleted },
+            totalCount = myBlocks.size,
+            overdueCount = 0,
+            progressPercent = if (myBlocks.isEmpty()) 0 else {
+                myBlocks.count { it.isCompleted } * 100 / myBlocks.size
+            },
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        val theirs = DaySummary(
+            displayName = pairing.partnerName.ifBlank { "Them" },
+            dateString = pairing.partnerDateString,
+            completedCount = pairing.partnerCompleted,
+            totalCount = pairing.partnerTotal,
+            overdueCount = pairing.partnerOverdue,
+            progressPercent = pairing.partnerProgress,
+            updatedAtMillis = pairing.partnerUpdatedAtMillis
+        )
+
+        val rolled = repository.closeSharedDay(yesterday, mine, theirs, state) ?: return
+        val line = SharedStreak.describe(rolled.outcome, mine, theirs, rolled.state.days)
+        when (rolled.outcome) {
+            SharedStreak.Outcome.EXTENDED,
+            SharedStreak.Outcome.FROZEN,
+            SharedStreak.Outcome.BROKEN -> showSnackbar(line)
+            else -> Unit
+        }
+    }
+
+    /** Why a poke cannot go right now, or null when it can. See [Nudges]. */
+    private fun nudgeBlockedReason(
+        pairing: com.example.data.local.CompanionPairingEntity?,
+        partner: DaySummary?,
+        myOffsetMinutes: Int,
+        myMinutesOfDay: Int
+    ): String? {
+        if (pairing == null || partner == null) return null
+        val verdict = Nudges.verdict(
+            action = CompanionAction.Nudge(""),
+            partnerName = partner.displayName,
+            availability = PartnerAvailability(
+                quietHours = QuietHours(
+                    pairing.partnerQuietEnabled,
+                    pairing.partnerQuietStartMinutes,
+                    pairing.partnerQuietEndMinutes
+                ),
+                utcOffsetMinutes = pairing.partnerUtcOffsetMinutes,
+                focusUntilMinutes = pairing.partnerFocusUntilMinutes
+            ),
+            history = NudgeHistory(
+                sentToday = if (pairing.nudgesSentOnDate == _uiState.value.todayDateString) {
+                    pairing.nudgesSentToday
+                } else 0,
+                lastSentAtMillis = pairing.lastNudgeAtMillis
+            ),
+            nowMillis = System.currentTimeMillis(),
+            myMinutesOfDay = myMinutesOfDay,
+            myUtcOffsetMinutes = myOffsetMinutes
+        )
+        return (verdict as? Nudges.Verdict.Blocked)?.reason
+    }
+
+    /**
+     * A tap that says nothing except that you thought of them.
+     *
+     * Free, and limited by time rather than seeds: a nudge is about the plan and should cost
+     * something, this is not about the plan at all.
+     */
+    fun sendThinkingOfYou() {
+        launchSafely {
+            val blocked = _uiState.value.nudgeBlockedReason
+            if (blocked != null) {
+                showSnackbar(blocked)
+                return@launchSafely
+            }
+            repository.sendCompanionAction(CompanionAction.Thinking)
+                .onSuccess {
+                    recordNudgeSent()
+                    showSnackbar("Sent. No reply needed.")
+                }
+                .onFailure { showSnackbar(it.message ?: "Couldn't send that.") }
+        }
+    }
+
+    /** Offers to take something off the partner's day. They accept it or they don't. */
+    fun offerHandoff(title: String, durationMinutes: Int, dateString: String, note: String = "") {
+        launchSafely {
+            val clean = title.trim()
+            if (clean.isEmpty()) {
+                showSnackbar("Say what you're asking for.")
+                return@launchSafely
+            }
+            repository.sendCompanionAction(
+                CompanionAction.HandOver(
+                    title = clean,
+                    category = "Home",
+                    durationMinutes = durationMinutes,
+                    dateString = dateString,
+                    note = note.trim()
+                )
+            )
+                .onSuccess { showSnackbar("Asked. They can say no.") }
+                .onFailure { showSnackbar(it.message ?: "Couldn't ask right now.") }
+        }
+    }
+
+    fun acceptHandoff(id: String) {
+        launchSafely {
+            repository.acceptHandoff(id)
+                .onSuccess { showSnackbar("Taken on. It's on your day now.") }
+                .onFailure { showSnackbar(it.message ?: "Couldn't accept that.") }
+        }
+    }
+
+    fun declineHandoff(id: String) {
+        launchSafely {
+            repository.declineHandoff(id)
+                .onSuccess { showSnackbar("Passed. Nothing more is said about it.") }
+                .onFailure { showSnackbar(it.message ?: "Couldn't answer that.") }
+        }
+    }
+
+    /** Puts seeds in the jar the two of them spend from. */
+    fun contributeToJar(seeds: Int) {
+        launchSafely {
+            repository.contributeToJar(seeds)
+                .onSuccess { total -> showSnackbar("In the jar. $total between you.") }
+                .onFailure { showSnackbar(it.message ?: "Couldn't add those.") }
+            refreshSharedCompanion()
+        }
+    }
+
+    fun setSharingLevel(level: SharingLevel) {
+        launchSafely {
+            repository.setSharingLevel(level)
+            _uiState.update { it.copy(sharingLevel = level) }
+            showSnackbar(
+                when (level) {
+                    SharingLevel.COUNTS -> "They'll see how the day's going, nothing else."
+                    SharingLevel.BUSY -> "They'll see when you're free, not what you're doing."
+                    SharingLevel.TITLES -> "They'll see what's on your day."
+                }
+            )
+            refreshSharedCompanion()
+        }
+    }
+
+    fun setQuietHours(hours: QuietHours) {
+        launchSafely {
+            repository.setQuietHours(hours)
+            _uiState.update { it.copy(quietHours = hours) }
+            refreshSharedCompanion()
+        }
+    }
+
+    /** Counts a sent poke against today's allowance, so the cap is real rather than advisory. */
+    private suspend fun recordNudgeSent() {
+        val pairing = repository.observeCompanionPairing().firstOrNull() ?: return
+        val today = _uiState.value.todayDateString
+        repository.recordNudgeSent(
+            pairing = pairing,
+            dateString = today,
+            nowMillis = System.currentTimeMillis()
+        )
     }
 
     // --- Saved places ---

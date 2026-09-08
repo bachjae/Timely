@@ -29,8 +29,21 @@ import com.example.domain.gamification.GamificationEngine
 import com.example.domain.gamification.HabitatCatalog
 import com.example.domain.gamification.StreakEngine
 import com.example.data.local.CompanionPairingEntity
+import com.example.data.local.HandoffEntity
+import com.example.data.local.SharedMemoryEntity
 import com.example.domain.companion.CompanionAction
 import com.example.domain.companion.Handoff
+import com.example.domain.companion.BusySpan
+import com.example.domain.companion.FreeBusy
+import com.example.domain.companion.Memory
+import com.example.domain.companion.MemoryShelf
+import com.example.domain.companion.PairState
+import com.example.domain.companion.QuietHours
+import com.example.domain.companion.SeedJar
+import com.example.domain.companion.SharedCompanion
+import com.example.domain.companion.SharedState
+import com.example.domain.companion.SharedStreak
+import com.example.domain.companion.SharingLevel
 import com.example.domain.companion.CompanionStore
 import com.example.domain.companion.SharedGoal
 import com.example.domain.companion.SharedGoalProgress
@@ -83,6 +96,8 @@ class PlannerRepository(
     private val templateDao = database.dayTemplateDao()
     private val blockItemDao = database.blockItemDao()
     private val questDao = database.dailyQuestDao()
+    private val memoryDao = database.sharedMemoryDao()
+    private val handoffDao = database.handoffDao()
 
     /**
      * Shared-Timmy storage, kept behind [CompanionStore] so the sync implementation never touches
@@ -248,11 +263,341 @@ class PlannerRepository(
         )
     }
 
-    /** Publishes today's progress for a paired partner, and reads back whatever they published. */
+    /**
+     * Publishes today's progress for a paired partner, and reads back whatever they published.
+     *
+     * The partner's clock, quiet window and day shape are stored on the way through. They have to
+     * be: this phone cannot say what time it is where they are, and therefore cannot refuse to
+     * poke them at 3am, unless their own phone told it.
+     */
     suspend fun syncCompanion(summary: DaySummary): Result<DaySummary?> {
         val pairing = companionDao.getActive() ?: return Result.success(null)
         companionSync.publish(pairing.pairingCode, summary).getOrElse { return Result.failure(it) }
-        return companionSync.fetchPartner(pairing.pairingCode, summary.displayName)
+        val partner = companionSync.fetchPartner(pairing.pairingCode, summary.displayName)
+            .getOrElse { return Result.failure(it) }
+
+        if (partner != null) {
+            companionDao.upsert(
+                pairing.copy(
+                    partnerName = partner.displayName.ifBlank { pairing.partnerName },
+                    partnerDateString = partner.dateString,
+                    partnerCompleted = partner.completedCount,
+                    partnerTotal = partner.totalCount,
+                    partnerOverdue = partner.overdueCount,
+                    partnerProgress = partner.progressPercent,
+                    partnerUpdatedAtMillis = partner.updatedAtMillis,
+                    partnerStreakDays = partner.streakDays,
+                    partnerStreakFreezes = partner.streakFreezes,
+                    partnerUtcOffsetMinutes = partner.utcOffsetMinutes,
+                    partnerBusyJson = encodeSpans(partner.busy),
+                    partnerQuietEnabled = partner.quietHours.enabled,
+                    partnerQuietStartMinutes = partner.quietHours.startMinutes,
+                    partnerQuietEndMinutes = partner.quietHours.endMinutes,
+                    partnerFocusUntilMinutes = partner.focusUntilMinutes
+                )
+            )
+        }
+        return Result.success(partner)
+    }
+
+    /**
+     * The shape of my day, as spans a partner may see.
+     *
+     * Built from the same blocks the schedule is drawn from, so it cannot describe a day I am not
+     * having. Titles are attached only at [SharingLevel.TITLES] or on a block explicitly shared
+     * with this partner -- and the transport withholds them again on the way out, so a mistake in
+     * one of the two places is not enough to leak anything.
+     */
+    fun busySpansFor(blocks: List<TaskBlockEntity>, level: SharingLevel): List<BusySpan> {
+        if (!level.showsShape) return emptyList()
+        return FreeBusy.merge(
+            blocks.filter { !it.isBacklog && it.durationMinutes > 0 }.map { block ->
+                BusySpan(
+                    startMinutes = block.startTimeMinutes,
+                    endMinutes = block.startTimeMinutes + block.durationMinutes,
+                    label = block.title.takeIf { level.showsTitles || block.isSharedWithPartner },
+                    isShared = block.isSharedWithPartner
+                )
+            }
+        )
+    }
+
+    /** The partner's day shape as last received, back in their own clock. */
+    fun partnerSpans(pairing: CompanionPairingEntity): List<BusySpan> = decodeSpans(pairing.partnerBusyJson)
+
+    // Stored as a compact CSV rather than as JSON. The alternative meant either a serializer in
+    // the Room layer or a type converter that could silently swallow a parse failure; a fixed
+    // four-field record cannot go wrong in a way that matters, and an unreadable row is dropped
+    // rather than half-read.
+    private fun encodeSpans(spans: List<BusySpan>): String =
+        spans.joinToString(";") { span ->
+            listOf(
+                span.startMinutes.toString(),
+                span.endMinutes.toString(),
+                span.isShared.toString(),
+                (span.label ?: "").replace(";", " ").replace("|", " ")
+            ).joinToString("|")
+        }
+
+    private fun decodeSpans(raw: String): List<BusySpan> =
+        raw.split(";").mapNotNull { record ->
+            val parts = record.split("|")
+            if (parts.size < 4) return@mapNotNull null
+            val start = parts[0].toIntOrNull() ?: return@mapNotNull null
+            val end = parts[1].toIntOrNull() ?: return@mapNotNull null
+            BusySpan(start, end, parts[3].takeIf { it.isNotBlank() }, parts[2].toBoolean())
+        }
+
+    // --- What the pair own together ------------------------------------------------------------
+
+    /**
+     * Rolls one finished day into everything the pair share.
+     *
+     * Deliberately one method. The joint streak, the shared-day count that the pet's growth is
+     * read from, the carry allowance and the memory shelf all describe the same day, and settling
+     * them in separate passes is how they end up disagreeing about what that day was.
+     */
+    suspend fun closeSharedDay(
+        dateString: String,
+        mine: DaySummary,
+        partner: DaySummary?,
+        state: SharedState
+    ): SharedStreak.Result? {
+        val pairing = companionDao.getActive() ?: return null
+        if (pairing.sharedStreakLastDate == dateString) return null
+
+        val before = SharedStreak.State(
+            days = pairing.sharedStreakDays,
+            freezes = pairing.sharedFreezes,
+            lastCountedDate = pairing.sharedStreakLastDate
+        )
+        val rolled = SharedStreak.closeDay(before, dateString, mine, partner)
+        if (rolled.outcome == SharedStreak.Outcome.WAITING) return rolled
+
+        val bothKept = rolled.outcome == SharedStreak.Outcome.EXTENDED
+        val updated = pairing.copy(
+            sharedStreakDays = rolled.state.days,
+            sharedFreezes = rolled.state.freezes,
+            sharedStreakLastDate = rolled.state.lastCountedDate,
+            sharedDays = pairing.sharedDays + if (bothKept) 1 else 0,
+            carriedDays = SharedCompanion.nextCarriedDays(pairing.carriedDays, state)
+        )
+        companionDao.upsert(updated)
+
+        // The far side too, when there is one: whichever phone is awake at midnight settles the
+        // day, and the other reads the answer rather than deciding it again and disagreeing.
+        companionSync.writePairState(
+            pairing.pairingCode,
+            PairState(
+                streak = rolled.state,
+                sharedDays = updated.sharedDays,
+                carriedDays = updated.carriedDays,
+                jar = SeedJar(pairing.jarSeeds, pairing.myJarContribution, pairing.partnerJarContribution)
+            )
+        )
+
+        keepMemories(updated, dateString, mine, partner, state)
+        return rolled
+    }
+
+    /** Records anything today earned a place on the shelf. Detected only from what actually happened. */
+    private suspend fun keepMemories(
+        pairing: CompanionPairingEntity,
+        dateString: String,
+        mine: DaySummary,
+        partner: DaySummary?,
+        state: SharedState
+    ) {
+        val existing = memoryDao.getAll().mapNotNull { row ->
+            Memory.Kind.entries.firstOrNull { it.name == row.kind }
+        }.toSet()
+
+        val fresh = MemoryShelf.detect(
+            existing = existing,
+            dateString = dateString,
+            mine = mine,
+            partner = partner,
+            sharedStreakDays = pairing.sharedStreakDays,
+            state = state
+        )
+        if (fresh.isEmpty()) return
+
+        memoryDao.keep(
+            fresh.map {
+                SharedMemoryEntity(
+                    kind = it.kind.name,
+                    pairingCode = pairing.pairingCode,
+                    dateString = it.dateString,
+                    caption = it.caption,
+                    keptAtMillis = System.currentTimeMillis()
+                )
+            }
+        )
+        fresh.forEach { companionSync.keepMemory(pairing.pairingCode, it) }
+    }
+
+    fun observeSharedMemories(): Flow<List<SharedMemoryEntity>> = memoryDao.observeAll()
+
+    fun observeOpenHandoffs(): Flow<List<HandoffEntity>> = handoffDao.observeOpen()
+
+    /** Pulls the joint state and the open offers down from the far side. */
+    suspend fun refreshPairLedger(): Result<Unit> = runCatching {
+        val pairing = companionDao.getActive() ?: return@runCatching
+        val code = pairing.pairingCode
+
+        companionSync.readPairState(code).onSuccess { far ->
+            companionDao.upsert(
+                pairing.copy(
+                    sharedStreakDays = far.streak.days,
+                    sharedFreezes = far.streak.freezes,
+                    sharedStreakLastDate = far.streak.lastCountedDate,
+                    sharedDays = far.sharedDays,
+                    carriedDays = far.carriedDays,
+                    jarSeeds = far.jar.total,
+                    myJarContribution = far.jar.myContribution,
+                    partnerJarContribution = far.jar.partnerContribution
+                )
+            )
+        }
+
+        companionSync.fetchHandoffs(code).onSuccess { offers ->
+            handoffDao.upsert(
+                offers.map { offer ->
+                    HandoffEntity(
+                        id = offer.id,
+                        pairingCode = code,
+                        // The transport only knows seats. A blank name is this device's own offer,
+                        // which is how it can tell an offer it may answer from one it made.
+                        isMine = offer.fromName.isBlank(),
+                        fromName = offer.fromName.ifBlank { "You" }
+                            .let { if (it == "them") pairing.partnerName.ifBlank { "They" } else it },
+                        title = offer.title,
+                        category = offer.category,
+                        durationMinutes = offer.durationMinutes,
+                        dateString = offer.dateString,
+                        note = offer.note,
+                        state = offer.state.name,
+                        createdAtMillis = System.currentTimeMillis()
+                    )
+                }
+            )
+        }
+
+        companionSync.fetchMemories(code).onSuccess { remote ->
+            memoryDao.keep(
+                remote.map {
+                    SharedMemoryEntity(
+                        kind = it.kind.name,
+                        pairingCode = code,
+                        dateString = it.dateString,
+                        caption = it.caption,
+                        keptAtMillis = System.currentTimeMillis()
+                    )
+                }
+            )
+        }
+    }
+
+    /**
+     * Accepts an offer, which is the only path by which a partner's wish becomes a real block.
+     *
+     * The block is created here rather than by the sender, on this device, from an offer this
+     * person tapped. That is the difference between a shared app and a remote control.
+     */
+    suspend fun acceptHandoff(id: String): Result<Unit> = runCatching {
+        val pairing = companionDao.getActive() ?: error("Nobody paired.")
+        val offer = handoffDao.find(id) ?: error("That offer is gone.")
+
+        companionSync.decideHandoff(pairing.pairingCode, id, accepted = true).getOrThrow()
+        handoffDao.setState(id, Handoff.State.ACCEPTED.name)
+
+        taskDao.insertTask(
+            TaskBlockEntity(
+                title = offer.title,
+                description = offer.note,
+                category = offer.category,
+                dateString = offer.dateString.ifBlank { SampleDataProvider.getTodayDateString() },
+                startTimeMinutes = 9 * 60,
+                durationMinutes = offer.durationMinutes.coerceAtLeast(15),
+                // No time was agreed, so Auto-Schedule finds one rather than the app inventing an
+                // hour on someone else's behalf.
+                hasFixedTime = false,
+                isDurationEstimated = offer.durationMinutes <= 0
+            ).sanitized()
+        )
+    }
+
+    suspend fun declineHandoff(id: String): Result<Unit> = runCatching {
+        val pairing = companionDao.getActive() ?: error("Nobody paired.")
+        companionSync.decideHandoff(pairing.pairingCode, id, accepted = false).getOrThrow()
+        handoffDao.setState(id, Handoff.State.DECLINED.name)
+    }
+
+    /**
+     * Puts seeds in the jar.
+     *
+     * The seeds leave the person's own store only once the far side has taken them, and the total
+     * that comes back is the server's, not this phone's arithmetic -- two people can contribute in
+     * the same second, and the obvious read-add-write loses one of them.
+     */
+    suspend fun contributeToJar(seeds: Int): Result<Int> = runCatching {
+        val pairing = companionDao.getActive() ?: error("Nobody paired.")
+        val profile = mascotDao.getProfile() ?: error("No profile yet.")
+        if (seeds <= 0) error("Nothing to add.")
+        if (profile.seedsAvailable < seeds) error("You only have ${profile.seedsAvailable}.")
+
+        val total = companionSync.addToJar(pairing.pairingCode, seeds).getOrThrow()
+        mascotDao.upsert(profile.copy(seedsAvailable = profile.seedsAvailable - seeds))
+        companionDao.upsert(
+            pairing.copy(jarSeeds = total, myJarContribution = pairing.myJarContribution + seeds)
+        )
+        total
+    }
+
+    /** Spends from the jar on something both of them will see. */
+    suspend fun spendFromJar(seeds: Int): Result<Int> = runCatching {
+        val pairing = companionDao.getActive() ?: error("Nobody paired.")
+        val remaining = companionSync.spendFromJar(pairing.pairingCode, seeds).getOrThrow()
+        companionDao.upsert(pairing.copy(jarSeeds = remaining))
+        remaining
+    }
+
+    /** Changes how much of my day the other person can see. Takes effect on the next publish. */
+    suspend fun setSharingLevel(level: SharingLevel) {
+        val pairing = companionDao.getActive() ?: return
+        companionDao.upsert(pairing.copy(sharingLevel = level.name))
+    }
+
+    /**
+     * Counts a sent poke against today's allowance.
+     *
+     * Stored with the date it was counted on, so the allowance resets by the calendar rather than
+     * by a rolling window -- "three a day" should mean what a person thinks it means.
+     */
+    suspend fun recordNudgeSent(
+        pairing: CompanionPairingEntity,
+        dateString: String,
+        nowMillis: Long
+    ) {
+        val sameDay = pairing.nudgesSentOnDate == dateString
+        companionDao.upsert(
+            pairing.copy(
+                nudgesSentOnDate = dateString,
+                nudgesSentToday = if (sameDay) pairing.nudgesSentToday + 1 else 1,
+                lastNudgeAtMillis = nowMillis
+            )
+        )
+    }
+
+    suspend fun setQuietHours(hours: QuietHours) {
+        val pairing = companionDao.getActive() ?: return
+        companionDao.upsert(
+            pairing.copy(
+                quietHoursEnabled = hours.enabled,
+                quietStartMinutes = hours.startMinutes,
+                quietEndMinutes = hours.endMinutes
+            )
+        )
     }
 
     private val calendarSync = CalendarSyncService(

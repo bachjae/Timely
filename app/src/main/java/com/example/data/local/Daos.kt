@@ -242,6 +242,41 @@ interface CompanionPairingDao {
 }
 
 @Dao
+interface SharedMemoryDao {
+    @Query("SELECT * FROM shared_memories ORDER BY keptAtMillis ASC")
+    fun observeAll(): Flow<List<SharedMemoryEntity>>
+
+    @Query("SELECT * FROM shared_memories")
+    suspend fun getAll(): List<SharedMemoryEntity>
+
+    // Kept once each: the second sighting of the same milestone is the expected case, because both
+    // phones may notice the same seven-day streak on the same evening.
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun keep(memories: List<SharedMemoryEntity>)
+
+    @Query("DELETE FROM shared_memories")
+    suspend fun clear()
+}
+
+@Dao
+interface HandoffDao {
+    @Query("SELECT * FROM handoffs WHERE state = 'OFFERED' ORDER BY createdAtMillis DESC")
+    fun observeOpen(): Flow<List<HandoffEntity>>
+
+    @Query("SELECT * FROM handoffs WHERE id = :id LIMIT 1")
+    suspend fun find(id: String): HandoffEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(handoffs: List<HandoffEntity>)
+
+    @Query("UPDATE handoffs SET state = :state WHERE id = :id")
+    suspend fun setState(id: String, state: String)
+
+    @Query("DELETE FROM handoffs")
+    suspend fun clear()
+}
+
+@Dao
 interface DayWagerDao {
     @Query("SELECT * FROM day_wagers WHERE dateString = :dateString LIMIT 1")
     suspend fun find(dateString: String): DayWagerEntity?

@@ -23,6 +23,10 @@ final class PlannerModel: ObservableObject {
     @Published var profile: MascotProfileEntity?
     @Published var settings: AppSettingsEntity?
     @Published var pairing: CompanionPairingEntity?
+    /// Milestones the pair reached. Read from the database, so the shelf still draws on a plane.
+    @Published var sharedMemories: [SharedMemoryEntity] = []
+    /// Offers waiting to be answered, in both directions.
+    @Published var openHandoffs: [HandoffEntity] = []
     @Published var message: String?
     @Published var expandedBlockIds: Set<Int64> = []
     @Published var editing: TaskBlockEntity?
@@ -300,6 +304,111 @@ extension PlannerModel {
 
     func unpair() async throws {
         try await store.clearPairing()
+    }
+
+    /// The minute of the reader's own day, for every conversion on the companion screen.
+    var minuteOfDay: Int32 { nowMinutes }
+
+    /// The shape of my day, as spans a partner may see.
+    ///
+    /// Built from the same blocks the schedule draws from, so it cannot describe a day I am not
+    /// having. Titles are attached only when the level allows it or the block is one we are both
+    /// in — and the transport withholds them again on the way out, so one mistake is not enough
+    /// to leak anything.
+    var myBusySpans: [BusySpan] {
+        let level = pairing?.sharingLevel ?? "BUSY"
+        guard level != "COUNTS" else { return [] }
+        let showTitles = level == "TITLES"
+        let blocks = allTasks.filter { $0.dateString == today && !$0.isBacklog && $0.durationMinutes > 0 }
+        return FreeBusy.shared.merge(spans: blocks.map { block in
+            BusySpan(
+                startMinutes: block.startTimeMinutes,
+                endMinutes: block.startTimeMinutes + block.durationMinutes,
+                label: (showTitles || block.isSharedWithPartner) ? block.title : nil,
+                isShared: block.isSharedWithPartner
+            )
+        })
+    }
+
+    /// Their day's shape as last received, still in their own clock. Converted at the point of use.
+    var partnerBusySpans: [BusySpan] {
+        guard let raw = pairing?.partnerBusyJson, !raw.isEmpty else { return [] }
+        return raw.split(separator: ";").compactMap { record in
+            let parts = record.split(separator: "|", omittingEmptySubsequences: false)
+            guard parts.count >= 4,
+                  let start = Int32(parts[0]),
+                  let end = Int32(parts[1])
+            else { return nil }
+            let label = String(parts[3])
+            return BusySpan(
+                startMinutes: start,
+                endMinutes: end,
+                label: label.isEmpty ? nil : label,
+                isShared: parts[2] == "true"
+            )
+        }
+    }
+
+    func nudge() async {
+        let message = CompanionActionNudge.companion.SUGGESTIONS.randomElement() ?? "Still with me?"
+        await send(CompanionActionNudge(message: message), saying: "Sent. They'll see it.")
+    }
+
+    /// A tap that says nothing except that you thought of them. Free: this is not about the plan.
+    func sayHello() async {
+        await send(CompanionActionThinking.shared, saying: "Sent. No reply needed.")
+    }
+
+    func rescue() async {
+        await send(CompanionActionRescue.shared, saying: "You covered their day. They'll know.")
+    }
+
+    private func send(_ action: CompanionAction, saying line: String) async {
+        do {
+            try await store.sendCompanionAction(action: action)
+            message = line
+        } catch {
+            // A poke that did not arrive costs nothing: the seeds stay where they are, and the
+            // failure is reported rather than swallowed.
+            message = "Couldn't send that."
+        }
+    }
+
+    func contributeToJar(seeds: Int32) async {
+        do {
+            let total = try await store.contributeToJar(seeds: seeds)
+            message = "In the jar. \(total) between you."
+        } catch {
+            message = "Couldn't add those."
+        }
+    }
+
+    func acceptHandoff(id: String) async {
+        do {
+            try await store.decideHandoff(id: id, accepted: true)
+            message = "Taken on. It's on your day now."
+        } catch {
+            message = "Couldn't accept that."
+        }
+    }
+
+    func declineHandoff(id: String) async {
+        do {
+            try await store.decideHandoff(id: id, accepted: false)
+            message = "Passed. Nothing more is said about it."
+        } catch {
+            message = "Couldn't answer that."
+        }
+    }
+
+    func setSharingLevel(_ level: String) async {
+        guard let pairing else { return }
+        try? await store.savePairing(pairing: pairing.doCopy(sharingLevel: level))
+    }
+
+    func setQuietHoursEnabled(_ enabled: Bool) async {
+        guard let pairing else { return }
+        try? await store.savePairing(pairing: pairing.doCopy(quietHoursEnabled: enabled))
     }
 }
 

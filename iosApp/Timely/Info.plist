@@ -15,6 +15,18 @@
       Every string here is shown to a person deciding whether to say yes, so each one says what
       the app actually does with the permission rather than restating the permission's name.
     -->
+    <!--
+      The shared companion's configuration, filled from build settings.
+
+      Both are the publishable pair -- the URL and the anon key, which are meant to ship inside a
+      client; row-level security is what actually guards the data. The secret key would bypass it
+      and could be unzipped out of any build, so it must never be put here. Empty on a fork, which
+      is fine: the app falls back to the device-only stub and says so.
+    -->
+    <key>SUPABASE_URL</key>
+    <string>$(SUPABASE_URL)</string>
+    <key>SUPABASE_ANON_KEY</key>
+    <string>$(SUPABASE_ANON_KEY)</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Timely reads the calendars already on your phone so your existing events show up in your day. It never adds, edits or deletes anything.</string>
     <key>NSCalendarsUsageDescription</key>

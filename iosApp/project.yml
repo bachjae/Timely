@@ -38,6 +38,11 @@ targets:
         INFOPLIST_FILE: Timely/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.example.timely
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # The shared companion's configuration. Blank here on purpose: pass real values in from
+        # the environment or an xcconfig that is not committed. Blank is a working build -- the
+        # app falls back to the device-only companion and says nothing reaches another phone.
+        SUPABASE_URL: $(SUPABASE_URL)
+        SUPABASE_ANON_KEY: $(SUPABASE_ANON_KEY)
     entitlements:
       path: Timely/Timely.entitlements
       properties:

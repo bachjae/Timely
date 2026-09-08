@@ -45,8 +45,8 @@ android {
     applicationId = "com.aistudio.autoplan.kpqz"
     minSdk = 24
     targetSdk = 36
-    versionCode = 14
-    versionName = "0.10.0-demo"
+    versionCode = 15
+    versionName = "0.11.0-demo"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -169,6 +169,10 @@ dependencies {
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
+  // Drawing the pairing code as a QR, on the device, with no service involved. Reading six
+  // characters aloud is the step where a shared pet dies: one mistyped character, two confused
+  // people, nobody tries again.
+  implementation(libs.zxing.core)
   // implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)

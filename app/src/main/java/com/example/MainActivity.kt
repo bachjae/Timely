@@ -2,7 +2,9 @@ package com.example
 
 import android.Manifest
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
+import com.example.domain.companion.PairingLink
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -83,6 +85,8 @@ class MainActivity : ComponentActivity() {
         // just wakes the app on a cadence; no server or push service is involved.
         BackgroundWork.schedule(applicationContext)
 
+        joinFromLink(intent)
+
         setContent {
             AutoPlanTheme {
                 // The permission prompt is no longer fired on launch: onboarding asks in the
@@ -100,6 +104,32 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /**
+     * A link arriving while the app is already open.
+     *
+     * Without this, tapping the same link twice in one session does nothing the second time --
+     * Android delivers it here rather than through onCreate, and the pairing would silently not
+     * happen.
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        joinFromLink(intent)
+    }
+
+    /**
+     * Joins a shared companion from a tapped link or a scanned QR.
+     *
+     * Ignored when this phone is already sharing with someone: arriving at a link should never
+     * quietly move a person from one pairing to another, because the pet, the streak and the jar
+     * they had are all on the first one.
+     */
+    private fun joinFromLink(intent: Intent?) {
+        val code = intent?.data?.toString()?.let { PairingLink.decode(it) } ?: return
+        if (viewModel.uiState.value.pairingCode.isNotBlank()) return
+        viewModel.pairCompanion(code, "You")
     }
 }
 
@@ -277,7 +307,8 @@ fun AutoPlanApp(
                 onSave = { task, items -> viewModel.saveTask(task, blockItems = items) },
                 savedPlaces = uiState.savedPlaces,
                 dayBlocks = uiState.scheduledTasks,
-                existingItems = uiState.taskToEdit?.let { uiState.blockItems[it.id] }.orEmpty()
+                existingItems = uiState.taskToEdit?.let { uiState.blockItems[it.id] }.orEmpty(),
+                partnerName = uiState.partnerName
             )
         }
 
