@@ -38,18 +38,23 @@ object Alarms {
     const val OPEN = "com.example.timely.ALARMS"
     const val KEY = "alarmId"
     private const val PREFS = "clock_alarms"
-    @Volatile internal var migrated = false
+    /** Null until this process tries the move once; the result then fixes the store for the process. */
+    @Volatile internal var migrated: Boolean? = null
 
     /**
      * Device-protected storage, so alarms can be re-armed and can ring after a reboot
      * before the first unlock. Alarms saved by an earlier build are moved over once unlocked.
+     * If that move fails, this process keeps using the old file, so listeners and writes never
+     * straddle two stores and a later move can't overwrite newer alarms.
      */
     fun prefs(context: Context): SharedPreferences {
         val storage = context.createDeviceProtectedStorageContext()
-        if (!migrated && UserManagerCompat.isUserUnlocked(context)) {
-            migrated = runCatching { storage.moveSharedPreferencesFrom(context, PREFS) }.getOrDefault(false)
-            // Until the move succeeds keep using the old file, so a later move can't overwrite new alarms.
-            if (!migrated) return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (UserManagerCompat.isUserUnlocked(context)) {
+            val moved = migrated ?: synchronized(this) {
+                migrated ?: runCatching { storage.moveSharedPreferencesFrom(context, PREFS) }.getOrDefault(false)
+                    .also { migrated = it }
+            }
+            if (!moved) return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         }
         return storage.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     }

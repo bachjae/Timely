@@ -100,7 +100,7 @@ class TimelyStorageTest {
         val legacy = ClockAlarm(id = "legacy", minute = 390, days = 127, enabled = false)
         context.getSharedPreferences("clock_alarms", Context.MODE_PRIVATE).edit()
             .putString(legacy.id, Alarms.encode(legacy)).commit()
-        Alarms.migrated = false
+        Alarms.migrated = null
         assertEquals(listOf(legacy), Alarms.all(context))
         val stored = context.createDeviceProtectedStorageContext().getSharedPreferences("clock_alarms", Context.MODE_PRIVATE)
         assertTrue(stored.contains(legacy.id))
