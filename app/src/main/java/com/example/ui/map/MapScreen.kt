@@ -292,7 +292,7 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
             mutableStateOf(if (target != null) moving ?: place.name else place.name)
         }
         val isMove = movingId != null && target != null
-        val replacing = !isMove && places.any { it.name.equals(name.trim(), true) }
+        val replacing = !isMove && places.count { it.name.equals(name.trim(), true) } == 1
         TimelySheet("Save place", { saving = false }, footer = {
             PrimaryButton(when { isMove -> "Move bookmark here"; replacing -> "Replace saved location"; else -> "Save place" }, {
                 val label = name.trim()

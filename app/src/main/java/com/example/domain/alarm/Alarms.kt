@@ -48,6 +48,8 @@ object Alarms {
         val storage = context.createDeviceProtectedStorageContext()
         if (!migrated && UserManagerCompat.isUserUnlocked(context)) {
             migrated = runCatching { storage.moveSharedPreferencesFrom(context, PREFS) }.getOrDefault(false)
+            // Until the move succeeds keep using the old file, so a later move can't overwrite new alarms.
+            if (!migrated) return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         }
         return storage.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     }

@@ -273,13 +273,14 @@ class PlannerRepository(
     fun observePlaces(): Flow<List<SavedPlaceEntity>> = placeDao.observeAll()
 
     /**
-     * A place with an id (Undo of a delete) is restored as it was. A new place replaces the most
-     * recent one with the same name, as the Save sheet says; older duplicates are left alone.
+     * A place with an id (Move, or Undo of a delete) updates that row. A new place replaces the one
+     * place with the same name, as the Save sheet says. With several, it can't tell which one is
+     * meant, so it is added alongside them.
      */
     suspend fun savePlace(place: SavedPlaceEntity): Long = database.withTransaction {
         if (place.id != 0L) return@withTransaction placeDao.upsert(place)
-        val existing = placeDao.getAll().firstOrNull { it.name.equals(place.name, true) }
-        placeDao.upsert(place.copy(id = existing?.id ?: 0L))
+        val existing = placeDao.getAll().filter { it.name.equals(place.name, true) }
+        placeDao.upsert(place.copy(id = existing.singleOrNull()?.id ?: 0L))
     }
 
     suspend fun deletePlace(id: Long) = placeDao.deleteById(id)

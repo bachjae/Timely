@@ -159,9 +159,9 @@ class FocusFenceReceiver : BroadcastReceiver() {
             return
         }
         if (event.hasError()) {
-            FocusRules.read(context).filter { it.place != null && it.enabled }.forEach {
-                prefs.edit().remove("inside:${it.id}").putBoolean("error:${it.id}", true).apply()
-            }
+            // Includes GEOFENCE_NOT_AVAILABLE when location is switched off. Drop the fences so a
+            // late event from them is ignored; revalidate registers new ones once location is back.
+            FocusRules.read(context).filter { it.place != null && it.enabled }.forEach { FocusRules.forget(context, it.id) }
             return
         }
         for (fence in event.triggeringGeofences.orEmpty()) {
