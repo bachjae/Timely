@@ -22,6 +22,19 @@ import org.junit.Test
  */
 class CalendarSyncServiceTest {
 
+    @Test fun syncRepairsHiddenEventsAndRetainedHistory() = runTest {
+        val event = eventAt("a", "Meeting", 24)
+        val history = eventAt("b", "Done", 12)
+        val (service, tasks, _) = serviceFor(listOf(event, history), listOf(event))
+        service.subscribeAndSync("https://example.com", null)
+        val expected = tasks.tasks.mapValues { (_, row) -> row.copy(isCompleted = row.title == "Done") }
+        expected.forEach { (id, row) -> tasks.tasks[id] = row.copy(isBacklog = true) }
+
+        assertEquals(2, service.syncAll().single().updated)
+        assertEquals(expected, tasks.tasks)
+        assertEquals(0, service.syncAll().single().changeCount)
+    }
+
     @Test fun truncatedFeedPreservesRows() = runTest {
         val tasks = FakeTaskDao()
         val subs = FakeSubscriptionDao()
@@ -239,6 +252,9 @@ class CalendarSyncServiceTest {
             tasks.values.filter { it.calendarSubscriptionId == subscriptionId }
                 .forEach { tasks.remove(it.id) }
         }
+
+        override suspend fun planInputs(dateString: String): List<TaskBlockEntity> =
+            tasks.values.filter { (it.dateString == dateString && !it.isBacklog) || (it.isBacklog && !it.isCompleted && it.calendarSource == "LOCAL") }
 
         override suspend fun insertTasks(tasksToInsert: List<TaskBlockEntity>): List<Long> =
             tasksToInsert.map { task ->

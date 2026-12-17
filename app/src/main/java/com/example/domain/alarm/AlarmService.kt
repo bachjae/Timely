@@ -62,10 +62,19 @@ class AlarmService : Service() {
             SNOOZE, DISMISS -> {
                 if (intent.action == SNOOZE) {
                     val until = System.currentTimeMillis() + 9 * 60_000L
-                    // Snooze the stored alarm, so edits are kept and a deleted alarm stays deleted.
-                    val stored = Alarms.all(this).associateBy { it.id }
-                    ringing.value.forEach { ring ->
-                        stored[ring.id]?.let { Alarms.save(this, it.copy(enabled = true, snoozeUntil = until)) }
+                    val failed = snoozeFailures(ringing.value, Alarms.all(this), until) {
+                        try {
+                            Alarms.save(this, it)
+                        } catch (_: RuntimeException) {
+                            // AlarmManager can also reject a request when the app hits its quota.
+                            false
+                        }
+                    }
+                    if (failed.isNotEmpty()) {
+                        ringing.value = failed
+                        getSystemService(NotificationManager::class.java)
+                            .notify(NOTIFICATION, notification(failed, snoozeFailed = true))
+                        return START_NOT_STICKY
                     }
                 }
                 stopSelf()
@@ -123,14 +132,14 @@ class AlarmService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun notification(active: List<ClockAlarm>): android.app.Notification {
+    private fun notification(active: List<ClockAlarm>, snoozeFailed: Boolean = false): android.app.Notification {
         val fullScreen = PendingIntent.getActivity(this, 0, Intent(this, RingActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         fun button(command: String) = PendingIntent.getService(this, 0, action(this, command), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_timely)
             .setContentTitle(active.joinToString { it.label.ifBlank { "Alarm" } })
-            .setContentText(Dates.formatTime(java.time.LocalTime.now()))
+            .setContentText(if (snoozeFailed) "Snooze failed. Try again or dismiss." else Dates.formatTime(java.time.LocalTime.now()))
             .setOngoing(true).setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setContentIntent(fullScreen).setFullScreenIntent(fullScreen, true)

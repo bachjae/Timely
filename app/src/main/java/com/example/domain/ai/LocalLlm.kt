@@ -129,6 +129,9 @@ class LocalLlm(
     /** Closes the engine once no request is using it. */
     suspend fun release() = mutex.withLock { idleJob?.cancel(); close() }
 
+    /** Runs [block] with the engine closed and no request running, e.g. to swap the model file. */
+    suspend fun <T> whileClosed(block: () -> T): T = mutex.withLock { idleJob?.cancel(); close(); block() }
+
     /** [release] without waiting, for callers on the main thread. */
     fun releaseLater() { scope.launch { release() } }
 

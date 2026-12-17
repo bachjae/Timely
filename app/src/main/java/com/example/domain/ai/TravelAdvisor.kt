@@ -71,6 +71,7 @@ object TravelAdvisor {
 
     private val TIME = Regex("(?i)\\b\\d{1,2}(?::\\d{2})?\\s*(?:a\\.?m\\.?|p\\.?m\\.?)|\\b\\d{1,2}:\\d{2}\\b")
     private val NUMBER = Regex("\\b\\d+\\b")
+    private val NEGATION = Regex("(?i)\\b(no|not|don't|dont|never|no need|skip|cancel\\w*)\\b")
 
     private fun normalise(time: String) = time.lowercase().replace(Regex("[\\s.]"), "")
 
@@ -80,10 +81,11 @@ object TravelAdvisor {
      */
     fun acceptPhrasing(text: String, facts: List<Fact>): Boolean {
         if (text.isBlank() || text.length > 320) return false
-        // Warnings are worded by the engine only: a model must not soften "you're late".
-        if (facts.any { it !is Fact.Leave }) return false
-        // Every trip and its departure time must survive the rewording.
-        if (facts.any { !text.contains((it as Fact.Leave).title, ignoreCase = true) }) return false
+        // Only a single plain departure is reworded. Warnings stay in the engine's words (a model
+        // must not soften "you're late"), and with two trips it could swap their times.
+        val trip = facts.singleOrNull() as? Fact.Leave ?: return false
+        if (!text.contains(trip.title, ignoreCase = true)) return false
+        if (NEGATION.containsMatchIn(text)) return false
         val source = facts.joinToString(" ") { describe(it) }
         val allowedTimes = TIME.findAll(source).map { normalise(it.value) }.toSet()
         val usedTimes = TIME.findAll(text).map { normalise(it.value) }.toSet()

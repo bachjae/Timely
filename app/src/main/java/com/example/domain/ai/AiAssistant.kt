@@ -69,7 +69,7 @@ class AiAssistant(private val generator: TextGenerator, private val offline: Off
         if (facts.isEmpty()) return null
         val template = TravelAdvisor.template(facts)
         // Only plain departures are reworded; warnings always use the engine's exact wording.
-        if (!useModel || facts.any { it !is TravelAdvisor.Fact.Leave }) return TravelAdvisor.Brief(facts, template, byAi = false)
+        if (!useModel || facts.singleOrNull() !is TravelAdvisor.Fact.Leave) return TravelAdvisor.Brief(facts, template, byAi = false)
         val worded = generator.generate(AiPrompts.travelBrief(facts))
             ?.trim()?.removeSurrounding("\"")?.lines()?.joinToString(" ") { it.trim().removePrefix("- ") }?.trim()
         return if (worded != null && TravelAdvisor.acceptPhrasing(worded, facts)) {

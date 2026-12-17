@@ -135,6 +135,13 @@ object AutoSchedulerEngine {
                     )
 
                     scheduleSingleTask(part1, scheduledResult, dayStartMinutes, dayEndMinutes, notBeforeMinutes)
+                    if (scheduledResult.last().isBacklog) {
+                        // Not even the first half fits (its journey takes the room): keep the
+                        // block whole in Backlog rather than splitting it for nothing.
+                        scheduledResult.removeAt(scheduledResult.lastIndex)
+                        scheduledResult.add(task.copy(isBacklog = true))
+                        continue
+                    }
                     scheduleSingleTask(part2, scheduledResult, dayStartMinutes, dayEndMinutes, notBeforeMinutes)
                     continue
                 }

@@ -47,10 +47,12 @@ object PlanVerifier {
             val end = start + task.durationMinutes
             // A block with a journey needs that much free time before it, after whatever precedes it.
             val travel = if (task.travelTimeMinutes > 0) task.travelTimeMinutes else 0
+            // Every block holds its journey before it and its buffer after it, as in the engine.
+            val buffer = task.bufferMinutes.coerceAtLeast(0)
             val ok = start >= floor + travel && end <= dayEndMinutes &&
-                placed.none { (s, e) -> start - travel < e && s < end }
+                placed.none { (s, e) -> start - travel < e && s < end + buffer }
             if (!ok) { rejected++; continue }
-            placed += start to end
+            placed += start - travel to end + buffer
             used += slot.id
             accepted += task.copy(startTimeMinutes = start, isBacklog = false)
         }

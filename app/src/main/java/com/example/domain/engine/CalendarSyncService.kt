@@ -101,7 +101,7 @@ class CalendarSyncService(
     suspend fun setEnabled(subscription: CalendarSubscriptionEntity, enabled: Boolean) {
         subscriptionDao.upsert(subscription.copy(isEnabled = enabled))
         if (!enabled) {
-            // Disabling hides the feed's blocks from the schedule; re-enabling re-fetches them.
+            // Disabling deletes the feed's blocks from the schedule; re-enabling re-fetches them.
             taskDao.deleteTasksForSubscription(subscription.id)
         } else {
             syncOne(subscription.copy(isEnabled = true))
@@ -167,13 +167,14 @@ class CalendarSyncService(
             seenUids += event.externalUid
             val previous = existingByUid[event.externalUid]
             if (previous == null) {
-                toWrite += event
+                toWrite += event.copy(isBacklog = false)
                 added++
                 continue
             }
             // Carry the calendar's authoritative fields onto the row, keeping everything the user owns.
             val samePlace = previous.location == event.location
             val merged = previous.copy(
+                isBacklog = false,
                 title = event.title,
                 description = event.description,
                 dateString = event.dateString,
@@ -197,6 +198,16 @@ class CalendarSyncService(
             row.externalUid !in seenUids &&
                 !row.isCompleted &&
                 dateWithinWindow(row.dateString, windowStart, windowEnd)
+        }
+
+        // Older wrap-ups also hid completed history and events outside this fetch window.
+        val handledIds = stale.mapTo(hashSetOf()) { it.id }
+        toWrite.mapTo(handledIds) { it.id }
+        for (row in existing) {
+            if (row.isBacklog && row.id !in handledIds) {
+                toWrite += row.copy(isBacklog = false)
+                updated++
+            }
         }
 
         if (toWrite.isNotEmpty()) taskDao.insertTasks(toWrite)

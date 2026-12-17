@@ -22,6 +22,10 @@ interface TaskBlockDao {
     @Query("SELECT * FROM task_blocks WHERE id = :id LIMIT 1")
     suspend fun getTaskById(id: Long): TaskBlockEntity?
 
+    /** What a day plan works from: the date's scheduled blocks and the open local backlog. */
+    @Query("SELECT * FROM task_blocks WHERE (dateString = :dateString AND isBacklog = 0) OR (isBacklog = 1 AND isCompleted = 0 AND calendarSource = 'LOCAL')")
+    suspend fun planInputs(dateString: String): List<TaskBlockEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: TaskBlockEntity): Long
 

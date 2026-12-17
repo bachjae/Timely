@@ -215,6 +215,27 @@ internal fun SyncPage(planner: PlannerViewModel) {
         LaunchedEffect(message.id) { kotlinx.coroutines.delay(5000); planner.clearToast(message.id) }
     }
 
+    var pendingId by remember { mutableStateOf<Long?>(null) }
+    var removing by remember { mutableStateOf(false) }
+    subs.firstOrNull { it.id == pendingId }?.let { calendar ->
+        val action = if (removing) "Remove" else "Disable"
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingId = null },
+            title = { Text("$action ${calendar.label}?") },
+            text = {
+                Text("Timely will delete all events from this calendar, including completed history and local edits. " +
+                    "Syncing again cannot restore that history or those edits. The source calendar is unchanged.")
+            },
+            confirmButton = {
+                TextAction(action, {
+                    pendingId = null
+                    if (removing) planner.disconnectCalendar(calendar.id)
+                    else planner.setCalendarEnabled(calendar, false)
+                }, enabled = !chrome.isSyncing)
+            },
+            dismissButton = { TextAction("Cancel", { pendingId = null }) }
+        )
+    }
     subs.forEach { s ->
         ListRow(
             s.label,
@@ -224,8 +245,11 @@ internal fun SyncPage(planner: PlannerViewModel) {
                 else -> "Not synced yet"
             },
             trailing = {
-                androidx.compose.material3.Switch(s.isEnabled, { planner.setCalendarEnabled(s, it) })
-                IconAction(Icons.Rounded.Delete, "Remove calendar", { planner.disconnectCalendar(s.id) }, tint = TimelyColors.TextMuted)
+                androidx.compose.material3.Switch(s.isEnabled, { enabled ->
+                    if (enabled) planner.setCalendarEnabled(s, true)
+                    else { removing = false; pendingId = s.id }
+                }, enabled = !chrome.isSyncing)
+                IconAction(Icons.Rounded.Delete, "Remove calendar", { removing = true; pendingId = s.id }, tint = TimelyColors.TextMuted)
             }
         )
     }

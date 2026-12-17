@@ -135,21 +135,58 @@ class PlannerRepository(
      * Writes an accepted auto-schedule preview. Only the blocks the planner was given ([replaced])
      * may be removed, so rows it never saw (completed backlog items dated that day) survive.
      */
+    /** What [applyPlan] changed, so [undoPlan] can put back exactly that and nothing else. */
+    data class AppliedPlan(
+        /** Rows as they were before, for every input the plan changed or removed. */
+        val before: List<TaskBlockEntity>,
+        /** Rows as the plan wrote them, with their real ids. */
+        val written: List<TaskBlockEntity>,
+        /** Input ids the plan removed. */
+        val removed: List<Long>,
+        /** Ids of rows the plan created (split halves, habits). */
+        val created: List<Long>
+    )
+
     /**
-     * Writes a plan. Only [replaced] rows missing from [result] are deleted. Returns the ids of rows
-     * the plan created (split halves, habits), so [undoSchedule] can remove them again.
+     * Writes a plan made from [inputs] for [date]. In one transaction it first checks the day and
+     * the backlog still look exactly like [inputs]; if anything changed since, nothing is written
+     * and null is returned. Only changed rows are written.
      */
-    suspend fun applySchedule(result: List<TaskBlockEntity>, replaced: Collection<Long>): List<Long> = database.withTransaction {
-        val kept = result.mapTo(hashSetOf()) { it.id }
-        replaced.filter { it != 0L && it !in kept }.forEach { taskDao.deleteTaskById(it) }
-        val ids = taskDao.insertTasks(result)
-        result.indices.filter { result[it].id == 0L }.map { ids[it] }
+    suspend fun applyPlan(date: String, inputs: List<TaskBlockEntity>, result: List<TaskBlockEntity>): AppliedPlan? =
+        database.withTransaction {
+            if (taskDao.planInputs(date).toSet() != inputs.toSet()) return@withTransaction null
+            val old = inputs.associateBy { it.id }
+            val kept = result.mapTo(hashSetOf()) { it.id }
+            val removed = inputs.map { it.id }.filter { it !in kept }
+            removed.forEach { taskDao.deleteTaskById(it) }
+            val changed = result.filter { it.id == 0L || old[it.id] != it }
+            val ids = taskDao.insertTasks(changed)
+            val written = changed.mapIndexed { i, t -> if (t.id == 0L) t.copy(id = ids[i]) else t }
+            AppliedPlan(
+                before = inputs.filter { it.id in removed || (it.id in kept && result.first { r -> r.id == it.id } != it) },
+                written = written,
+                removed = removed,
+                created = changed.indices.filter { changed[it].id == 0L }.map { ids[it] }
+            )
+        }
+
+    /**
+     * Reverts [plan] if every row it wrote is still as it left it and nothing it removed has come
+     * back. Returns false, changing nothing, when something was edited, synced or completed since.
+     */
+    suspend fun undoPlan(plan: AppliedPlan): Boolean = database.withTransaction {
+        if (plan.written.any { taskDao.getTaskById(it.id) != it }) return@withTransaction false
+        if (plan.removed.any { taskDao.getTaskById(it) != null }) return@withTransaction false
+        plan.created.forEach { taskDao.deleteTaskById(it) }
+        taskDao.insertTasks(plan.before)
+        true
     }
 
-    /** Puts the blocks back exactly as they were before a plan was applied. */
-    suspend fun undoSchedule(before: List<TaskBlockEntity>, created: List<Long>) = database.withTransaction {
-        created.forEach { taskDao.deleteTaskById(it) }
-        taskDao.insertTasks(before)
+    /** Writes a plan's rows without checks; for callers that own the whole day. */
+    suspend fun applySchedule(result: List<TaskBlockEntity>, replaced: Collection<Long>) = database.withTransaction {
+        val kept = result.mapTo(hashSetOf()) { it.id }
+        replaced.filter { it != 0L && it !in kept }.forEach { taskDao.deleteTaskById(it) }
+        taskDao.insertTasks(result)
     }
 
     suspend fun recalculateTravelBuffersForDate(dateString: String) {

@@ -72,7 +72,7 @@ data class AutoSchedulePreview(
 ) {
     val inputIds: Set<Long> get() = inputs.mapTo(hashSetOf()) { it.id }
     /** Scheduled blocks the plan pushes into Backlog. */
-    val displaced: Int get() = moves.count { it.second.isBacklog }
+    val displaced: Int get() = moves.count { it.first?.isBacklog == false && it.second.isBacklog }
 }
 
 data class UiChrome(
@@ -94,7 +94,10 @@ data class UiChrome(
     val csv: String? = null,
     /** The on-device model is working on a quick-add line or a day plan. */
     val alarmsOpen: Boolean = false,
-    val aiBusy: Boolean = false
+    val aiBusy: Boolean = false,
+    /** A quick-add reading to confirm, held while another editor is open. */
+    val pendingTask: TaskBlockEntity? = null,
+    val pendingReminder: ReminderEntity? = null
 )
 
 class PlannerViewModel(
@@ -150,6 +153,18 @@ class PlannerViewModel(
             .state(null)
 
     init {
+        // A held quick-add reading opens for review as soon as the user closes their editor.
+        viewModelScope.launch {
+            _chrome.collect { c ->
+                if (c.editingTask == null && c.editingReminder == null && (c.pendingTask != null || c.pendingReminder != null)) {
+                    _chrome.update {
+                        if (it.editingTask != null || it.editingReminder != null) it
+                        else it.copy(editingTask = it.pendingTask, editingReminder = if (it.pendingTask == null) it.pendingReminder else null,
+                            pendingTask = null, pendingReminder = if (it.pendingTask == null) null else it.pendingReminder)
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             while (isActive) {
                 _now.value = System.currentTimeMillis()
@@ -309,10 +324,12 @@ class PlannerViewModel(
         aiNote: String?
     ) {
         val before = (current + backlog).associateBy { it.id }
+        // Backlog work that still doesn't fit stays exactly as it was (the planner re-dates it).
+        val result = result.map { r -> before[r.id]?.takeIf { it.isBacklog && r.isBacklog } ?: r }
         val moves = result.mapNotNull { after ->
             val old = before[after.id]
             when {
-                old == null -> if (after.isBacklog) null else null to after
+                old == null -> null to after
                 old.isBacklog && after.isBacklog -> null
                 old.isBacklog || after.isBacklog -> old to after
                 old.startTimeMinutes != after.startTimeMinutes || old.durationMinutes != after.durationMinutes ||
@@ -328,25 +345,30 @@ class PlannerViewModel(
     }
 
     fun applyAutoSchedule() {
+        // Taken synchronously so a second tap can't apply the same plan twice.
         val preview = _chrome.value.autoPreview ?: return
+        _chrome.update { it.copy(autoPreview = null) }
         viewModelScope.launch {
-            // Something changed while the plan was being made or reviewed: don't overwrite it.
-            val (current, backlog) = planInputs(preview.date)
-            if ((current + backlog).toSet() != preview.inputs.toSet()) {
-                _chrome.update { it.copy(autoPreview = null) }
+            val now = Dates.nowMinutesOfDay()
+            val aged = preview.date < Dates.today() || (preview.date == Dates.today() &&
+                preview.moves.any { (_, after) -> !after.isBacklog && after.startTimeMinutes - after.travelTimeMinutes.coerceAtLeast(0) < now })
+            val applied = if (aged) null else repository.applyPlan(preview.date, preview.inputs, preview.result)
+            if (applied == null) {
                 toast("Your day changed. Tap Auto-plan again.")
                 return@launch
             }
-            val created = repository.applySchedule(preview.result, preview.inputIds)
-            _chrome.update { it.copy(autoPreview = null) }
-            val placed = preview.moves.size - preview.displaced
+            val placed = preview.moves.count { !it.second.isBacklog }
             toast(
                 buildString {
                     append(if (placed == 1) "1 block planned" else "$placed blocks planned")
                     if (preview.displaced > 0) append(" · ${preview.displaced} to Backlog")
                     if (preview.unplaced > 0) append(" · ${preview.unplaced} still in Backlog")
                 },
-                undo = { viewModelScope.launch { repository.undoSchedule(preview.inputs, created) } }
+                undo = {
+                    viewModelScope.launch {
+                        if (!repository.undoPlan(applied)) toast("Can't undo: those blocks changed since.")
+                    }
+                }
             )
         }
     }
@@ -380,10 +402,10 @@ class PlannerViewModel(
             } finally {
                 _chrome.update { it.copy(aiBusy = false) }
             }
-            // The user opened an editor while this was read: don't replace or close it.
+            // The user may have opened an editor while this was read: never replace or close it.
             val editorOpen = _chrome.value.editingTask != null || _chrome.value.editingReminder != null
             if (proposal == null) {
-                saveReminder(fallback, close = !editorOpen)
+                saveReminder(fallback, close = false)
                 return@launch
             }
             val (p, savedPlace, found) = proposal
@@ -406,12 +428,10 @@ class PlannerViewModel(
                 placeTrigger = if (dueMillis == null && lat != null) ReminderEntity.TRIGGER_ARRIVE else ReminderEntity.TRIGGER_NONE
             )
             when {
-                p.isSimple -> saveReminder(reminder, close = !editorOpen)
-                editorOpen -> saveReminder(reminder, close = false)
+                p.isSimple -> saveReminder(reminder, close = false)
                 p.isEvent && p.dueAt != null -> {
                     val start = p.dueAt
-                    editTask(
-                        TaskBlockEntity(
+                    val block = TaskBlockEntity(
                             title = p.title,
                             dateString = Dates.format(start.toLocalDate()),
                             startTimeMinutes = start.hour * 60 + start.minute,
@@ -423,8 +443,9 @@ class PlannerViewModel(
                             longitude = lon,
                             travelMode = p.travelMode
                         )
-                    )
+                    if (editorOpen) _chrome.update { it.copy(pendingTask = block) } else editTask(block)
                 }
+                editorOpen -> _chrome.update { it.copy(pendingReminder = reminder) }
                 else -> editReminder(reminder)
             }
         }

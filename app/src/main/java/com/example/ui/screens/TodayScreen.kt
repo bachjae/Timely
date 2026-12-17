@@ -105,7 +105,7 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
     val todays = remember(tasks, today) {
         tasks.filter { it.dateString == today && !it.isBacklog }.sortedBy { it.startTimeMinutes }
     }
-    val backlog = remember(tasks) { tasks.filter { it.isBacklog && !it.isCompleted } }
+    val backlog = remember(tasks) { tasks.filter { it.isBacklog && !it.isCompleted && it.calendarSource == "LOCAL" } }
     val openReminders = reminders.count { !it.isCompleted }
 
     Column(Modifier.fillMaxSize()) {

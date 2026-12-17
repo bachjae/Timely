@@ -125,6 +125,7 @@ fun AutoSchedulePreviewSheet(planner: PlannerViewModel, preview: AutoSchedulePre
                     Text(after.title, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
                     Text(
                         when {
+                            before == null && after.isBacklog -> "New · ${Dates.formatDuration(after.durationMinutes)} · no room, stays in Backlog"
                             before == null -> "New · ${Dates.formatDuration(after.durationMinutes)}"
                             after.isBacklog -> "Was ${Dates.formatTime(before.startTimeMinutes)} · no room left"
                             before.isBacklog -> "From Backlog · ${Dates.formatDuration(after.durationMinutes)}"

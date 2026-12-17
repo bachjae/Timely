@@ -399,7 +399,9 @@ private val LatLngSaver = Saver<LatLng?, DoubleArray>(
     restore = { a -> if (a.size == 2) LatLng(a[0], a[1]) else null }
 )
 
-private val ChecklistSaver = listSaver<SnapshotStateList<String>, String>(
-    save = { it.toList() },
-    restore = { mutableStateListOf<String>().apply { addAll(it) } }
+// A leading marker keeps the saved list non-empty: an empty one isn't saved at all, so deleting
+// every item and rotating would bring the original items back.
+private val ChecklistSaver = Saver<SnapshotStateList<String>, ArrayList<String>>(
+    save = { ArrayList<String>(it.size + 1).apply { add("#"); addAll(it) } },
+    restore = { saved -> mutableStateListOf<String>().apply { addAll(saved.drop(1)) } }
 )

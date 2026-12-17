@@ -106,12 +106,32 @@ class TimelyStorageTest {
             long.copy(title = "Essay (Part 1)", startTimeMinutes = 540, durationMinutes = 110, isBacklog = false),
             long.copy(id = 0, title = "Essay (Part 2)", startTimeMinutes = 780, durationMinutes = 130, isBacklog = false)
         )
-        val created = repo.applySchedule(plan, setOf(long.id))
-        assertEquals(1, created.size)
+        val applied = repo.applyPlan(date, listOf(long), plan)!!
+        assertEquals(1, applied.created.size)
         assertEquals(2, repo.getAllTasks().first().count { it.dateString == date })
-        repo.undoSchedule(listOf(long), created)
+        assertTrue(repo.undoPlan(applied))
         val after = repo.getAllTasks().first().filter { it.dateString == date }
         assertEquals(listOf(long), after)
+        repo.deleteTask(long)
+    }
+
+    @Test fun `a stale plan or undo changes nothing`() = runBlocking {
+        val repo = PlannerRepository(AppDatabase.getDatabase(context), context)
+        val date = "2026-12-17"
+        val a = TaskBlockEntity(id = 701, title = "Read", dateString = date, startTimeMinutes = 540, durationMinutes = 30)
+        repo.insertTasks(listOf(a))
+        val inputs = AppDatabase.getDatabase(context).taskBlockDao().planInputs(date)
+        // Completed after the plan was made: the plan is refused.
+        repo.insertTasks(listOf(a.copy(isCompleted = true)))
+        assertNull(repo.applyPlan(date, inputs, listOf(a.copy(startTimeMinutes = 600))))
+        assertEquals(true, repo.getAllTasks().first().first { it.id == a.id }.isCompleted)
+        // Applied, then edited: undo is refused and keeps the edit.
+        val fresh = AppDatabase.getDatabase(context).taskBlockDao().planInputs(date)
+        val applied = repo.applyPlan(date, fresh, fresh.map { if (it.id == a.id) it.copy(startTimeMinutes = 600) else it })!!
+        repo.insertTasks(listOf(a.copy(isCompleted = true, startTimeMinutes = 600, notes = "done early")))
+        assertFalse(repo.undoPlan(applied))
+        assertEquals("done early", repo.getAllTasks().first().first { it.id == a.id }.notes)
+        repo.deleteTask(a)
     }
 
     @Test fun alarmsLiveInDeviceProtectedStorageAndMigrate() {

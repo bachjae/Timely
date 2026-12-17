@@ -34,6 +34,19 @@ data class ClockAlarm(
     }
 }
 
+/** One-shot alarms are already disabled when they ring. Only a missing row means deletion. */
+internal fun snoozeFailures(
+    active: List<ClockAlarm>,
+    stored: List<ClockAlarm>,
+    until: Long,
+    schedule: (ClockAlarm) -> Boolean
+): List<ClockAlarm> {
+    val byId = stored.associateBy { it.id }
+    return active.mapNotNull { byId[it.id] }.filterNot {
+        schedule(it.copy(enabled = true, snoozeUntil = until))
+    }
+}
+
 object Alarms {
     const val OPEN = "com.example.timely.ALARMS"
     const val KEY = "alarmId"

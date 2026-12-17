@@ -93,10 +93,11 @@ object AiParsers {
      * of it ("Call Bob" for "Call Alice"). The model may only drop words, never add them.
      */
     internal fun grounded(phrase: String, input: String): Boolean {
-        val typed = WORD.findAll(input.lowercase()).map { it.value }.toSet()
-        val words = WORD.findAll(phrase.lowercase()).map { it.value }.filter { it.length > 1 }.toList()
+        val typed = WORD.findAll(input.lowercase()).map { it.value }.iterator()
+        val words = WORD.findAll(phrase.lowercase()).map { it.value }.toList()
         if (words.isEmpty()) return false
-        return words.all { it in typed }
+        // Each word, single letters and numbers included, in the order it was typed.
+        return words.all { w -> typed.asSequence().any { it == w } }
     }
 
     /**
