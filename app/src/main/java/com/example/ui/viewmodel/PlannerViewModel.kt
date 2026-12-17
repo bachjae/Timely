@@ -15,6 +15,11 @@ import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.ValhallaClient
 import com.example.data.repository.PlannerRepository
+import com.example.data.remote.OpenStreetMapGeocodingService
+import com.example.domain.ai.AiAssistant
+import com.example.domain.ai.ModelManager
+import com.example.domain.ai.PlanVerifier
+import com.example.domain.ai.TravelAdvisor
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.CsvExportManager
@@ -28,6 +33,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -56,7 +63,9 @@ data class AutoSchedulePreview(
     val date: String,
     val result: List<TaskBlockEntity>,
     val moves: List<Pair<TaskBlockEntity?, TaskBlockEntity>>,
-    val unplaced: Int
+    val unplaced: Int,
+    /** Set when the on-device model proposed the plan, e.g. "AI placed 4 · 1 rejected by checks". */
+    val aiNote: String? = null
 )
 
 data class UiChrome(
@@ -74,7 +83,9 @@ data class UiChrome(
     val isSyncing: Boolean = false,
     val deviceCalendars: List<DeviceCalendarReader.DeviceCalendar> = emptyList(),
     val deviceCalendarsScanned: Boolean = false,
-    val csv: String? = null
+    val csv: String? = null,
+    /** The on-device model is working on a quick-add line or a day plan. */
+    val aiBusy: Boolean = false
 )
 
 class PlannerViewModel(
@@ -105,6 +116,29 @@ class PlannerViewModel(
         departures.map { list -> list.associateBy { it.targetKey } }.state(emptyMap())
 
     private var refreshJob: Job? = null
+
+    // --- On-device AI ---
+
+    val ai: ModelManager = ModelManager.get(application)
+    private val assistant = AiAssistant(ai.llm)
+    val aiState: StateFlow<ModelManager.State> = ai.state
+    val aiEnabled: StateFlow<Boolean> = ai.enabled
+
+    /**
+     * Today's travel brief: engine facts, reworded by the model when it's on. Recomputed at most
+     * every five minutes, and only when the facts change.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val travelBrief: StateFlow<TravelAdvisor.Brief?> =
+        combine(tasks, departuresByKey, now, settings) { all, deps, nowMillis, s ->
+            val today = Dates.today()
+            val minute = Dates.toLocalDateTime(nowMillis).toLocalTime().let { it.hour * 60 + it.minute } / 5 * 5
+            TravelAdvisor.facts(all.filter { it.dateString == today }, deps, minute, s?.leaveBufferMinutes ?: 10)
+        }
+            .distinctUntilChanged()
+            .combine(combine(ai.state, ai.enabled) { st, on -> on && st is ModelManager.State.Ready }.distinctUntilChanged()) { f, on -> f to on }
+            .mapLatest { (facts, useModel) -> assistant.travelBrief(facts, useModel) }
+            .state(null)
 
     init {
         viewModelScope.launch {
@@ -202,6 +236,25 @@ class PlannerViewModel(
             val s = settings.value ?: AppSettingsEntity()
             val current = tasks.value.filter { it.dateString == date && !it.isBacklog }
             val backlog = tasks.value.filter { it.isBacklog }
+            if (ai.isActive) {
+                val fixed = current.filter(PlanVerifier::isFixed)
+                val flexible = (current.filterNot(PlanVerifier::isFixed) + backlog.filter { !it.isCompleted })
+                    .map { it.copy(dateString = date) }
+                val earliest = if (date == Dates.today()) ((Dates.nowMinutesOfDay() + 4) / 5) * 5 else s.dayStartMinutes
+                _chrome.update { it.copy(aiBusy = true) }
+                val plan = runCatching {
+                    assistant.planDay(date, fixed, flexible, habits.value, s.dayStartMinutes, s.dayEndMinutes, earliest)
+                }.getOrNull()
+                _chrome.update { it.copy(aiBusy = false) }
+                if (plan != null) {
+                    val note = buildString {
+                        append("Planned on device · ${plan.aiPlaced} placed by AI")
+                        if (plan.rejected > 0) append(" · ${plan.rejected} failed checks")
+                    }
+                    showPreview(date, current, backlog, plan.result, note)
+                    return@launch
+                }
+            }
             val result = AutoSchedulerEngine.autoScheduleDay(
                 dateString = date,
                 currentScheduled = current,
@@ -211,6 +264,18 @@ class PlannerViewModel(
                 dayStartMinutes = s.dayStartMinutes,
                 dayEndMinutes = s.dayEndMinutes
             )
+            showPreview(date, current, backlog, result, null)
+        }
+    }
+
+    private fun showPreview(
+        date: String,
+        current: List<TaskBlockEntity>,
+        backlog: List<TaskBlockEntity>,
+        result: List<TaskBlockEntity>,
+        aiNote: String?
+    ) {
+        run {
             val before = (current + backlog).associateBy { it.id }
             val moves = result.mapNotNull { after ->
                 val old = before[after.id]
@@ -222,7 +287,7 @@ class PlannerViewModel(
                 }
             }
             val unplaced = backlog.count { b -> result.none { it.id == b.id && !it.isBacklog } }
-            _chrome.update { it.copy(autoPreview = AutoSchedulePreview(date, result, moves, unplaced)) }
+            _chrome.update { it.copy(autoPreview = AutoSchedulePreview(date, result, moves, unplaced, aiNote)) }
         }
     }
 
@@ -244,6 +309,75 @@ class PlannerViewModel(
     // --- Reminders ---
 
     fun editReminder(reminder: ReminderEntity?) = _chrome.update { it.copy(editingReminder = reminder) }
+
+    /**
+     * Quick add. With the model on, it reads the line first: a plain reminder is saved at once;
+     * one with a place or an appointment opens the editor, filled in, to confirm. Otherwise, or if
+     * the model gives nothing usable, [fallback] (the rule-based reading) is saved.
+     */
+    fun quickAdd(text: String, fallback: ReminderEntity) {
+        if (!ai.isActive) { saveReminder(fallback); return }
+        viewModelScope.launch {
+            _chrome.update { it.copy(aiBusy = true) }
+            val proposal = runCatching { assistant.smartAdd(text) }.getOrNull()
+            if (proposal == null) {
+                _chrome.update { it.copy(aiBusy = false) }
+                saveReminder(fallback)
+                return@launch
+            }
+            val zone = java.time.ZoneId.systemDefault()
+            val dueMillis = proposal.dueAt?.atZone(zone)?.toInstant()?.toEpochMilli()
+            val found = proposal.place?.let { runCatching { OpenStreetMapGeocodingService.resolveLocation(it) }.getOrNull() }
+            val savedPlace = proposal.place?.let { name -> places.value.firstOrNull { it.name.equals(name, ignoreCase = true) } }
+            val lat = savedPlace?.latitude ?: found?.latitude
+            val lon = savedPlace?.longitude ?: found?.longitude
+            val address = savedPlace?.address ?: found?.formattedAddress.orEmpty()
+            _chrome.update { it.copy(aiBusy = false) }
+            when {
+                proposal.isEvent && proposal.dueAt != null -> {
+                    val start = proposal.dueAt
+                    editTask(
+                        TaskBlockEntity(
+                            title = proposal.title,
+                            dateString = Dates.format(start.toLocalDate()),
+                            startTimeMinutes = start.hour * 60 + start.minute,
+                            durationMinutes = proposal.durationMinutes,
+                            isPinned = true,
+                            location = proposal.place.orEmpty(),
+                            formattedAddress = address.ifBlank { null },
+                            latitude = lat,
+                            longitude = lon,
+                            travelMode = proposal.travelMode
+                        )
+                    )
+                }
+                proposal.isSimple -> saveReminder(
+                    fallback.copy(
+                        title = proposal.title,
+                        dueAtMillis = dueMillis,
+                        isAllDay = proposal.isAllDay,
+                        repeatRule = proposal.repeatRule,
+                        repeatDetail = proposal.repeatDetail
+                    )
+                )
+                else -> editReminder(
+                    fallback.copy(
+                        title = proposal.title,
+                        dueAtMillis = dueMillis,
+                        isAllDay = proposal.isAllDay,
+                        repeatRule = proposal.repeatRule,
+                        repeatDetail = proposal.repeatDetail,
+                        placeName = proposal.place.orEmpty(),
+                        placeAddress = address,
+                        placeLatitude = lat,
+                        placeLongitude = lon,
+                        // No time given: remind on arrival there.
+                        placeTrigger = if (dueMillis == null && lat != null) ReminderEntity.TRIGGER_ARRIVE else ReminderEntity.TRIGGER_NONE
+                    )
+                )
+            }
+        }
+    }
 
     fun saveReminder(reminder: ReminderEntity, announce: Boolean = true) {
         viewModelScope.launch {

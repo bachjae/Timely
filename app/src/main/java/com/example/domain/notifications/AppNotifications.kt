@@ -23,6 +23,7 @@ object AppNotifications {
     const val CHANNEL_REMINDERS = "reminders"
     const val CHANNEL_TRAVEL = "travel"
     const val CHANNEL_SCHEDULE = "schedule_reminders"
+    const val CHANNEL_DOWNLOADS = "downloads"
 
     const val EXTRA_ACTION = "timely_action"
     const val ACTION_NAVIGATE = "navigate"
@@ -141,6 +142,9 @@ object AppNotifications {
             },
             NotificationChannel(CHANNEL_SCHEDULE, "Schedule", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "A heads-up before a block starts."
+            },
+            NotificationChannel(CHANNEL_DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Progress of the on-device AI model download."
             }
         ).forEach { if (manager.getNotificationChannel(it.id) == null) manager.createNotificationChannel(it) }
     }

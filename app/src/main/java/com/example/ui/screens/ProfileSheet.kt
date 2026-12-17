@@ -24,7 +24,10 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.example.LocalPermissions
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.HabitEntity
+import com.example.domain.ai.ModelManager
 import com.example.domain.time.Dates
 import com.example.ui.components.IconAction
 import com.example.ui.components.ListRow
@@ -296,10 +300,81 @@ private fun SettingsPage(planner: PlannerViewModel) {
     testResult?.let { Text(it, style = TimelyType.Caption, color = TimelyColors.TextMuted) }
     Text("Map data © OpenStreetMap contributors · Tiles: OpenFreeMap", style = TimelyType.Caption, color = TimelyColors.TextDisabled, modifier = Modifier.padding(top = Space.s))
 
+    OnDeviceAiSection(planner)
+
     if (places.isNotEmpty()) {
         Text("Saved places", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
         places.forEach { p ->
             ListRow(p.name, supporting = p.address, trailing = { IconAction(Icons.Rounded.Delete, "Delete place", { planner.deletePlace(p) }, tint = TimelyColors.TextMuted) })
+        }
+    }
+}
+
+/** Download, import or remove Gemma 3 1B, and switch the AI features on or off. */
+@Composable
+private fun OnDeviceAiSection(planner: PlannerViewModel) {
+    val state by planner.aiState.collectAsState()
+    val enabled by planner.aiEnabled.collectAsState()
+    val scope = rememberCoroutineScope()
+    var token by remember { mutableStateOf(planner.ai.token) }
+    var url by remember { mutableStateOf(planner.ai.modelUrl) }
+    var advanced by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            planner.toast(if (planner.ai.import(uri)) "Model imported" else "That file isn't a Gemma .task model")
+        }
+    }
+
+    Text("On-device AI", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
+    Text(
+        "Gemma 3 1B runs on this phone for Smart add, Plan my day and the travel brief. What you type never leaves the device, and every suggestion is checked against your calendar before it's used.",
+        style = TimelyType.Caption, color = TimelyColors.TextMuted
+    )
+    Spacer(Modifier.height(Space.s))
+    val status = when (val st = state) {
+        ModelManager.State.NotDownloaded -> "Not downloaded · about 530 MB"
+        is ModelManager.State.Downloading ->
+            if (st.total > 0) "Downloading ${(st.fraction * 100).toInt()}% of ${st.total / 1_000_000} MB · Wi-Fi only" else "Waiting for Wi-Fi…"
+        is ModelManager.State.Importing -> "Importing ${st.bytes / 1_000_000} MB…"
+        is ModelManager.State.Ready -> "Ready · ${st.sizeBytes / 1_000_000} MB on device"
+        is ModelManager.State.Failed -> st.message
+    }
+    Text(
+        status, style = TimelyType.Label,
+        color = if (state is ModelManager.State.Failed) TimelyColors.Accent else TimelyColors.TextSecondary
+    )
+    (state as? ModelManager.State.Downloading)?.takeIf { it.total > 0 }?.let {
+        Spacer(Modifier.height(Space.s))
+        LinearProgressIndicator(
+            progress = { it.fraction },
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+            color = TimelyColors.Accent, trackColor = TimelyColors.Raised, drawStopIndicator = {}
+        )
+    }
+    Spacer(Modifier.height(Space.s))
+    when (state) {
+        is ModelManager.State.Ready -> {
+            ToggleRow("Use on-device AI", enabled, planner.ai::setEnabled)
+            TextAction("Delete model", { planner.ai.delete(); planner.toast("Model deleted") })
+        }
+        is ModelManager.State.Downloading -> TextAction("Cancel download", { planner.ai.cancelDownload() })
+        is ModelManager.State.Importing -> Unit
+        else -> {
+            TimelyField(token, { token = it; planner.ai.token = it }, "Hugging Face token", placeholder = "hf_…", secret = true)
+            Text(
+                "Gemma is free but gated: sign in at huggingface.co, accept the Gemma licence on litert-community/Gemma3-1B-IT, then create a read token.",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted
+            )
+            Spacer(Modifier.height(Space.s))
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton("Download", { planner.ai.download() }, Modifier.weight(1f))
+                SecondaryButton("Import file", { picker.launch(arrayOf("*/*")) }, Modifier.weight(1f))
+            }
+            TextAction(if (advanced) "Hide address" else "Model address", { advanced = !advanced })
+            if (advanced) {
+                TimelyField(url, { url = it; planner.ai.modelUrl = it }, "Model download address", keyboardType = KeyboardType.Uri)
+                TextAction("Reset", { url = ModelManager.DEFAULT_URL; planner.ai.modelUrl = ModelManager.DEFAULT_URL })
+            }
         }
     }
 }

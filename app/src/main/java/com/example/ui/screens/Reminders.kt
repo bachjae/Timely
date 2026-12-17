@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Checklist
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -41,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ReminderEntity
+import com.example.domain.ai.ModelManager
 import com.example.domain.reminders.QuickAddParser
 import com.example.domain.reminders.ReminderGrouping
 import com.example.domain.reminders.Repeat
@@ -103,6 +107,10 @@ fun parsedLabel(result: QuickAddParser.Result): String? {
 fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
     var text by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
+    val chrome by planner.chrome.collectAsState()
+    val aiOn by planner.aiEnabled.collectAsState()
+    val aiState by planner.aiState.collectAsState()
+    val smart = aiOn && aiState is ModelManager.State.Ready
     val parsed = remember(text) { if (text.isBlank()) null else QuickAddParser.parse(text) }
 
     fun draft(): ReminderEntity {
@@ -119,7 +127,7 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
 
     fun submit() {
         if (text.isBlank()) return
-        planner.saveReminder(draft())
+        planner.quickAdd(text.trim(), draft())
         text = ""
     }
 
@@ -136,7 +144,14 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).heightIn(min = 40.dp), contentAlignment = Alignment.CenterStart) {
-                if (text.isEmpty()) Text("Add a reminder", style = TimelyType.Body, color = TimelyColors.TextMuted)
+                if (text.isEmpty()) Text(
+                    when {
+                        chrome.aiBusy -> "Reading that on device…"
+                        smart -> "Add a reminder or event"
+                        else -> "Add a reminder"
+                    },
+                    style = TimelyType.Body, color = TimelyColors.TextMuted
+                )
                 val highlighted = remember(text, parsed) {
                     buildAnnotatedString {
                         append(text)
@@ -162,14 +177,18 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(if (text.isBlank()) TimelyColors.Raised else TimelyColors.TextPrimary)
-                    .clickable(enabled = text.isNotBlank()) { submit() },
+                    .clickable(enabled = text.isNotBlank() && !chrome.aiBusy) { submit() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    Icons.Rounded.ArrowUpward, "Add reminder",
-                    tint = if (text.isBlank()) TimelyColors.TextDisabled else TimelyColors.Inverse,
-                    modifier = Modifier.size(20.dp)
-                )
+                if (chrome.aiBusy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = TimelyColors.Accent, strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        if (smart && text.isNotBlank()) Icons.Rounded.AutoAwesome else Icons.Rounded.ArrowUpward, "Add",
+                        tint = if (text.isBlank()) TimelyColors.TextDisabled else TimelyColors.Inverse,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
         val label = parsed?.let(::parsedLabel)

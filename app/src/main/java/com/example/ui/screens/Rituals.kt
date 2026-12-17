@@ -109,6 +109,10 @@ fun AutoSchedulePreviewSheet(planner: PlannerViewModel, preview: AutoSchedulePre
             },
             style = TimelyType.Body, color = TimelyColors.TextSecondary
         )
+        preview.aiNote?.let {
+            Spacer(Modifier.height(Space.xs))
+            Text(it, style = TimelyType.Caption, color = TimelyColors.Accent)
+        }
         Spacer(Modifier.height(Space.m))
         preview.moves.forEach { (before, after) ->
             Row(Modifier.fillMaxWidth().padding(vertical = Space.s), verticalAlignment = Alignment.CenterVertically) {

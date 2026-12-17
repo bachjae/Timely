@@ -48,6 +48,12 @@ android {
     }
     debug { signingConfig = signingConfigs.getByName("debugConfig") }
   }
+  packaging {
+    jniLibs {
+      // Gemma needs a 64-bit phone; leave the LLM engine out of 32-bit builds (~50 MB).
+      excludes += listOf("lib/armeabi-v7a/libllm_inference_engine_jni.so", "lib/x86/libllm_inference_engine_jni.so")
+    }
+  }
   compileOptions {
     isCoreLibraryDesugaringEnabled = true
     sourceCompatibility = JavaVersion.VERSION_11
@@ -132,6 +138,7 @@ dependencies {
   implementation(libs.ferrostar.core)
   implementation(libs.maplibre.android)
   implementation(libs.kyant.backdrop)
+  implementation(libs.mediapipe.tasks.genai)
   coreLibraryDesugaring(libs.desugar.jdk.libs)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

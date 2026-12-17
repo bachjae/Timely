@@ -66,7 +66,8 @@ fun TimelyField(
     placeholder: String = "",
     singleLine: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
-    leading: (@Composable () -> Unit)? = null
+    leading: (@Composable () -> Unit)? = null,
+    secret: Boolean = false
 ) {
     Column(modifier.fillMaxWidth().padding(vertical = Space.xs)) {
         Text(label, style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(bottom = Space.xs))
@@ -88,7 +89,10 @@ fun TimelyField(
                     singleLine = singleLine,
                     textStyle = TimelyType.Body.copy(color = TimelyColors.TextPrimary),
                     cursorBrush = SolidColor(TimelyColors.Accent),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = keyboardType),
+                    keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+                    else KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = keyboardType),
+                    visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation()
+                    else androidx.compose.ui.text.input.VisualTransformation.None,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

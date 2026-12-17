@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DepartureEstimateEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.ai.TravelAdvisor
 import com.example.domain.time.Dates
 import com.example.domain.travel.TravelMode
 import com.example.domain.travel.TravelTargets
@@ -121,6 +123,7 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             }
 
             NextUp(planner, todays, departures, now)
+            TravelBriefCard(planner)
 
             Spacer(Modifier.height(Space.xl))
             SegmentedControl(
@@ -170,6 +173,37 @@ private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, dep
         if (dep != null) {
             Spacer(Modifier.height(Space.m))
             LeaveChip(dep, now, large = true) { planner.requestNavigate(dep.toNavigate()) }
+        }
+    }
+}
+
+/** Today's journeys in a sentence or two: when to leave, and which hops are too tight. */
+@Composable
+private fun TravelBriefCard(planner: PlannerViewModel) {
+    val brief by planner.travelBrief.collectAsState()
+    val b = brief ?: return
+    val warn = b.facts.any { it !is TravelAdvisor.Fact.Leave }
+    Spacer(Modifier.height(Space.m))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
+            .padding(Space.l),
+        verticalAlignment = Alignment.Top
+    ) {
+        Icon(
+            if (b.byAi) Icons.Rounded.AutoAwesome else Icons.Rounded.Route, null,
+            tint = if (warn) TimelyColors.Accent else TimelyColors.TextSecondary,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(Space.m))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (b.byAi) "TRAVEL BRIEF · ON-DEVICE AI" else "TRAVEL BRIEF",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted
+            )
+            Spacer(Modifier.height(Space.xs))
+            Text(b.text, style = TimelyType.Body, color = TimelyColors.TextPrimary)
         }
     }
 }
@@ -234,7 +268,8 @@ private fun Timeline(
     val minute = Dates.nowMinutesOfDay()
     Row(Modifier.fillMaxWidth().padding(top = Space.l), verticalAlignment = Alignment.CenterVertically) {
         Text("Schedule", style = TimelyType.TitleM, color = TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
-        TextAction("Auto-plan", { planner.previewAutoSchedule() })
+        val chrome by planner.chrome.collectAsState()
+        TextAction(if (chrome.aiBusy) "Planning…" else "Auto-plan", { if (!chrome.aiBusy) planner.previewAutoSchedule() })
         TextAction("Add", { planner.newTask() })
     }
     if (todays.isEmpty()) {
