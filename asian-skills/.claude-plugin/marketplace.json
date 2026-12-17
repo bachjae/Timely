@@ -1,0 +1,29 @@
+{
+  "name": "asian-skills",
+  "owner": {
+    "name": "bachjae"
+  },
+  "description": "Skills for website design, software and app development, social content and brand identity, named by an Asian parent.",
+  "plugins": [
+    {
+      "name": "asian-core",
+      "source": "./plugins/asian-core",
+      "description": "Planning, engineering and agent skills, plus asian-standard: udumb, do-homework, report-card, flying-slipper, asian-standard and more."
+    },
+    {
+      "name": "asian-web",
+      "source": "./plugins/asian-web",
+      "description": "Website design, motion, UI review, SEO and Vercel: not-good-enough, parent-teacher-conference, think-of-grandma, why-not-number-one and more."
+    },
+    {
+      "name": "asian-app",
+      "source": "./plugins/asian-app",
+      "description": "Expo and React Native app skills: first-phone, mom-taxi, call-your-mother, college-application and more."
+    },
+    {
+      "name": "asian-content",
+      "source": "./plugins/asian-content",
+      "description": "Social content and brand identity: family-name, forward-to-family-chat, back-in-my-day, photo-album, fridge-display and more."
+    }
+  ]
+}
