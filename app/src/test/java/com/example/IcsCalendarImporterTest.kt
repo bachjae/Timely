@@ -12,6 +12,42 @@ class IcsCalendarImporterTest {
     private fun entry(properties: String) = "BEGIN:VEVENT\nUID:x\n$properties\nEND:VEVENT\n"
     private fun ms(iso: String) = java.time.Instant.parse(iso).toEpochMilli()
 
+    @Test fun windowsAndFixedZones() {
+        fun parse(id: String, extra: String = "") =
+            IcsCalendarImporter.parseIcs(entry("DTSTART;TZID=$id:20260701T090000") + extra)
+        assertEquals(ms("2026-07-01T16:00:00Z"), parse("Pacific Standard Time").single().startMillis)
+        assertEquals(ms("2026-07-01T03:30:00Z"), parse("India Standard Time").single().startMillis)
+        assertTrue(parse("Unmapped").isEmpty())
+        val fixed = "BEGIN:VTIMEZONE\nTZID:LocalOnly\nBEGIN:STANDARD\nTZOFFSETTO:+0545\nEND:STANDARD\nEND:VTIMEZONE"
+        assertEquals(ms("2026-07-01T03:15:00Z"), parse("LocalOnly", fixed).single().startMillis)
+        assertTrue(parse("LocalOnly").isEmpty())
+    }
+
+    @Test fun customRulesPreserveWallTimeThroughBothTransitions() {
+        val zone = """
+            BEGIN:VTIMEZONE
+            TZID:FeedZone
+            BEGIN:DAYLIGHT
+            DTSTART:19700308T020000
+            TZOFFSETFROM:-0500
+            TZOFFSETTO:-0400
+            RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU
+            END:DAYLIGHT
+            BEGIN:STANDARD
+            DTSTART:19701025T020000
+            TZOFFSETFROM:-0400
+            TZOFFSETTO:-0500
+            RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU
+            END:STANDARD
+            END:VTIMEZONE
+        """.trimIndent()
+        fun pair(day: String) = IcsCalendarImporter.parseIcs(
+            entry("DTSTART;TZID=FeedZone:${day}T090000\nRRULE:FREQ=DAILY;COUNT=2") + zone
+        ).map { it.startMillis }
+        assertEquals(listOf(ms("2026-03-07T14:00:00Z"), ms("2026-03-08T13:00:00Z")), pair("20260307"))
+        assertEquals(listOf(ms("2026-10-24T13:00:00Z"), ms("2026-10-25T14:00:00Z")), pair("20261024"))
+    }
+
     @Test fun strictTimestamps() {
         fun parse(value: String) = IcsCalendarImporter.parseIcs(entry("DTSTART$value"))
         assertEquals(ms("2026-07-01T13:00:00Z"), parse(";TZID=America/New_York:20260701T090000").single().startMillis)

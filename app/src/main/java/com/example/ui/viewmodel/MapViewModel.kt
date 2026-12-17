@@ -64,6 +64,8 @@ data class RoutePreview(
 /** What the active-navigation card shows. Derived from Ferrostar's trip state on every fix. */
 data class GuidanceUi(
     val instruction: String = "",
+    /** Changes at each new maneuver or route, even when two maneuvers read the same. */
+    val stepKey: String = "",
     val street: String = "",
     val distanceToManeuverMeters: Double = 0.0,
     val maneuverType: ManeuverType? = null,
@@ -299,6 +301,7 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
                                 val next = nav.remainingSteps.getOrNull(1)
                                 g.copy(
                                     instruction = visual?.primaryContent?.text ?: step?.instruction.orEmpty(),
+                                    stepKey = "${nav.remainingSteps.size}/${state.routeGeometry.size}",
                                     street = visual?.secondaryContent?.text ?: next?.roadName ?: step?.roadName.orEmpty(),
                                     distanceToManeuverMeters = nav.progress.distanceToNextManeuver,
                                     maneuverType = visual?.primaryContent?.maneuverType,

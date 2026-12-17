@@ -64,7 +64,7 @@ fun NavigationOverlay(map: MapViewModel, g: GuidanceUi, onRecenter: () -> Unit) 
     var confirmEnd by remember { mutableStateOf(false) }
     val summary = LaneGuidance.summary(g.lanes)
     var audible by rememberSaveable { mutableStateOf(true) }
-    if (audible && summary.isNotEmpty()) SpeakLane(summary, g.instruction)
+    SpeakLane(summary, g.stepKey, muted = !audible)
     androidx.activity.compose.BackHandler { if (g.arrived) map.endNavigation() else confirmEnd = true }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).statusBarsPadding().verticalScroll(rememberScrollState()).padding(Space.l)) {
@@ -108,20 +108,40 @@ fun NavigationOverlay(map: MapViewModel, g: GuidanceUi, onRecenter: () -> Unit) 
     }
 }
 
-/** Speak once per maneuver, independent of GPS and ETA updates. Stop stale prompts immediately. */
+/**
+ * Speaks each maneuver's lane advice once. The voice lives for the whole trip, so lanes that
+ * briefly drop out (GPS gap, reroute) neither lose the next prompt to engine start-up nor repeat
+ * the last one; two identical maneuvers in a row are both spoken. Muting stops speech at once.
+ */
 @Composable
-private fun SpeakLane(summary: String, maneuver: String) {
+private fun SpeakLane(summary: String, stepKey: String, muted: Boolean) {
     val context = LocalContext.current
     var ready by remember { mutableStateOf(false) }
-    val voice = remember { TextToSpeech(context.applicationContext) { ready = it == TextToSpeech.SUCCESS } }
+    val voice = remember {
+        TextToSpeech(context.applicationContext) { status ->
+            ready = status == TextToSpeech.SUCCESS
+        }
+    }
+    var spoken by rememberSaveable { mutableStateOf("") }
     DisposableEffect(voice) {
         onDispose { voice.stop(); voice.shutdown() }
     }
-    LaunchedEffect(ready, summary, maneuver) {
-        if (ready && voice.setLanguage(java.util.Locale.ENGLISH) >= 0) {
+    LaunchedEffect(ready) {
+        if (ready) {
+            // The lane advice is written in English.
+            voice.setLanguage(java.util.Locale.ENGLISH)
             voice.setAudioAttributes(android.media.AudioAttributes.Builder()
                 .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        }
+    }
+    LaunchedEffect(muted) { if (muted) voice.stop() }
+    LaunchedEffect(ready, summary, stepKey, muted) {
+        if (muted || summary.isEmpty()) return@LaunchedEffect
+        val key = "$stepKey|$summary"
+        // Waits for the engine if it isn't ready yet; the prompt is spoken once it is.
+        if (ready && key != spoken) {
+            spoken = key
             voice.speak(summary, TextToSpeech.QUEUE_FLUSH, null, "lane")
         }
     }

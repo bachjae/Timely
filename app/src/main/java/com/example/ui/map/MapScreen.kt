@@ -266,8 +266,9 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
                                 val names = listOf("Home", "Work")
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                                     // Each saved place gets its own chip, even if two share a name.
-                                    val chips = names.map { n -> n to places.firstOrNull { it.name.equals(n, true) } } +
-                                        places.filter { p -> names.none { it.equals(p.name, true) } }.map { it.name to it }
+                                    val chips = names.flatMap { n ->
+                                        places.filter { it.name.equals(n, true) }.map { n to it }.ifEmpty { listOf(n to null) }
+                                    } + places.filter { p -> names.none { it.equals(p.name, true) } }.map { it.name to it }
                                     for ((name, place) in chips) {
                                         val icon = when (name) {
                                             "Home" -> Icons.Rounded.Home

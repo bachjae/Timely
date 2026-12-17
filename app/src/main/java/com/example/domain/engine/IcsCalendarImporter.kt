@@ -90,26 +90,34 @@ object IcsCalendarImporter {
     private val timestamp = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss", Locale.US)
         .withResolverStyle(ResolverStyle.STRICT)
 
-    private data class Field(val header: String, val value: String) {
+    private data class Field(val header: String, val value: String, val zones: CalendarZones) {
         val name = header.substringBefore(';').uppercase()
         val dateOnly get() = value.length == 8
 
-        fun time(defaultZone: ZoneId = ZoneId.systemDefault()): ZonedDateTime {
+        fun rules(defaultZone: java.time.zone.ZoneRules = ZoneId.systemDefault().rules): java.time.zone.ZoneRules {
             val params = header.split(';').drop(1).associate {
                 it.substringBefore('=').uppercase() to it.substringAfter('=').trim('"')
             }
             if ("VALUE" in params) require(params["VALUE"] == if (dateOnly) "DATE" else "DATE-TIME")
-            if (dateOnly) return LocalDate.parse(value, DateTimeFormatter.BASIC_ISO_DATE)
-                .atStartOfDay(ZoneId.systemDefault())
-            val zone = if (value.endsWith('Z')) ZoneOffset.UTC
-                else params["TZID"]?.let { ZoneId.of(it.removePrefix("/")) } ?: defaultZone
-            return LocalDateTime.parse(value.removeSuffix("Z"), timestamp).atZone(zone)
+            if (dateOnly) return ZoneId.systemDefault().rules
+            if (value.endsWith('Z')) return ZoneOffset.UTC.rules
+            return params["TZID"]?.let { zones.rules(it) } ?: defaultZone
         }
+
+        fun local(): LocalDateTime = if (dateOnly)
+            LocalDate.parse(value, DateTimeFormatter.BASIC_ISO_DATE).atStartOfDay()
+        else LocalDateTime.parse(value.removeSuffix("Z"), timestamp)
+
+        fun instant(zone: java.time.zone.ZoneRules = rules()) = local().resolve(zone)
     }
+
+    // getOffset uses the earlier offset at overlaps and the pre-gap offset in gaps, like atZone.
+    private fun LocalDateTime.resolve(zone: java.time.zone.ZoneRules) = toInstant(zone.getOffset(this))
 
     private fun parseEvents(lines: List<String>, from: Long, to: Long): List<IcsEvent> {
         val events = linkedMapOf<String, IcsEvent>()
         val overrides = mutableMapOf<String, IcsEvent?>()
+        val zones = CalendarZones(lines)
         val fields = mutableListOf<Field>()
         var depth = 0
         for (line in lines) {
@@ -129,7 +137,7 @@ object IcsCalendarImporter {
                         }
                     }
                 }
-                depth == 1 -> fields += Field(line.substringBefore(':'), line.substringAfter(':').trim())
+                depth == 1 -> fields += Field(line.substringBefore(':'), line.substringAfter(':').trim(), zones)
             }
         }
         for ((id, replacement) in overrides) {
@@ -144,21 +152,23 @@ object IcsCalendarImporter {
     ) {
         fun field(name: String) = fields.firstOrNull { it.name == name }
         fun text(name: String) = unescapeText(field(name)?.value.orEmpty())
-        val original = field("RECURRENCE-ID")?.time()?.toInstant()?.toEpochMilli()
+        val original = field("RECURRENCE-ID")?.instant()?.toEpochMilli()
         val uid = text("UID")
         if (text("STATUS") == "CANCELLED") {
             if (original != null) overrides["$uid#$original"] = null
             return
         }
         val startField = field("DTSTART") ?: return
-        val start = startField.time()
+        val zone = startField.rules()
+        val start = startField.local()
+        val startInstant = start.resolve(zone)
         val allDay = startField.dateOnly
-        val end = field("DTEND")?.time() ?: if (allDay) start.plusDays(1) else start.plusHours(1)
-        val duration = Duration.between(start, end).toMillis()
+        val end = field("DTEND")?.instant() ?: if (allDay) start.plusDays(1).resolve(zone) else startInstant.plusSeconds(3600)
+        val duration = Duration.between(startInstant, end).toMillis()
         if (duration < 0) return
-        val base = uid.ifBlank { "${text("SUMMARY")}_${start.toInstant().toEpochMilli()}" }
+        val base = uid.ifBlank { "${text("SUMMARY")}_${startInstant.toEpochMilli()}" }
         val event = IcsEvent(base, text("SUMMARY").ifBlank { "Untitled event" }, text("DESCRIPTION"),
-            text("LOCATION"), start.toInstant().toEpochMilli(), end.toInstant().toEpochMilli(), allDay)
+            text("LOCATION"), startInstant.toEpochMilli(), end.toEpochMilli(), allDay)
         if (original != null) {
             val id = "$base#$original"
             overrides[id] = event.copy(uid = id).takeIf { it.startMillis in from until to }
@@ -172,13 +182,13 @@ object IcsCalendarImporter {
             return
         }
         val excluded = fields.filter { it.name == "EXDATE" }.flatMap { f ->
-            f.value.split(',').map { f.copy(value = it).time(start.zone).toInstant().toEpochMilli() }
+            f.value.split(',').map { f.copy(value = it).instant(f.rules(zone)).toEpochMilli() }
         }.toSet()
         val until = rule["UNTIL"]?.let {
-            val limit = Field("", it)
+            val limit = Field("", it, startField.zones)
             if (limit.dateOnly) LocalDate.parse(it, DateTimeFormatter.BASIC_ISO_DATE)
-                .plusDays(1).atStartOfDay(start.zone).toInstant().minusMillis(1)
-            else limit.time(start.zone).toInstant()
+                .plusDays(1).atStartOfDay().resolve(zone).minusMillis(1)
+            else limit.instant(limit.rules(zone))
         }
         val count = rule["COUNT"]?.toInt() ?: Int.MAX_VALUE
         val interval = rule["INTERVAL"]?.toInt() ?: 1
@@ -192,7 +202,7 @@ object IcsCalendarImporter {
                 index + 1 - start.dayOfWeek.value
             }.distinct().sorted()
         } else listOf(0)
-        val span = ChronoUnit.DAYS.between(start.toLocalDate(), end.toLocalDate())
+        val span = ChronoUnit.DAYS.between(start.toLocalDate(), field("DTEND")?.local()?.toLocalDate() ?: start.toLocalDate().plusDays(1))
         // Anchor each period to DTSTART so February cannot shift a Jan 31 series.
         // COUNT includes earlier, excluded occurrences. Otherwise seek near the window.
         val unit = when (rule["FREQ"]) {
@@ -202,7 +212,7 @@ object IcsCalendarImporter {
             "YEARLY" -> ChronoUnit.YEARS
             else -> null
         }
-        val lower = Instant.ofEpochMilli(from).atZone(start.zone)
+        val lower = Instant.ofEpochMilli(from).let { LocalDateTime.ofInstant(it, zone.getOffset(it)) }
         var period = if (unit != null && "COUNT" !in rule && lower > start) {
             (unit.between(start, lower) / interval - 1).coerceAtLeast(0) * interval
         } else 0L
@@ -211,18 +221,18 @@ object IcsCalendarImporter {
             val anchor = if (unit != null) start.plus(period, unit)
                 else if (period == 0L) start else return
             period += interval
-            if (anchor.minusDays(7).toInstant() >= Instant.ofEpochMilli(to)) return
+            if (anchor.minusDays(7).resolve(zone) >= Instant.ofEpochMilli(to)) return
             if ((unit == ChronoUnit.MONTHS || unit == ChronoUnit.YEARS) && anchor.dayOfMonth != start.dayOfMonth) continue
             for (offset in days) {
                 val occurrence = anchor.plusDays(offset.toLong())
                 if (occurrence < start) continue
-                val instant = occurrence.toInstant()
+                val instant = occurrence.resolve(zone)
                 if (instant >= Instant.ofEpochMilli(to) || (until != null && instant > until) || emitted >= count) return
                 val ms = instant.toEpochMilli()
                 emitted++
                 if (ms < from || ms in excluded) continue
                 val id = "$base#$ms"
-                val finish = if (allDay) occurrence.plusDays(span).toInstant().toEpochMilli() else ms + duration
+                val finish = if (allDay) occurrence.plusDays(span).resolve(zone).toEpochMilli() else ms + duration
                 events[id] = event.copy(uid = id, startMillis = ms, endMillis = finish)
                 // Bound open-ended rules when parsing outside the sync service.
                 if (to == Long.MAX_VALUE && emitted >= 1000) return

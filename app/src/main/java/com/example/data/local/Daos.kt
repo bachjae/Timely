@@ -53,6 +53,23 @@ interface TaskBlockDao {
 
 @Dao
 interface CalendarSubscriptionDao {
+    // Task and subscription DAOs share this Room database and coroutine transaction.
+    @androidx.room.Transaction
+    suspend fun calendarWrite(block: suspend () -> Unit) {
+        block()
+    }
+
+    @Query("SELECT * FROM calendar_subscriptions WHERE id = :id")
+    suspend fun subscriptionById(id: Long): CalendarSubscriptionEntity?
+
+    @Query("UPDATE calendar_subscriptions SET isEnabled = :enabled WHERE id = :id")
+    suspend fun updateEnabled(id: Long, enabled: Boolean)
+
+    @Query("UPDATE calendar_subscriptions SET lastSyncedAtMillis = :atMillis, " +
+        "lastErrorMessage = :error, lastEventCount = COALESCE(:eventCount, lastEventCount) WHERE id = :id")
+    suspend fun updateSyncStatus(id: Long, atMillis: Long, error: String, eventCount: Int?)
+
+
     @Query("SELECT * FROM calendar_subscriptions ORDER BY id ASC")
     fun observeAll(): Flow<List<CalendarSubscriptionEntity>>
 

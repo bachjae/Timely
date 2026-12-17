@@ -147,8 +147,8 @@ fun ToastBar(toast: Toast?, onDismiss: (Long) -> Unit, modifier: Modifier = Modi
  *
  * [onDismiss] must remove the sheet: a swipe, scrim tap or Close hides it, and a hidden sheet
  * left in composition keeps an invisible window over the app. Sub-pages pass [onBack], shown as
- * a back arrow, to return to the parent page. System Back also uses it where the platform lets
- * content handle Back first; elsewhere (predictive back on API 33+) it closes the sheet.
+ * a back arrow, to return to the parent page. System Back, including the predictive gesture,
+ * does the same (see SheetBackTest); on the top page it closes the sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -386,7 +386,10 @@ class PlannerViewModel(
      * the model gives nothing usable, [fallback] (the rule-based reading) is saved.
      */
     fun quickAdd(text: String, fallback: ReminderEntity) {
-        if (!ai.isActive) { saveReminder(fallback); return }
+        // One reading at a time; while an earlier one waits for review, save this one as typed.
+        if (!ai.isActive || _chrome.value.pendingTask != null || _chrome.value.pendingReminder != null) {
+            saveReminder(fallback, close = false); return
+        }
         if (_chrome.value.aiBusy) return
         _chrome.update { it.copy(aiBusy = true) }
         viewModelScope.launch {

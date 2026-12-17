@@ -35,6 +35,63 @@ class CalendarSyncServiceTest {
         assertEquals(0, service.syncAll().single().changeCount)
     }
 
+    @Test fun discardResultsAfterSubscriptionChangesDuringFetch() = runTest {
+        for (change in listOf("remove", "disable", "replace", "toggle", "failure")) {
+            val tasks = FakeTaskDao()
+            val subs = FakeSubscriptionDao()
+            lateinit var service: CalendarSyncService
+            var first = true
+            service = CalendarSyncService(tasks, subs) {
+                if (!first) return@CalendarSyncService IcsCalendarImporter.ImportResult.Success(emptyList())
+                first = false
+                val row = subs.rows.values.single()
+                when (change) {
+                    "remove", "failure" -> service.unsubscribe(row.id)
+                    "disable" -> service.setEnabled(row, false)
+                    "replace" -> subs.upsert(row.copy(url = "https://new"))
+                    "toggle" -> {
+                        service.setEnabled(row, false)
+                        service.setEnabled(row, true)
+                    }
+                }
+                if (change == "failure") IcsCalendarImporter.ImportResult.Failure("offline")
+                else IcsCalendarImporter.ImportResult.Success(listOf(eventAt("a", "Old", 24)))
+            }
+            service.subscribeAndSync("https://old", null)
+            assertTrue(change, tasks.tasks.isEmpty())
+            when (change) {
+                "remove", "failure" -> assertTrue(subs.rows.isEmpty())
+                "disable" -> assertTrue(!subs.rows.values.single().isEnabled)
+                "replace" -> assertEquals("https://new", subs.rows.values.single().url)
+                "toggle" -> assertEquals(0, subs.rows.values.single().lastEventCount)
+            }
+        }
+    }
+
+    @Test fun migrateOnlyMatchingOriginalSlotAndRetainCompletedHistory() = runTest {
+        val old = eventAt("series", "Old", 24)
+        val history = eventAt("other", "Done", 12)
+        val moved = eventAt("series#${old.startMillis}", "Moved", 36)
+        val later = eventAt("series#${eventAt("", "", 48).startMillis}", "Next", 48)
+        val next = later.copy(uid = later.uid.replace("series", "other"))
+        val (service, tasks, _) = serviceFor(listOf(old, history), listOf(later, next, moved))
+        service.subscribeAndSync("https://example.com", null)
+        tasks.tasks.toMap().forEach { (id, row) ->
+            tasks.tasks[id] = row.copy(isCompleted = true, isPinned = true, actualMinutesSpent = 42)
+        }
+        val original = tasks.tasks.values.single { it.externalUid == "series" }
+        val done = tasks.tasks.values.single { it.externalUid == "other" }
+        val outcome = service.syncAll().single()
+        assertEquals(2, outcome.added)
+        assertEquals(1, outcome.updated)
+        assertEquals(done, tasks.tasks[done.id])
+        val adopted = tasks.tasks.getValue(original.id)
+        assertEquals(moved.uid, adopted.externalUid)
+        assertTrue(adopted.isCompleted && adopted.isPinned)
+        assertEquals(42, adopted.actualMinutesSpent)
+        assertEquals(0, service.syncAll().single().changeCount)
+    }
+
     @Test fun truncatedFeedPreservesRows() = runTest {
         val tasks = FakeTaskDao()
         val subs = FakeSubscriptionDao()
@@ -287,6 +344,17 @@ class CalendarSyncServiceTest {
     private class FakeSubscriptionDao : CalendarSubscriptionDao {
         val rows = linkedMapOf<Long, CalendarSubscriptionEntity>()
         private var nextId = 1L
+
+        override suspend fun subscriptionById(id: Long) = rows[id]
+        override suspend fun updateEnabled(id: Long, enabled: Boolean) {
+            rows[id]?.let { rows[id] = it.copy(isEnabled = enabled) }
+        }
+        override suspend fun updateSyncStatus(id: Long, atMillis: Long, error: String, eventCount: Int?) {
+            rows[id]?.let {
+                rows[id] = it.copy(lastSyncedAtMillis = atMillis, lastErrorMessage = error,
+                    lastEventCount = eventCount ?: it.lastEventCount)
+            }
+        }
 
         override fun observeAll(): Flow<List<CalendarSubscriptionEntity>> = flowOf(rows.values.toList())
         override suspend fun getAll(): List<CalendarSubscriptionEntity> = rows.values.toList()

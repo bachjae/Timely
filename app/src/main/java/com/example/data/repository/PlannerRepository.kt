@@ -156,6 +156,9 @@ class PlannerRepository(
         database.withTransaction {
             if (taskDao.planInputs(date).toSet() != inputs.toSet()) return@withTransaction null
             val old = inputs.associateBy { it.id }
+            // A plan may only rewrite rows it was given, each once; anything else is a bug upstream.
+            val planIds = result.map { it.id }.filter { it != 0L }
+            if (planIds.size != planIds.toSet().size || planIds.any { it !in old }) return@withTransaction null
             val kept = result.mapTo(hashSetOf()) { it.id }
             val removed = inputs.map { it.id }.filter { it !in kept }
             removed.forEach { taskDao.deleteTaskById(it) }

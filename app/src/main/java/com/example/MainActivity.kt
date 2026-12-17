@@ -89,16 +89,33 @@ class MainActivity : ComponentActivity() {
 
     // Android shows one permission dialog at a time and drops a second request made while one is
     // up, so prompts asked together (location, then notifications on Save) run one after another.
-    private val queued = ArrayDeque<() -> Unit>()
-    private var asking = false
-    private fun ask(request: () -> Unit) {
-        if (asking) { queued.addLast(request); return }
-        asking = true
-        request()
+    // The queue is kept by name across rotation; the system re-delivers the open dialog's answer
+    // to the new activity, which then asks the next one.
+    private enum class Ask { NOTIFICATIONS, CALENDAR, LOCATION, BACKGROUND_LOCATION }
+    private val queued = ArrayDeque<Ask>()
+    private var asking: Ask? = null
+    private fun ask(request: Ask) {
+        if (asking != null) { if (request != asking && request !in queued) queued.addLast(request); return }
+        asking = request
+        val launched = runCatching {
+            when (request) {
+                Ask.NOTIFICATIONS -> notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                Ask.CALENDAR -> calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+                Ask.LOCATION -> locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                Ask.BACKGROUND_LOCATION -> backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+        }.isSuccess
+        if (!launched) answered()
     }
     private fun answered() {
-        asking = false
+        asking = null
         queued.removeFirstOrNull()?.let(::ask)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_ASKING, asking?.name)
+        outState.putStringArrayList(KEY_QUEUED, ArrayList(queued.map { it.name }))
     }
     private fun granted(permission: String) =
         androidx.core.content.ContextCompat.checkSelfPermission(this, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -121,6 +138,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.let { saved ->
+            asking = saved.getString(KEY_ASKING)?.let { runCatching { Ask.valueOf(it) }.getOrNull() }
+            saved.getStringArrayList(KEY_QUEUED)?.mapNotNullTo(queued) { runCatching { Ask.valueOf(it) }.getOrNull() }
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -132,16 +153,12 @@ class MainActivity : ComponentActivity() {
 
         val permissions = Permissions(
             notifications = {
-                if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
-                    ask { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
-                }
+                if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) ask(Ask.NOTIFICATIONS)
             },
-            calendar = { ask { calendarPermission.launch(Manifest.permission.READ_CALENDAR) } },
-            location = {
-                ask { locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
-            },
+            calendar = { ask(Ask.CALENDAR) },
+            location = { ask(Ask.LOCATION) },
             backgroundLocation = {
-                if (Build.VERSION.SDK_INT >= 29) ask { backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                if (Build.VERSION.SDK_INT >= 29) ask(Ask.BACKGROUND_LOCATION)
             }
         )
 
@@ -185,6 +202,11 @@ class MainActivity : ComponentActivity() {
             )
             intent.removeExtra(AppNotifications.EXTRA_ACTION)
         }
+    }
+
+    private companion object {
+        const val KEY_ASKING = "permission_asking"
+        const val KEY_QUEUED = "permission_queued"
     }
 }
 

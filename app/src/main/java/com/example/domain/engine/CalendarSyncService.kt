@@ -94,21 +94,29 @@ class CalendarSyncService(
 
     /** Removes a subscription and every block it created. */
     suspend fun unsubscribe(subscriptionId: Long) {
-        taskDao.deleteTasksForSubscription(subscriptionId)
-        subscriptionDao.deleteById(subscriptionId)
-    }
-
-    suspend fun setEnabled(subscription: CalendarSubscriptionEntity, enabled: Boolean) {
-        subscriptionDao.upsert(subscription.copy(isEnabled = enabled))
-        if (!enabled) {
-            // Disabling deletes the feed's blocks from the schedule; re-enabling re-fetches them.
-            taskDao.deleteTasksForSubscription(subscription.id)
-        } else {
-            syncOne(subscription.copy(isEnabled = true))
+        subscriptionDao.calendarWrite {
+            generations.remove(subscriptionId)
+            taskDao.deleteTasksForSubscription(subscriptionId)
+            subscriptionDao.deleteById(subscriptionId)
         }
     }
 
+    suspend fun setEnabled(subscription: CalendarSubscriptionEntity, enabled: Boolean) {
+        val id = subscription.id
+        var refresh: CalendarSubscriptionEntity? = null
+        subscriptionDao.calendarWrite {
+            val current = subscriptionDao.subscriptionById(id) ?: return@calendarWrite
+            generations.remove(id)
+            subscriptionDao.updateEnabled(id, enabled)
+            if (enabled) refresh = current.copy(isEnabled = true)
+            else taskDao.deleteTasksForSubscription(id)
+        }
+        refresh?.let { syncOne(it) }
+    }
+
     suspend fun syncOne(subscription: CalendarSubscriptionEntity): SyncOutcome {
+        val id = subscription.id
+        val generation = generations.getOrPut(id) { Any() }
         val now = System.currentTimeMillis()
         val windowStartMillis = now - PAST_WINDOW_MILLIS
         val windowEndMillis = now + FUTURE_WINDOW_MILLIS
@@ -118,30 +126,22 @@ class CalendarSyncService(
             fetchFeed?.invoke(subscription.url)
                 ?: IcsCalendarImporter.fetchAndParse(subscription.url, windowStartMillis, windowEndMillis)
         }
-        return when (val result = fetched) {
-            is IcsCalendarImporter.ImportResult.Failure -> {
-                subscriptionDao.upsert(
-                    subscription.copy(lastSyncedAtMillis = now, lastErrorMessage = result.message)
-                )
-                SyncOutcome(subscription.label, errorMessage = result.message)
-            }
-
-            is IcsCalendarImporter.ImportResult.Success -> {
-                val windowStart = windowStartMillis
-                val windowEnd = windowEndMillis
-                val incoming = IcsCalendarImporter.toTaskBlocks(result.events, windowStart, windowEnd)
-                    .map { it.copy(calendarSubscriptionId = subscription.id) }
-                val outcome = reconcile(subscription, incoming, windowStart, windowEnd)
-                subscriptionDao.upsert(
-                    subscription.copy(
-                        lastSyncedAtMillis = now,
-                        lastEventCount = incoming.size,
-                        lastErrorMessage = ""
-                    )
-                )
-                outcome
-            }
+        val incoming = (fetched as? IcsCalendarImporter.ImportResult.Success)?.let {
+            IcsCalendarImporter.toTaskBlocks(it.events, windowStartMillis, windowEndMillis)
+                .map { row -> row.copy(calendarSubscriptionId = id) }
         }
+        val error = (fetched as? IcsCalendarImporter.ImportResult.Failure)?.message
+        var outcome = SyncOutcome(subscription.label)
+        subscriptionDao.calendarWrite {
+            val current = subscriptionDao.subscriptionById(id) ?: return@calendarWrite
+            if (generations[id] !== generation || !current.isEnabled || current.url != subscription.url ||
+                current.sourceType != subscription.sourceType || current.deviceCalendarId != subscription.deviceCalendarId
+            ) return@calendarWrite
+            outcome = if (incoming == null) SyncOutcome(current.label, errorMessage = error)
+                else reconcile(current, incoming, windowStartMillis, windowEndMillis)
+            subscriptionDao.updateSyncStatus(id, now, error.orEmpty(), incoming?.size)
+        }
+        return outcome
     }
 
     /**
@@ -163,9 +163,22 @@ class CalendarSyncService(
         var updated = 0
         val toWrite = mutableListOf<TaskBlockEntity>()
 
+        val incomingIds = incoming.mapTo(hashSetOf()) { it.externalUid }
         for (event in incoming) {
             seenUids += event.externalUid
-            val previous = existingByUid[event.externalUid]
+            val previous = existingByUid[event.externalUid] ?: run {
+                // Match the original slot even if a RECURRENCE-ID override moved the meeting.
+                val base = event.externalUid.substringBeforeLast('#')
+                val millis = event.externalUid.substringAfterLast('#', "").toLongOrNull()
+                if (millis == null || base in incomingIds || base in seenUids) null
+                else {
+                    val slot = java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault())
+                    existingByUid[base]?.takeIf {
+                        it.dateString == slot.toLocalDate().toString() &&
+                            it.startTimeMinutes == slot.hour * 60 + slot.minute
+                    }?.also { seenUids += base }
+                }
+            }
             if (previous == null) {
                 toWrite += event.copy(isBacklog = false)
                 added++
@@ -174,6 +187,7 @@ class CalendarSyncService(
             // Carry the calendar's authoritative fields onto the row, keeping everything the user owns.
             val samePlace = previous.location == event.location
             val merged = previous.copy(
+                externalUid = event.externalUid,
                 isBacklog = false,
                 title = event.title,
                 description = event.description,
@@ -230,6 +244,8 @@ class CalendarSyncService(
     companion object {
         private const val PAST_WINDOW_MILLIS = 7L * 24 * 60 * 60 * 1000    // last week
         private const val FUTURE_WINDOW_MILLIS = 60L * 24 * 60 * 60 * 1000 // next two months
+        // Invalidate outstanding requests even across a rapid disable/re-enable.
+        private val generations = java.util.concurrent.ConcurrentHashMap<Long, Any>()
         private val DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd", Locale.US)
     }
 }
