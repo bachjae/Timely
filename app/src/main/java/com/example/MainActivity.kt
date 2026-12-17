@@ -105,12 +105,15 @@ class MainActivity : ComponentActivity() {
                 Ask.BACKGROUND_LOCATION -> backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
             }
         }.isSuccess
-        if (!launched) answered()
+        if (!launched) answered(request)
     }
-    private fun answered() {
+    /** Only the answer to the prompt actually showing moves the queue on. */
+    private fun answered(request: Ask) {
+        if (asking != request) return
         asking = null
         queued.removeFirstOrNull()?.let(::ask)
     }
+
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -120,19 +123,19 @@ class MainActivity : ComponentActivity() {
     private fun granted(permission: String) =
         androidx.core.content.ContextCompat.checkSelfPermission(this, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { answered() }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { answered(Ask.NOTIFICATIONS) }
     private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         planner.scanDeviceCalendars()
-        answered()
+        answered(Ask.CALENDAR)
     }
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         map.onLocationPermission()
         planner.refreshDeparturesNow()
         LeaveAlertWorker.enqueue(applicationContext, 0)
-        answered()
+        answered(Ask.LOCATION)
     }
     private val backgroundLocationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
-        answered()
+        answered(Ask.BACKGROUND_LOCATION)
         planner.viewModelScopeRearm()
     }
 
@@ -178,6 +181,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Answers arrive before onResume (a re-created activity gets them at onStart). A prompt
+        // still marked open here never answered, so drop it rather than block later prompts;
+        // tapping the feature again asks afresh.
+        asking?.let { answered(it) }
         com.example.domain.focus.FocusRules.revalidate(applicationContext)
         focus.onResume()
         planner.refreshDeparturesNow()

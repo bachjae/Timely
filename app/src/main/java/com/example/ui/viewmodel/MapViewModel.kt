@@ -301,7 +301,10 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
                                 val next = nav.remainingSteps.getOrNull(1)
                                 g.copy(
                                     instruction = visual?.primaryContent?.text ?: step?.instruction.orEmpty(),
-                                    stepKey = "${nav.remainingSteps.size}/${state.routeGeometry.size}",
+                                    // Where the maneuver is and how many steps remain: unique per
+                                    // maneuver, and a reroute to another intersection changes it.
+                                    stepKey = (step?.geometry?.lastOrNull() ?: next?.geometry?.firstOrNull())
+                                        .let { "${nav.remainingSteps.size}@${it?.lat?.let { v -> "%.5f".format(java.util.Locale.ROOT, v) }},${it?.lng?.let { v -> "%.5f".format(java.util.Locale.ROOT, v) }}" },
                                     street = visual?.secondaryContent?.text ?: next?.roadName ?: step?.roadName.orEmpty(),
                                     distanceToManeuverMeters = nav.progress.distanceToNextManeuver,
                                     maneuverType = visual?.primaryContent?.maneuverType,
