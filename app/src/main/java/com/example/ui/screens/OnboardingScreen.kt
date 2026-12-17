@@ -83,7 +83,7 @@ fun OnboardingScreen(planner: PlannerViewModel) {
                         Spacer(Modifier.height(Space.s))
                         Text("Auto-plan fits work between these times.", style = TimelyType.Body, color = TimelyColors.TextSecondary)
                         Spacer(Modifier.height(Space.xl))
-                        GlassCard {
+                        GlassCard(Modifier.fillMaxWidth()) {
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("Starts", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
@@ -108,7 +108,7 @@ fun OnboardingScreen(planner: PlannerViewModel) {
                         Spacer(Modifier.height(Space.s))
                         Text("Timely needs two things to warn you when to leave. You can change these later.", style = TimelyType.Body, color = TimelyColors.TextSecondary)
                         Spacer(Modifier.height(Space.xl))
-                        GlassCard {
+                        GlassCard(Modifier.fillMaxWidth()) {
                             Column {
                                 Text("Notifications", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
                                 Text("For reminders and leave alerts.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
@@ -116,7 +116,7 @@ fun OnboardingScreen(planner: PlannerViewModel) {
                             }
                         }
                         Spacer(Modifier.height(Space.m))
-                        GlassCard {
+                        GlassCard(Modifier.fillMaxWidth()) {
                             Column {
                                 Text("Location", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
                                 Text("Measures the drive from where you are. Never leaves your phone except to ask the route server.", style = TimelyType.Caption, color = TimelyColors.TextMuted)

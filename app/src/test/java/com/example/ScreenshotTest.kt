@@ -20,7 +20,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import com.example.ui.screens.OnboardingScreen
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppSettingsEntity
@@ -113,6 +116,25 @@ abstract class ScreenshotTest {
         compose.onRoot().captureRoboImage("build/screenshots/$name.png")
     }
 
+    /** The real onboarding flow, advanced to [step] by tapping Continue as a user would. */
+    protected fun shootOnboarding(step: Int) {
+        val planner = PlannerViewModel(app, repo)
+        compose.setContent {
+            TimelyTheme {
+                CompositionLocalProvider(LocalPermissions provides Permissions({}, {}, {}, {})) {
+                    Box(Modifier.fillMaxSize().background(TimelyColors.Canvas)) { OnboardingScreen(planner) }
+                }
+            }
+        }
+        repeat(step) {
+            compose.onNodeWithText("Continue").performClick()
+            compose.mainClock.advanceTimeBy(1000)
+        }
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/screenshots/0_onboarding_${step + 1}.png")
+    }
+
     protected fun shootNavigation() {
         val map = MapViewModel(app, repo)
         val g = GuidanceUi(
@@ -149,6 +171,9 @@ class TodayScreenshot : ScreenshotTest() { @Test fun today() = shoot("1_today", 
 class CalendarScreenshot : ScreenshotTest() { @Test fun calendar() = shoot("2_calendar", Tab.CALENDAR) }
 class NavigationScreenshot : ScreenshotTest() { @Test fun navigation() = shootNavigation() }
 class FocusScreenshot : ScreenshotTest() { @Test fun focus() = shoot("4_focus", Tab.FOCUS) }
+class OnboardingWelcomeScreenshot : ScreenshotTest() { @Test fun welcome() = shootOnboarding(0) }
+class OnboardingDayScreenshot : ScreenshotTest() { @Test fun day() = shootOnboarding(1) }
+class OnboardingPermissionsScreenshot : ScreenshotTest() { @Test fun permissions() = shootOnboarding(2) }
 
 /**
  * Stand-in for MapLibre (no GL in Robolectric), drawn in the app's dark map style: city blocks,
