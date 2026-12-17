@@ -211,6 +211,7 @@ internal fun SyncPage(planner: PlannerViewModel) {
     }
     chrome.toast?.let { message ->
         Text(message.message, style = TimelyType.Label, color = TimelyColors.Accent)
+        message.undo?.let { undo -> TextAction("Undo", { undo(); planner.clearToast(message.id) }) }
         LaunchedEffect(message.id) { kotlinx.coroutines.delay(5000); planner.clearToast(message.id) }
     }
 

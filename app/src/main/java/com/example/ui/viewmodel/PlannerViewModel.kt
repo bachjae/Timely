@@ -292,13 +292,15 @@ class PlannerViewModel(
             val moves = result.mapNotNull { after ->
                 val old = before[after.id]
                 when {
+                    after.isBacklog -> null
                     old == null -> null to after
                     old.isBacklog && !after.isBacklog -> old to after
                     old.startTimeMinutes != after.startTimeMinutes && !after.isBacklog -> old to after
                     else -> null
                 }
             }
-            val unplaced = backlog.count { b -> result.none { it.id == b.id && !it.isBacklog } }
+            // Counts pieces left in Backlog, including the unplaced half of a split block.
+            val unplaced = result.count { it.isBacklog }
             _chrome.update {
                 it.copy(autoPreview = AutoSchedulePreview(date, result, moves, unplaced, aiNote, (current + backlog).mapTo(hashSetOf()) { t -> t.id }))
             }
@@ -440,9 +442,10 @@ class PlannerViewModel(
 
     // --- Places ---
 
-    fun savePlace(name: String, address: String, lat: Double, lon: Double) {
+    /** [id] updates that bookmark (Move); 0 saves a new one or replaces the newest with this name. */
+    fun savePlace(name: String, address: String, lat: Double, lon: Double, id: Long = 0L) {
         viewModelScope.launch {
-            repository.savePlace(SavedPlaceEntity(name = name, address = address, latitude = lat, longitude = lon))
+            repository.savePlace(SavedPlaceEntity(id = id, name = name, address = address, latitude = lat, longitude = lon))
             toast("Saved $name")
         }
     }

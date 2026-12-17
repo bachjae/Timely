@@ -304,7 +304,7 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
                                     maneuverType = visual?.primaryContent?.maneuverType,
                                     maneuverModifier = visual?.primaryContent?.maneuverModifier,
                                     lanes = if (stale || p.mode != TravelMode.DRIVING || state.isCalculatingNewRoute || nav.deviation is RouteDeviation.Deviation) emptyList() else lanes,
-                                    speedKmh = nav.userLocation.speed?.value?.let { (it * 3.6).toInt() },
+                                    speedKmh = if (stale) null else nav.userLocation.speed?.value?.let { (it * 3.6).toInt() },
                                     remainingSeconds = nav.progress.durationRemaining,
                                     remainingMeters = nav.progress.distanceRemaining,
                                     position = nav.snappedUserLocation.coordinates.let { LatLng(it.lat, it.lng) },

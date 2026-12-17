@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Handler
@@ -26,6 +28,8 @@ class AlarmService : Service() {
         private const val NOTIFICATION = 73001
         const val SNOOZE = "alarm.snooze"
         const val DISMISS = "alarm.dismiss"
+        /** Stops one alarm (deleted or switched off) and leaves any others ringing. */
+        const val STOP = "alarm.stop"
         val ringing = MutableStateFlow<List<ClockAlarm>>(emptyList())
 
         fun action(context: Context, action: String) =
@@ -67,6 +71,15 @@ class AlarmService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            STOP -> {
+                val left = ringing.value.filterNot { it.id == intent.getStringExtra(Alarms.KEY) }
+                if (left.isEmpty()) stopSelf()
+                else if (left.size != ringing.value.size) {
+                    ringing.value = left
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(left))
+                }
+                return START_NOT_STICKY
+            }
         }
         val alarm = Alarms.all(this).firstOrNull { it.id == intent?.getStringExtra(Alarms.KEY) && it.enabled }
         if (alarm == null) {
@@ -85,19 +98,7 @@ class AlarmService : Service() {
         val active = (ringing.value + alarm).distinctBy { it.id }
         ringing.value = active
         ensureChannel(this)
-        val fullScreen = PendingIntent.getActivity(this, 0, Intent(this, RingActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        fun button(command: String) = PendingIntent.getService(this, 0, action(this, command), PendingIntent.FLAG_IMMUTABLE)
-        val notification = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat_timely)
-            .setContentTitle(active.joinToString { it.label.ifBlank { "Alarm" } })
-            .setContentText(Dates.formatTime(java.time.LocalTime.now()))
-            .setOngoing(true).setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setContentIntent(fullScreen).setFullScreenIntent(fullScreen, true)
-            .addAction(0, "Snooze 9 min", button(SNOOZE))
-            .addAction(0, "Dismiss", button(DISMISS)).build()
-        startForeground(NOTIFICATION, notification)
+        startForeground(NOTIFICATION, notification(active))
         Alarms.save(this, alarm.copy(enabled = alarm.days != 0, snoozeUntil = 0))
 
         if (player == null) {
@@ -111,9 +112,10 @@ class AlarmService : Service() {
                 sound.setDataSource(this, tone)
                 sound.isLooping = true
                 sound.setOnPreparedListener { it.start() }
+                sound.setOnErrorListener { _, _, _ -> beep(); true }
                 sound.prepareAsync()
                 player = sound
-            }.onFailure { sound.release() }
+            }.onFailure { sound.release(); beep() }
             vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 1000), 0), attributes)
         }
         handler.removeCallbacksAndMessages(null)
@@ -121,8 +123,43 @@ class AlarmService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun notification(active: List<ClockAlarm>): android.app.Notification {
+        val fullScreen = PendingIntent.getActivity(this, 0, Intent(this, RingActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        fun button(command: String) = PendingIntent.getService(this, 0, action(this, command), PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_timely)
+            .setContentTitle(active.joinToString { it.label.ifBlank { "Alarm" } })
+            .setContentText(Dates.formatTime(java.time.LocalTime.now()))
+            .setOngoing(true).setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setContentIntent(fullScreen).setFullScreenIntent(fullScreen, true)
+            .addAction(0, "Snooze 9 min", button(SNOOZE))
+            .addAction(0, if (active.size > 1) "Dismiss all" else "Dismiss", button(DISMISS)).build()
+    }
+
+    // A custom tone can be unreadable (e.g. on storage that is still locked after a reboot).
+    // Fall back to a generated beep so the alarm is never vibration-only.
+    private val beeper = Handler(Looper.getMainLooper())
+    private var tone: ToneGenerator? = null
+    private fun beep() {
+        player?.release()
+        player = null
+        if (tone != null) return
+        val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, ToneGenerator.MAX_VOLUME) }.getOrNull() ?: return
+        tone = generator
+        beeper.post(object : Runnable {
+            override fun run() {
+                generator.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1_200)
+                beeper.postDelayed(this, 2_000)
+            }
+        })
+    }
+
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        beeper.removeCallbacksAndMessages(null)
+        tone?.release()
         player?.release()
         vibrator?.cancel()
         ringing.value = emptyList()

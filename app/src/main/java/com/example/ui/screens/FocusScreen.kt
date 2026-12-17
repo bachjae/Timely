@@ -73,7 +73,7 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
     val state by focus.state.collectAsState()
     val tasks by planner.tasks.collectAsState()
     val compactPresets = LocalDensity.current.fontScale > 1.1f || androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
-    var limits by remember { mutableStateOf(false) }
+    var limits by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     if (limits) FocusRulesSheet(planner) { limits = false }
     var soundSheet by remember { mutableStateOf(false) }
     var taskSheet by remember { mutableStateOf(false) }

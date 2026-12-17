@@ -91,15 +91,31 @@ object FocusRules {
         val prefs = prefs(context)
         val placed = read(context).filter { it.place != null && it.enabled }
         if (!canLocate(context)) {
-            placed.filter { prefs.contains("inside:${it.id}") }.forEach { forget(context, it.id) }
+            placed.filter { prefs.contains("fence:${it.id}") || prefs.contains("inside:${it.id}") }.forEach { forget(context, it.id) }
         } else {
             placed.filter { prefs.getBoolean("error:${it.id}", false) || !prefs.contains("fence:${it.id}") }
                 .forEach { register(context, it) }
         }
     }
 
+    /**
+     * Membership can't be trusted any more. Drop the fence too, so a late callback from it is
+     * ignored; [revalidate] registers a new one, whose first event confirms membership afresh.
+     */
     internal fun forget(context: Context, id: String) {
-        prefs(context).edit().remove("inside:$id").putBoolean("error:$id", true).apply()
+        val prefs = prefs(context)
+        prefs.getString("fence:$id", null)?.let { old ->
+            runCatching { LocationServices.getGeofencingClient(context).removeGeofences(listOf(old)) }
+        }
+        prefs.edit().remove("inside:$id").remove("fence:$id").putBoolean("error:$id", true).apply()
+    }
+
+    /**
+     * After a process restart (revoking a permission kills the app) an outage may have gone
+     * unseen. Re-register every place rule so only a fresh entry event can block apps.
+     */
+    fun reverify(context: Context) {
+        read(context).filter { it.place != null && it.enabled }.forEach { register(context, it) }
     }
 
     /** New ids on edit prevent delayed callbacks for a previous pin from activating a rule. */
@@ -137,6 +153,11 @@ class FocusFenceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val event = GeofencingEvent.fromIntent(intent) ?: return
         val prefs = FocusRules.prefs(context)
+        // Without location access an event can't be confirmed; revalidate re-registers later.
+        if (!FocusRules.canLocate(context)) {
+            FocusRules.read(context).filter { it.place != null && it.enabled }.forEach { FocusRules.forget(context, it.id) }
+            return
+        }
         if (event.hasError()) {
             FocusRules.read(context).filter { it.place != null && it.enabled }.forEach {
                 prefs.edit().remove("inside:${it.id}").putBoolean("error:${it.id}", true).apply()

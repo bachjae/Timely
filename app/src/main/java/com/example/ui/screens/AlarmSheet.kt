@@ -108,7 +108,7 @@ fun AlarmSheet(close: () -> Unit) {
         }
         if (!canSchedule) TextAction("Allow alarms and reminders", { settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) })
         if (!canWake && Build.VERSION.SDK_INT >= 34) TextAction("Allow full-screen alarms", { settings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) })
-        if (active.isNotEmpty()) PrimaryButton("Dismiss ringing alarm", { context.startService(AlarmService.action(context, AlarmService.DISMISS)) })
+        if (active.isNotEmpty()) PrimaryButton(if (active.size > 1) "Dismiss ringing alarms" else "Dismiss ringing alarm", { context.startService(AlarmService.action(context, AlarmService.DISMISS)) })
         if (alarm == null) {
             if (alarms.isEmpty()) EmptyState(Icons.Rounded.Alarm, "No alarms yet", "Set a wake-up time for one day or a weekly routine.")
             alarms.forEach { item ->
@@ -122,7 +122,10 @@ fun AlarmSheet(close: () -> Unit) {
                             "Snoozed until ${Dates.formatTime(Dates.toLocalDateTime(item.snoozeUntil).toLocalTime())}" else repeatLabel(item.days)
                         Text(summary, style = TimelyType.Caption, color = TimelyColors.TextMuted)
                     }
-                    Switch(item.enabled, { save(item.copy(enabled = it, snoozeUntil = 0)) }, enabled = allowed || item.enabled)
+                    Switch(item.enabled, {
+                        if (!it) Alarms.silence(context, item.id)
+                        save(item.copy(enabled = it, snoozeUntil = 0))
+                    }, enabled = allowed || item.enabled)
                     IconAction(Icons.Rounded.Delete, "Delete alarm", { Alarms.remove(context, item) })
                 }
             }

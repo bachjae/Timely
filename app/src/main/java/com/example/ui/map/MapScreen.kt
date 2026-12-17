@@ -149,8 +149,11 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
     val permissions = LocalPermissions.current
     var target by rememberSaveable { mutableStateOf<String?>(null) }
     var moving by rememberSaveable { mutableStateOf<String?>(null) }
-    fun startBookmark(label: String? = null) {
+    // The bookmark being moved, so Move updates that row and never another with the same name.
+    var movingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    fun startBookmark(label: String? = null, id: Long? = null) {
         moving = label
+        movingId = id
         target = label ?: "bookmark"
         focus.clearFocus()
         map.select(null)
@@ -161,7 +164,7 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
         map.select(place)
     }
     BackHandler(ui.query.isNotEmpty() || ui.selected != null || target != null) {
-        if (ui.query.isEmpty() && ui.selected == null) target = null
+        if (ui.query.isEmpty() && ui.selected == null) { target = null; movingId = null }
         choose(null)
     }
     Column(Modifier.fillMaxSize().padding(horizontal = Space.l, vertical = Space.s)) {
@@ -246,7 +249,7 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
                                         planner.deletePlace(existing)
                                         choose(null)
                                     })
-                                    SecondaryButton("Move", { startBookmark(existing.name) }, Modifier.weight(1f))
+                                    SecondaryButton("Move", { startBookmark(existing.name, existing.id) }, Modifier.weight(1f))
                                 } else {
                                     SecondaryButton(if (target == "Home" || target == "Work") "Set $target" else "Save",
                                         { saving = true }, Modifier.weight(1f))
@@ -257,7 +260,7 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
                             if (target != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("Set $target", Modifier.weight(1f), style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-                                    TextAction("Cancel", { target = null })
+                                    TextAction("Cancel", { target = null; movingId = null })
                                 }
                             } else {
                                 val names = listOf("Home", "Work")
@@ -288,13 +291,16 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
         var name by rememberSaveable(place.point.latitude, place.point.longitude) {
             mutableStateOf(if (target != null) moving ?: place.name else place.name)
         }
-        val replacing = places.any { it.name.equals(name.trim(), true) }
+        val isMove = movingId != null && target != null
+        val replacing = !isMove && places.any { it.name.equals(name.trim(), true) }
         TimelySheet("Save place", { saving = false }, footer = {
-            PrimaryButton(if (replacing) "Replace saved location" else "Save place", {
+            PrimaryButton(when { isMove -> "Move bookmark here"; replacing -> "Replace saved location"; else -> "Save place" }, {
                 val label = name.trim()
-                planner.savePlace(label, place.address, place.point.latitude, place.point.longitude)
+                planner.savePlace(label, place.address, place.point.latitude, place.point.longitude,
+                    id = if (isMove) movingId ?: 0L else 0L)
                 saving = false
                 target = null
+                movingId = null
                 choose(null)
             }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
         }) {

@@ -47,8 +47,7 @@ object Alarms {
     fun prefs(context: Context): SharedPreferences {
         val storage = context.createDeviceProtectedStorageContext()
         if (!migrated && UserManagerCompat.isUserUnlocked(context)) {
-            runCatching { storage.moveSharedPreferencesFrom(context, PREFS) }
-            migrated = true
+            migrated = runCatching { storage.moveSharedPreferencesFrom(context, PREFS) }.getOrDefault(false)
         }
         return storage.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     }
@@ -95,10 +94,13 @@ object Alarms {
     fun remove(context: Context, alarm: ClockAlarm) {
         context.getSystemService(AlarmManager::class.java).cancel(trigger(context, alarm.id))
         prefs(context).edit().remove(alarm.id).apply()
-        // A deleted alarm must stop ringing, or a later Snooze would bring it back.
-        if (AlarmService.ringing.value.any { it.id == alarm.id }) {
-            runCatching { context.startService(AlarmService.action(context, AlarmService.DISMISS)) }
-        }
+        silence(context, alarm.id)
+    }
+
+    /** A deleted or switched-off alarm stops ringing, so a later Snooze can't bring it back. Others keep ringing. */
+    fun silence(context: Context, id: String) {
+        if (AlarmService.ringing.value.none { it.id == id }) return
+        runCatching { context.startService(AlarmService.action(context, AlarmService.STOP).putExtra(KEY, id)) }
     }
 
     fun restore(context: Context) {
