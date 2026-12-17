@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,7 +34,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -78,7 +76,7 @@ fun PrimaryButton(
             .clip(RoundedCornerShape(Radii.Button))
             .background(bg)
             .clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick)
-            .padding(horizontal = Space.xl),
+            .padding(horizontal = Space.m),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -89,7 +87,7 @@ fun PrimaryButton(
             Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(Space.s))
         }
-        Text(text, style = TimelyType.BodyStrong, color = fg, maxLines = 1)
+        Text(text, style = TimelyType.BodyStrong, color = fg, textAlign = TextAlign.Center)
     }
 }
 
@@ -108,7 +106,7 @@ fun SecondaryButton(
             .clip(RoundedCornerShape(Radii.Button))
             .border(1.dp, if (enabled) TimelyColors.Control else TimelyColors.Raised, RoundedCornerShape(Radii.Button))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = Space.xl),
+            .padding(horizontal = Space.m),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -116,7 +114,7 @@ fun SecondaryButton(
             Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(Space.s))
         }
-        Text(text, style = TimelyType.BodyStrong, color = fg, maxLines = 1)
+        Text(text, style = TimelyType.BodyStrong, color = fg, textAlign = TextAlign.Center)
     }
 }
 
@@ -167,7 +165,7 @@ fun TimelyChip(
     selected: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
-    val bg by animateColorAsState(if (selected) TimelyColors.TextPrimary else TimelyColors.Raised, tween(160, easing = pressEasing), label = "chip")
+    val bg by animateColorAsState(if (selected) TimelyColors.Accent else TimelyColors.Raised, tween(160, easing = pressEasing), label = "chip")
     val fg = if (selected) TimelyColors.Inverse else TimelyColors.TextPrimary
     Box(
         modifier = modifier
@@ -182,7 +180,7 @@ fun TimelyChip(
     ) {
         Row(
             Modifier
-                .height(32.dp)
+                .heightIn(min = 32.dp)
                 .clip(CircleShape)
                 .background(bg)
                 .padding(horizontal = Space.m),
@@ -229,7 +227,7 @@ fun <T> SegmentedControl(
                 Text(
                     label(option),
                     style = if (isSelected) TimelyType.Label.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) else TimelyType.Label,
-                    color = if (isSelected) TimelyColors.TextPrimary else TimelyColors.TextMuted,
+                    color = if (isSelected) TimelyColors.Accent else TimelyColors.TextMuted,
                     maxLines = 1
                 )
             }
@@ -275,7 +273,7 @@ fun Avatar(name: String, onClick: () -> Unit) {
     ) {
         Box(
             Modifier
-                .size(32.dp)
+                .size(42.dp)
                 .clip(CircleShape)
                 .background(TimelyColors.Raised)
                 .border(1.dp, TimelyColors.Hairline, CircleShape),
@@ -374,7 +372,7 @@ fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, supp
             onCheckedChange = onChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = TimelyColors.Inverse,
-                checkedTrackColor = TimelyColors.TextPrimary,
+                checkedTrackColor = TimelyColors.Accent,
                 uncheckedThumbColor = TimelyColors.Control,
                 uncheckedTrackColor = TimelyColors.Well,
                 uncheckedBorderColor = TimelyColors.Control

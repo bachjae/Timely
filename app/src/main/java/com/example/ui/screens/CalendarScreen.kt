@@ -1,20 +1,18 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.time.Dates
-import com.example.ui.components.EmptyState
 import com.example.ui.components.GlassLevel
 import com.example.ui.components.IconAction
 import com.example.ui.components.SegmentedControl
@@ -91,32 +87,31 @@ fun CalendarScreen(planner: PlannerViewModel) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
             .padding(horizontal = Space.Gutter)
-            .padding(bottom = 140.dp)
+            .padding(bottom = Space.l)
     ) {
         Row(Modifier.fillMaxWidth().padding(top = Space.l), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(selected.year.toString(), style = TimelyType.Caption, color = TimelyColors.TextMuted)
+                Text(month.year.toString(), style = TimelyType.Caption, color = TimelyColors.Accent)
                 Text(
                     month.month.getDisplayName(TextStyle.FULL, Locale.getDefault()),
                     style = TimelyType.Display, color = TimelyColors.TextPrimary
                 )
             }
-            IconAction(Icons.Rounded.Sync, "Sync calendars", { planner.syncAllCalendars() }, enabled = !chrome.isSyncing)
+            IconAction(Icons.Rounded.Sync, "Manage calendars", { planner.openProfile(true); planner.openProfilePage(com.example.ui.viewmodel.ProfilePage.SYNC) }, enabled = !chrome.isSyncing)
             IconAction(Icons.Rounded.Add, "Add block", { planner.newTask(Dates.format(selected)) })
         }
-        Spacer(Modifier.height(Space.l))
+        Spacer(Modifier.height(Space.m))
         SegmentedControl(CalendarView.entries, view, { it.label }, { view = it }, Modifier.fillMaxWidth())
-        Spacer(Modifier.height(Space.l))
+        Spacer(Modifier.height(Space.m))
 
         when (view) {
-            CalendarView.MONTH -> MonthGrid(month, selected, byDate, remindersByDate, { month = it }, ::select)
+            CalendarView.MONTH -> MonthGrid(month, selected, byDate, remindersByDate, { select(it.atDay(1)) }, ::select)
             CalendarView.WEEK -> WeekStrip(selected, byDate, ::select)
             CalendarView.DAY -> DayHeader(selected, ::select)
         }
 
-        Spacer(Modifier.height(Space.xl))
+        Spacer(Modifier.height(Space.m))
         Text(
             Dates.relativeDay(selected) + " · " + selected.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())),
             style = TimelyType.TitleM, color = TimelyColors.TextPrimary
@@ -137,14 +132,15 @@ private fun MonthGrid(
 ) {
     val today = LocalDate.now()
     Column(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(Radii.Card), GlassLevel.One).padding(Space.m)
+        Modifier.fillMaxWidth().glass(RoundedCornerShape(Radii.Card), GlassLevel.One)
+            .padding(horizontal = Space.m).padding(top = Space.xs, bottom = Space.m)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconAction(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous month", { onMonth(month.minusMonths(1)) })
             Text(
-                month.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())),
-                style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary,
-                modifier = Modifier.weight(1f), textAlign = TextAlign.Center
+                "Today",
+                style = TimelyType.BodyStrong, color = TimelyColors.Accent,
+                modifier = Modifier.weight(1f).clickable { onSelect(today) }.padding(vertical = Space.m), textAlign = TextAlign.Center
             )
             IconAction(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next month", { onMonth(month.plusMonths(1)) })
         }
@@ -178,9 +174,9 @@ private fun MonthGrid(
 private fun DayCell(date: LocalDate, inMonth: Boolean, selected: Boolean, today: Boolean, count: Int, modifier: Modifier, onClick: () -> Unit) {
     Column(
         modifier
-            .aspectRatio(0.9f)
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(Radii.Field))
-            .background(if (selected) TimelyColors.TextPrimary else androidx.compose.ui.graphics.Color.Transparent)
+            .background(if (selected) TimelyColors.Accent else androidx.compose.ui.graphics.Color.Transparent)
             .clickable(onClick = onClick)
             .semantics { contentDescription = "${date.dayOfMonth} ${date.month}, $count items" },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -198,7 +194,7 @@ private fun DayCell(date: LocalDate, inMonth: Boolean, selected: Boolean, today:
         )
         Row(Modifier.height(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             repeat(count.coerceAtMost(3)) {
-                Box(Modifier.size(4.dp).clip(CircleShape).background(if (selected) TimelyColors.Inverse else TimelyColors.TextSecondary))
+                Box(Modifier.size(4.dp).clip(CircleShape).background(if (selected) TimelyColors.Inverse else TimelyColors.Accent))
             }
         }
     }
@@ -261,7 +257,14 @@ private fun DayHeader(selected: LocalDate, onSelect: (LocalDate) -> Unit) {
 @Composable
 private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, reminders: List<ReminderEntity>, hourly: Boolean) {
     if (tasks.isEmpty() && reminders.isEmpty()) {
-        EmptyState(Icons.Rounded.EventAvailable, "Nothing planned", "Tap + to add a block for this day.")
+        Row(
+            Modifier.fillMaxWidth().glass(RoundedCornerShape(Radii.Card), shadow = false)
+                .clickable { planner.newTask() }.padding(horizontal = Space.l, vertical = Space.s),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Nothing planned", Modifier.weight(1f), style = TimelyType.BodyStrong, color = TimelyColors.TextSecondary)
+            IconAction(Icons.Rounded.Add, "Add to this day", { planner.newTask() }, tint = TimelyColors.Accent)
+        }
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
@@ -269,13 +272,13 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .then(if (hourly) Modifier.height((t.durationMinutes.coerceIn(30, 240) * 1.2f).dp) else Modifier)
+                    .then(if (hourly) Modifier.heightIn(min = (t.durationMinutes.coerceIn(30, 240) * 1.2f).dp) else Modifier)
                     .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
                     .clickable { planner.editTask(t) }
                     .padding(Space.l),
                 verticalAlignment = if (hourly) Alignment.Top else Alignment.CenterVertically
             ) {
-                Box(Modifier.width(3.dp).height(36.dp).clip(CircleShape).background(if (t.calendarSource == "LOCAL") TimelyColors.TextPrimary else TimelyColors.Control))
+                Box(Modifier.width(3.dp).height(36.dp).clip(CircleShape).background(if (t.calendarSource == "LOCAL") TimelyColors.Accent else TimelyColors.Control))
                 Spacer(Modifier.width(Space.m))
                 Column(Modifier.weight(1f)) {
                     Text(t.title, style = TimelyType.BodyStrong, color = if (t.isCompleted) TimelyColors.TextMuted else TimelyColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)

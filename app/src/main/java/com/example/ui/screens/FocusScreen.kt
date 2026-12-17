@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +24,7 @@ import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.Text
@@ -38,13 +38,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.time.Dates
 import com.example.ui.components.GlassLevel
@@ -68,6 +72,9 @@ import com.example.ui.viewmodel.PlannerViewModel
 fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
     val state by focus.state.collectAsState()
     val tasks by planner.tasks.collectAsState()
+    val compactPresets = LocalDensity.current.fontScale > 1.1f || androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
+    var limits by remember { mutableStateOf(false) }
+    if (limits) FocusRulesSheet(planner) { limits = false }
     var soundSheet by remember { mutableStateOf(false) }
     var taskSheet by remember { mutableStateOf(false) }
 
@@ -75,14 +82,13 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
             .padding(horizontal = Space.Gutter)
-            .padding(bottom = 140.dp),
+            .padding(bottom = Space.l),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(Modifier.fillMaxWidth().padding(top = Space.l), verticalAlignment = Alignment.CenterVertically) {
             Text("Focus", style = TimelyType.Display, color = TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
-            Text(state.sessionLabel, style = TimelyType.Caption, color = TimelyColors.TextMuted)
+            TimelyChip("App limits", icon = Icons.Rounded.Shield) { limits = true }
         }
         Spacer(Modifier.height(Space.l))
         SegmentedControl(FocusMode.entries, state.mode, { it.label }, focus::setMode, Modifier.fillMaxWidth())
@@ -106,15 +112,15 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             if (state.linkedTask != null) IconAction(Icons.Rounded.LinkOff, "Unlink task", { focus.link(null) }, tint = TimelyColors.TextMuted)
         }
 
-        Spacer(Modifier.height(Space.x3))
-        TimerRing(state.progress, state.remainingSeconds, state.running, state.mode == FocusMode.FOCUS, state.mode.label)
-        Spacer(Modifier.height(Space.x3))
+        Spacer(Modifier.height(Space.l))
+        TimerRing(state.progress, state.remainingSeconds, state.running, state.mode == FocusMode.FOCUS, state.sessionLabel)
+        Spacer(Modifier.height(Space.l))
 
         if (!state.started) {
             val presets = if (state.mode == FocusMode.FOCUS) listOf(15, 25, 50, 90) else listOf(5, 10, 15, 20)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 presets.forEach { m ->
-                    TimelyChip("$m min", Modifier.weight(1f), selected = state.durationMinutes == m, onClick = { focus.setDuration(m) })
+                    TimelyChip(if (compactPresets) "$m" else "$m min", Modifier.weight(1f), selected = state.durationMinutes == m, onClick = { focus.setDuration(m) })
                 }
             }
             Spacer(Modifier.height(Space.xl))
@@ -201,19 +207,37 @@ private fun TimerRing(progress: Float, remainingSeconds: Int, running: Boolean, 
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val stroke = 8.dp.toPx()
+            val stroke = 5.dp.toPx()
+            val accent = if (focusMode) TimelyColors.Accent else Color(0xFFCBCBCB)
+            drawCircle(Brush.radialGradient(listOf(Color.Transparent, accent.copy(alpha = .09f), Color.Transparent)))
+            val radius = size.minDimension * .5f - 26.dp.toPx()
+            for (i in 0 until 120) {
+                val major = i % 10 == 0
+                rotate(i * 3f) {
+                    val start = center - Offset(0f, radius)
+                    drawLine(accent.copy(alpha = if (major) .74f else .26f), start,
+                        start + Offset(0f, (if (major) 10.dp else 4.dp).toPx()),
+                        strokeWidth = (if (major) 2.dp else 1.dp).toPx(), cap = StrokeCap.Round)
+                }
+            }
             val inset = stroke / 2 + 12.dp.toPx()
             val arcSize = Size(size.width - inset * 2, size.height - inset * 2)
             val topLeft = Offset(inset, inset)
             drawArc(TimelyColors.RingTrack.copy(alpha = 0.5f), -90f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
-            val arc = if (focusMode) TimelyColors.Accent else Color.White
-            if (running && focusMode) {
-                drawArc(TimelyColors.AccentGlow, -90f, 360f * animated, false, topLeft, arcSize, style = Stroke(stroke * 3, cap = StrokeCap.Round))
-            }
+            val arc = Brush.sweepGradient(listOf(accent, Color(0xFFF1F1F1), Color(0xFF999999), Color(0xFFDDDDDD), accent))
+            drawArc(accent.copy(alpha = if (running) .16f else .08f), -90f, 360f * animated, false, topLeft, arcSize, style = Stroke(stroke * 3, cap = StrokeCap.Round))
             drawArc(arc, -90f, 360f * animated, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            rotate(360f * animated) {
+                val tip = Offset(center.x, inset)
+                drawCircle(accent.copy(alpha = .24f), 11.dp.toPx(), tip)
+                drawCircle(Color.White, 4.dp.toPx(), tip)
+            }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("%02d:%02d".format(minutes, seconds), style = TimelyType.MonoXL, color = TimelyColors.TextPrimary)
+            val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            Text("%02d:%02d".format(minutes, seconds), style = TimelyType.MonoXL.copy(
+                fontSize = ((if (minutes >= 100) 46 else 54) / scale).sp, lineHeight = (62 / scale).sp
+            ), color = TimelyColors.TextPrimary)
             Text(label, style = TimelyType.Label, color = TimelyColors.TextMuted)
         }
     }

@@ -1,16 +1,20 @@
 package com.example.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CalendarSubscriptionEntity
 import com.example.data.local.DailyRitualEntity
-import com.example.data.local.HabitEntity
 import com.example.data.local.DepartureEstimateEntity
+import com.example.data.local.HabitEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.ValhallaClient
+import com.example.domain.engine.AutoSchedulerEngine
+import com.example.domain.engine.CalendarSyncService
+import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.location.Locations
 import com.example.domain.notifications.LeaveAlertWorker
 import com.example.domain.notifications.ReminderScheduler
@@ -19,9 +23,6 @@ import com.example.domain.time.Dates
 import com.example.domain.travel.DepartureEngine
 import com.example.domain.travel.TravelTargets
 import java.time.LocalDateTime
-import com.example.domain.engine.AutoSchedulerEngine
-import com.example.domain.engine.CalendarSyncService
-import com.example.domain.engine.DeviceCalendarReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -56,12 +57,10 @@ class PlannerRepository(
     )
 
     init {
-        // A new install starts genuinely empty -- onboarding and the user's own calendar
-        // provide the first content, so nothing on the schedule is ever something they
-        // didn't put there. Only the two singleton rows the app needs to run are created.
+        // A delayed first-run insert must never overwrite an onboarding choice or profile.
         CoroutineScope(Dispatchers.IO).launch {
-            if (settingsDao.getSettings() == null) {
-                settingsDao.upsert(AppSettingsEntity(id = 0))
+            database.withTransaction {
+                if (settingsDao.getSettings() == null) settingsDao.upsert(AppSettingsEntity())
             }
         }
     }
@@ -190,7 +189,7 @@ class PlannerRepository(
     suspend fun saveSettings(settings: AppSettingsEntity) = settingsDao.upsert(settings)
 
     /** Read-modify-write against the persisted row so concurrent toggles can't clobber each other. */
-    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) = database.withTransaction {
         val current = settingsDao.getSettings() ?: AppSettingsEntity()
         settingsDao.upsert(transform(current))
     }
@@ -269,7 +268,11 @@ class PlannerRepository(
 
     fun observePlaces(): Flow<List<SavedPlaceEntity>> = placeDao.observeAll()
 
-    suspend fun savePlace(place: SavedPlaceEntity): Long = placeDao.upsert(place)
+    suspend fun savePlace(place: SavedPlaceEntity): Long = database.withTransaction {
+        val existing = placeDao.observeAll().firstOrNull().orEmpty().filter { it.name.equals(place.name, true) }
+        existing.drop(1).forEach { placeDao.deleteById(it.id) }
+        placeDao.upsert(place.copy(id = existing.firstOrNull()?.id ?: place.id))
+    }
 
     suspend fun deletePlace(id: Long) = placeDao.deleteById(id)
 

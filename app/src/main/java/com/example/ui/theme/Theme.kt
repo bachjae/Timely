@@ -1,7 +1,7 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -10,7 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 private val Scheme = darkColorScheme(
-    primary = TimelyColors.TextPrimary,
+    primary = TimelyColors.Accent,
     onPrimary = TimelyColors.Inverse,
     primaryContainer = TimelyColors.Raised,
     onPrimaryContainer = TimelyColors.TextPrimary,
@@ -19,6 +19,14 @@ private val Scheme = darkColorScheme(
     secondaryContainer = TimelyColors.Raised,
     onSecondaryContainer = TimelyColors.TextPrimary,
     tertiary = TimelyColors.Accent,
+    onTertiary = TimelyColors.Inverse,
+    tertiaryContainer = TimelyColors.Raised,
+    onTertiaryContainer = TimelyColors.TextPrimary,
+    inversePrimary = TimelyColors.Canvas,
+    inverseSurface = TimelyColors.TextPrimary,
+    inverseOnSurface = TimelyColors.Inverse,
+    surfaceBright = TimelyColors.Raised,
+    surfaceDim = TimelyColors.Well,
     background = TimelyColors.Canvas,
     onBackground = TimelyColors.TextPrimary,
     surface = TimelyColors.Solid,

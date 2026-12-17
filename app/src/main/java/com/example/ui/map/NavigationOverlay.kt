@@ -1,16 +1,11 @@
 package com.example.ui.map
 
+import android.speech.tts.TextToSpeech
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,31 +14,38 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GpsOff
-import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.navigation.LaneGuidance
 import com.example.domain.time.Dates
 import com.example.ui.components.GlassLevel
+import com.example.ui.components.IconAction
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
 import com.example.ui.components.TimelyDialog
@@ -56,12 +58,16 @@ import com.example.ui.viewmodel.GuidanceUi
 import com.example.ui.viewmodel.MapViewModel
 import java.time.LocalTime
 
-/** Active guidance: the dashed-rail instruction card, lane bar, and Recenter / End. */
+/** Keep the maneuver and lane recommendation visible above the navigation controls. */
 @Composable
 fun NavigationOverlay(map: MapViewModel, g: GuidanceUi, onRecenter: () -> Unit) {
     var confirmEnd by remember { mutableStateOf(false) }
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.statusBarsPadding().padding(Space.l)) {
+    val summary = LaneGuidance.summary(g.lanes)
+    var audible by rememberSaveable { mutableStateOf(true) }
+    if (audible && summary.isNotEmpty()) SpeakLane(summary, g.instruction)
+    androidx.activity.compose.BackHandler { if (g.arrived) map.endNavigation() else confirmEnd = true }
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f).statusBarsPadding().verticalScroll(rememberScrollState()).padding(Space.l)) {
             if (g.arrived) ArrivedCard(g) { map.endNavigation() } else InstructionCard(g)
             AnimatedVisibility(g.rerouting || g.gpsLost) {
                 Row(
@@ -78,13 +84,18 @@ fun NavigationOverlay(map: MapViewModel, g: GuidanceUi, onRecenter: () -> Unit) 
 
         if (!g.arrived) {
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(Space.l).navigationBarsPadding(),
+                Modifier.fillMaxWidth().padding(horizontal = Space.l, vertical = Space.s).navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 LaneBar(g.lanes, Modifier.fillMaxWidth())
                 if (g.lanes.isNotEmpty()) Spacer(Modifier.height(Space.s))
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                    SecondaryButton("Recenter", onRecenter, Modifier.weight(1f).glass(RoundedCornerShape(Radii.Button), GlassLevel.Two, blur = true), icon = Icons.Rounded.MyLocation)
+                    IconAction(
+                        if (audible) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        if (audible) "Mute lane directions" else "Speak lane directions",
+                        { audible = !audible }, Modifier.glass(CircleShape, GlassLevel.Two, blur = true)
+                    )
+                    SecondaryButton("Recenter", onRecenter, Modifier.weight(1f).glass(RoundedCornerShape(Radii.Button), GlassLevel.Two, blur = true))
                     PrimaryButton("End", { confirmEnd = true }, Modifier.weight(1f))
                 }
             }
@@ -97,58 +108,45 @@ fun NavigationOverlay(map: MapViewModel, g: GuidanceUi, onRecenter: () -> Unit) 
     }
 }
 
+/** Speak once per maneuver, independent of GPS and ETA updates. Stop stale prompts immediately. */
+@Composable
+private fun SpeakLane(summary: String, maneuver: String) {
+    val context = LocalContext.current
+    var ready by remember { mutableStateOf(false) }
+    val voice = remember { TextToSpeech(context.applicationContext) { ready = it == TextToSpeech.SUCCESS } }
+    DisposableEffect(voice) {
+        onDispose { voice.stop(); voice.shutdown() }
+    }
+    LaunchedEffect(ready, summary, maneuver) {
+        if (ready && voice.setLanguage(java.util.Locale.ENGLISH) >= 0) {
+            voice.setAudioAttributes(android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            voice.speak(summary, TextToSpeech.QUEUE_FLUSH, null, "lane")
+        }
+    }
+}
+
 @Composable
 private fun InstructionCard(g: GuidanceUi) {
     val direction = maneuverDirection(g.maneuverType, g.maneuverModifier)
     val minutes = (g.remainingSeconds / 60).toInt().coerceAtLeast(if (g.remainingSeconds > 0) 1 else 0)
     val eta = LocalTime.now().plusSeconds(g.remainingSeconds.toLong())
-    Box(
-        Modifier.fillMaxWidth().glass(RoundedCornerShape(Radii.Navigation), GlassLevel.Two, blur = true).padding(Space.xl)
-    ) {
-        Row(Modifier.height(IntrinsicSize.Min)) {
-            // Dashed rail with nodes, after the reference card.
-            Canvas(Modifier.width(20.dp).fillMaxHeight()) {
-                val x = size.width / 2
-                drawLine(
-                    TimelyColors.Control.copy(alpha = 0.6f), Offset(x, 14.dp.toPx()), Offset(x, size.height - 10.dp.toPx()),
-                    strokeWidth = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 8f))
-                )
-                drawCircle(TimelyColors.Accent.copy(alpha = 0.25f), 10.dp.toPx(), Offset(x, 16.dp.toPx()))
-                drawCircle(TimelyColors.Accent, 5.dp.toPx(), Offset(x, 16.dp.toPx()))
-                drawCircle(TimelyColors.TextMuted, 3.dp.toPx(), Offset(x, size.height * 0.62f))
-                drawCircle(TimelyColors.TextPrimary, 6.dp.toPx(), Offset(x, size.height - 10.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-            }
+    Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(Radii.Navigation), GlassLevel.Two, blur = true).padding(Space.l)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ManeuverGlyph(direction, size = 40.dp, color = TimelyColors.Accent)
             Spacer(Modifier.width(Space.m))
-            Column(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    ManeuverGlyph(direction, size = 36.dp)
-                    Spacer(Modifier.width(Space.s))
-                    Text(formatDistance(g.distanceToManeuverMeters), style = TimelyType.MonoL, color = TimelyColors.TextPrimary)
-                }
-                Text(
-                    g.instruction.ifBlank { "Continue" }, style = TimelyType.TitleM, color = TimelyColors.TextPrimary,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
-                )
-                if (g.street.isNotBlank() && g.street != g.instruction) {
-                    Text(g.street, style = TimelyType.Label, color = TimelyColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.height(Space.l))
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(g.speedKmh?.toString() ?: "—", style = TimelyType.MonoM, color = TimelyColors.TextPrimary)
-                    Text(" km/h", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(bottom = 3.dp))
-                }
-                Spacer(Modifier.height(Space.l))
-                Text("Destination", style = TimelyType.Caption, color = TimelyColors.TextMuted)
-                Text(g.destinationName, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Column(Modifier.align(Alignment.Bottom), horizontalAlignment = Alignment.End) {
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(minutes.toString(), style = TimelyType.MonoL, color = TimelyColors.Accent)
-                    Text(" min", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(bottom = 5.dp))
-                }
-                Text("${formatDistance(g.remainingMeters)} · ${Dates.formatTime(eta)}", style = TimelyType.Caption, color = TimelyColors.TextMuted)
-            }
+            Text(formatDistance(g.distanceToManeuverMeters), Modifier.weight(1f), style = TimelyType.MonoL, color = TimelyColors.TextPrimary)
+            g.speedKmh?.let { Text("$it km/h", style = TimelyType.Label, color = TimelyColors.TextSecondary) }
         }
+        Text(g.instruction.ifBlank { "Continue" }, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = TimelyType.TitleM, color = TimelyColors.TextPrimary)
+        if (g.street.isNotBlank() && !g.instruction.contains(g.street, ignoreCase = true)) {
+            Text(g.street, style = TimelyType.Label, color = TimelyColors.TextSecondary)
+        }
+        Spacer(Modifier.height(Space.m))
+        Text("$minutes min · ${formatDistance(g.remainingMeters)} · ${Dates.formatTime(eta)}", style = TimelyType.Label, color = TimelyColors.Accent)
+        Text(g.destinationName, style = TimelyType.Caption, color = TimelyColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

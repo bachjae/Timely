@@ -3,21 +3,18 @@ package com.example.ui.map
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,10 +27,13 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.domain.navigation.Lane
 import com.example.domain.navigation.LaneDirection
@@ -43,11 +43,11 @@ import com.example.ui.components.glass
 import com.example.ui.theme.Space
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
-import uniffi.ferrostar.ManeuverModifier
-import uniffi.ferrostar.ManeuverType
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import uniffi.ferrostar.ManeuverModifier
+import uniffi.ferrostar.ManeuverType
 
 /**
  * Turn arrows drawn as strokes so lane pills and the maneuver glyph share one visual language.
@@ -106,7 +106,7 @@ fun ManeuverGlyph(direction: LaneDirection, modifier: Modifier = Modifier, size:
 
 /**
  * The lane bar: one 40×52 pill per lane, recommended lanes in accent with a glow and underline.
- * More than 8 lanes scroll; the summary line always says which lanes to use.
+ * Keep physical left-to-right order even on RTL devices. Fit every lane without scrolling.
  */
 @Composable
 fun LaneBar(lanes: List<Lane>, modifier: Modifier = Modifier) {
@@ -116,26 +116,28 @@ fun LaneBar(lanes: List<Lane>, modifier: Modifier = Modifier) {
         modifier
             .glass(RoundedCornerShape(20.dp), GlassLevel.Two, blur = true)
             .padding(Space.m)
-            .semantics { contentDescription = summary },
+            .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            lanes.forEach { LanePill(it) }
+        Text(summary, style = TimelyType.BodyStrong, color = TimelyColors.Accent, textAlign = TextAlign.Center)
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            BoxWithConstraints(Modifier.padding(top = Space.s)) {
+                val cell = (maxWidth / lanes.size).coerceAtMost(46.dp)
+                Row {
+                    lanes.forEach { LanePill(it, cell) }
+                }
+            }
         }
-        Text(summary, style = TimelyType.Label, color = TimelyColors.TextPrimary, textAlign = TextAlign.Center, modifier = Modifier.padding(top = Space.s))
     }
 }
 
 @Composable
-private fun LanePill(lane: Lane) {
+private fun LanePill(lane: Lane, cell: Dp) {
     val shape = RoundedCornerShape(12.dp)
     val on = lane.recommended
     Box(
         Modifier
-            .size(40.dp, 52.dp)
+            .size(cell, 52.dp).padding(horizontal = minOf(3.dp, cell / 12))
             .then(if (on) Modifier.dropShadow(shape, Shadow(radius = 8.dp, color = TimelyColors.AccentGlow)) else Modifier)
             .clip(shape)
             .background(if (on) TimelyColors.Accent.copy(alpha = 0.12f).compositeOverSolid() else TimelyColors.LaneInactive)
@@ -145,7 +147,7 @@ private fun LanePill(lane: Lane) {
         Canvas(Modifier.size(26.dp).padding(bottom = 4.dp)) {
             val stroke = size.minDimension * 0.1f
             // Draw every direction the lane allows; the one to take is bright.
-            lane.directions.forEach { d ->
+            lane.directions.filterNot { it == LaneDirection.UNKNOWN }.forEach { d ->
                 val active = on && (lane.activeDirection == null || lane.activeDirection == d)
                 drawArrow(d, if (active) TimelyColors.Accent else if (on) TimelyColors.Accent.copy(alpha = 0.35f) else TimelyColors.LaneArrowInactive, stroke)
             }

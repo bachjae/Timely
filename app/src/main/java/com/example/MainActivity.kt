@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -20,7 +19,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -28,11 +31,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.example.data.local.AppDatabase
 import com.example.data.repository.PlannerRepository
+import com.example.domain.alarm.Alarms
 import com.example.domain.notifications.AppNotifications
 import com.example.domain.notifications.BackgroundWork
 import com.example.domain.notifications.LeaveAlertWorker
@@ -41,6 +45,8 @@ import com.example.ui.components.LocalBackdrop
 import com.example.ui.components.ToastBar
 import com.example.ui.components.backdropSource
 import com.example.ui.components.rememberBackdrop
+import com.example.ui.map.MapScreen
+import com.example.ui.screens.AlarmSheet
 import com.example.ui.screens.AutoSchedulePreviewSheet
 import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.FocusScreen
@@ -51,7 +57,6 @@ import com.example.ui.screens.ReminderEditorSheet
 import com.example.ui.screens.TaskEditorSheet
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.WrapupDialog
-import com.example.ui.map.MapScreen
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyTheme
 import com.example.ui.viewmodel.FocusViewModel
@@ -86,7 +91,7 @@ class MainActivity : ComponentActivity() {
         planner.scanDeviceCalendars()
     }
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        map.locate()
+        map.onLocationPermission()
         planner.refreshDeparturesNow()
         LeaveAlertWorker.enqueue(applicationContext, 0)
     }
@@ -140,6 +145,10 @@ class MainActivity : ComponentActivity() {
 
     /** "Navigate" from a leave alert opens the map on that destination. */
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == Alarms.OPEN) {
+            planner.showAlarms(true)
+            intent.action = null
+        }
         if (intent?.getStringExtra(AppNotifications.EXTRA_ACTION) == AppNotifications.ACTION_NAVIGATE) {
             planner.requestNavigate(
                 NavigateRequest(
@@ -198,8 +207,11 @@ fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewMode
     BackHandler(enabled = chrome.tab != Tab.TODAY && !navigating && mapUi.preview == null) { planner.setTab(Tab.TODAY) }
 
     CompositionLocalProvider(LocalBackdrop provides backdrop) {
-        Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+        // Measure system bars, cutouts and IME once. Each tab gets only the space
+        // left above the actual dock, including on three-button navigation devices.
+        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        Column(Modifier.fillMaxSize().background(TimelyColors.Canvas).safeDrawingPadding()) {
+            Box(Modifier.fillMaxWidth().weight(1f).backdropSource(backdrop)) {
                 AnimatedContent(
                     targetState = chrome.tab,
                     transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) },
@@ -214,19 +226,16 @@ fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewMode
                 }
             }
 
-            if (!navigating && mapUi.preview == null) {
-                Column(Modifier.align(Alignment.BottomCenter)) {
-                    ToastBar(chrome.toast, planner::clearToast)
-                    BottomDock(chrome.tab, planner::setTab)
-                }
-            } else if (chrome.tab != Tab.MAP) {
-                ToastBar(chrome.toast, planner::clearToast, Modifier.align(Alignment.BottomCenter))
+            ToastBar(chrome.toast, planner::clearToast)
+            if (!keyboardOpen && !navigating && mapUi.preview == null) {
+                BottomDock(chrome.tab, planner::setTab)
             }
         }
 
+        if (chrome.alarmsOpen) AlarmSheet { planner.showAlarms(false) }
         if (chrome.profileOpen) ProfileSheet(planner)
         chrome.editingTask?.let { TaskEditorSheet(planner, it) }
-        chrome.editingReminder?.let { ReminderEditorSheet(planner, it) }
+        chrome.editingReminder?.let { ReminderEditorSheet(planner, it, chrome.reminderShortcut) }
         chrome.autoPreview?.let { AutoSchedulePreviewSheet(planner, it) }
         if (chrome.kickoffOpen) KickoffDialog(planner)
         if (chrome.wrapupOpen) WrapupDialog(planner)

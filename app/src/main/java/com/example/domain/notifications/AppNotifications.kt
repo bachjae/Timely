@@ -23,7 +23,6 @@ object AppNotifications {
     const val CHANNEL_REMINDERS = "reminders"
     const val CHANNEL_TRAVEL = "travel"
     const val CHANNEL_SCHEDULE = "schedule_reminders"
-    const val CHANNEL_DOWNLOADS = "downloads"
 
     const val EXTRA_ACTION = "timely_action"
     const val ACTION_NAVIGATE = "navigate"
@@ -133,6 +132,7 @@ object AppNotifications {
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.deleteNotificationChannel("timmy_checkins")
+        manager.deleteNotificationChannel("downloads")
         listOf(
             NotificationChannel(CHANNEL_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Reminders when they come due or when you reach a place."
@@ -142,9 +142,6 @@ object AppNotifications {
             },
             NotificationChannel(CHANNEL_SCHEDULE, "Schedule", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "A heads-up before a block starts."
-            },
-            NotificationChannel(CHANNEL_DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Progress of the on-device AI model download."
             }
         ).forEach { if (manager.getNotificationChannel(it.id) == null) manager.createNotificationChannel(it) }
     }

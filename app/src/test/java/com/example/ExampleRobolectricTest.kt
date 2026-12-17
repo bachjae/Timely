@@ -22,11 +22,8 @@ class ExampleRobolectricTest {
 
   @Test
   fun `launch MainActivity test`() {
-    val scenario = ActivityScenario.launch(MainActivity::class.java)
-    scenario.onActivity { activity ->
-      assert(activity != null)
+    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+      assertEquals(androidx.lifecycle.Lifecycle.State.RESUMED, scenario.state)
     }
-    scenario.close()
   }
 }
-

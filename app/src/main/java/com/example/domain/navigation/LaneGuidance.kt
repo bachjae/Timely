@@ -41,12 +41,13 @@ object LaneGuidance {
     fun fromComponents(components: List<Triple<Boolean, List<String>, String?>>): List<Lane> {
         if (components.isEmpty()) return emptyList()
         val lanes = components.map { (active, directions, activeDirection) ->
-            val parsed = directions.map(LaneDirection::parse).ifEmpty { listOf(LaneDirection.UNKNOWN) }
+            val activeTurn = activeDirection?.let(LaneDirection::parse)?.takeIf { active && it != LaneDirection.UNKNOWN }
+            val parsed = (directions.map(LaneDirection::parse) + listOfNotNull(activeTurn)).distinct()
             Lane(
                 directions = parsed,
                 recommended = active,
                 activeDirection = if (active) {
-                    activeDirection?.let(LaneDirection::parse)?.takeIf { it != LaneDirection.UNKNOWN }
+                    activeTurn
                         ?: parsed.singleOrNull()
                 } else null
             )

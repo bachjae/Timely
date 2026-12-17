@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Timely</string>
+    <string name="focus_service_description">Timely checks the app that opens and returns you to Home during your Focus rules. Screen contents are inaccessible. You can disable this service at any time.</string>
 </resources>

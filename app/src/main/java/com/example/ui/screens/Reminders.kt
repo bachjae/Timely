@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.Checklist
@@ -47,22 +45,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ReminderEntity
-import com.example.domain.ai.ModelManager
 import com.example.domain.reminders.QuickAddParser
 import com.example.domain.reminders.ReminderGrouping
 import com.example.domain.reminders.Repeat
@@ -76,6 +74,7 @@ import com.example.ui.theme.Space
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.PlannerViewModel
+import com.example.ui.viewmodel.ReminderShortcut
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -105,12 +104,11 @@ fun parsedLabel(result: QuickAddParser.Result): String? {
  */
 @Composable
 fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
-    var text by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     val chrome by planner.chrome.collectAsState()
-    val aiOn by planner.aiEnabled.collectAsState()
-    val aiState by planner.aiState.collectAsState()
-    val smart = aiOn && aiState is ModelManager.State.Ready
+    val smart by planner.aiEnabled.collectAsState()
     val parsed = remember(text) { if (text.isBlank()) null else QuickAddParser.parse(text) }
 
     fun draft(): ReminderEntity {
@@ -126,21 +124,23 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
     }
 
     fun submit() {
-        if (text.isBlank()) return
+        if (text.isBlank() || chrome.aiBusy) return
+        focusManager.clearFocus()
         planner.quickAdd(text.trim(), draft())
         text = ""
     }
 
-    fun openEditor() {
-        planner.editReminder(if (text.isBlank()) ReminderEntity(title = "") else draft())
+    fun openEditor(shortcut: ReminderShortcut) {
+        focusManager.clearFocus()
+        planner.editReminder(if (text.isBlank()) ReminderEntity(title = "") else draft(), shortcut)
         text = ""
     }
 
     Column(
         modifier
             .fillMaxWidth()
-            .glass(RoundedCornerShape(Radii.Dock), GlassLevel.Two, blur = true)
-            .padding(horizontal = Space.l, vertical = Space.m)
+            .glass(RoundedCornerShape(Radii.Dock), GlassLevel.Two, blur = false)
+            .padding(horizontal = Space.l, vertical = Space.s)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).heightIn(min = 40.dp), contentAlignment = Alignment.CenterStart) {
@@ -156,12 +156,13 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                     buildAnnotatedString {
                         append(text)
                         parsed?.matched?.forEach { r ->
-                            if (r.first >= 0 && r.last < text.length) addStyle(SpanStyle(color = TimelyColors.Accent), r.first, r.last + 1)
+                            if (r.first >= 0 && r.last < text.length) addStyle(SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = TimelyColors.Accent), r.first, r.last + 1)
                         }
                     }
                 }
                 BasicTextField(
                     value = text,
+                    maxLines = 3,
                     onValueChange = { text = it },
                     textStyle = TimelyType.Body.copy(color = TimelyColors.TextPrimary),
                     cursorBrush = SolidColor(TimelyColors.Accent),
@@ -176,7 +177,7 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                 Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(if (text.isBlank()) TimelyColors.Raised else TimelyColors.TextPrimary)
+                    .background(if (text.isBlank()) TimelyColors.Raised else TimelyColors.Accent)
                     .clickable(enabled = text.isNotBlank() && !chrome.aiBusy) { submit() },
                 contentAlignment = Alignment.Center
             ) {
@@ -184,7 +185,7 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                     CircularProgressIndicator(Modifier.size(18.dp), color = TimelyColors.Accent, strokeWidth = 2.dp)
                 } else {
                     Icon(
-                        if (smart && text.isNotBlank()) Icons.Rounded.AutoAwesome else Icons.Rounded.ArrowUpward, "Add",
+                        Icons.Rounded.ArrowUpward, "Add",
                         tint = if (text.isBlank()) TimelyColors.TextDisabled else TimelyColors.Inverse,
                         modifier = Modifier.size(20.dp)
                     )
@@ -205,11 +206,11 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                 Modifier.padding(top = Space.s).horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(Space.s)
             ) {
-                TimelyChip("Time", icon = Icons.Rounded.Schedule, onClick = ::openEditor)
-                TimelyChip("Place", icon = Icons.Rounded.Place, onClick = ::openEditor)
-                TimelyChip("Repeat", icon = Icons.Rounded.Repeat, onClick = ::openEditor)
-                TimelyChip("Image", icon = Icons.Rounded.Image, onClick = ::openEditor)
-                TimelyChip("Checklist", icon = Icons.Rounded.Checklist, onClick = ::openEditor)
+                TimelyChip("Time", icon = Icons.Rounded.Schedule) { openEditor(ReminderShortcut.TIME) }
+                TimelyChip("Place", icon = Icons.Rounded.Place) { openEditor(ReminderShortcut.PLACE) }
+                TimelyChip("Repeat", icon = Icons.Rounded.Repeat) { openEditor(ReminderShortcut.REPEAT) }
+                TimelyChip("Image", icon = Icons.Rounded.Image) { openEditor(ReminderShortcut.IMAGE) }
+                TimelyChip("Checklist", icon = Icons.Rounded.Checklist) { openEditor(ReminderShortcut.CHECKLIST) }
             }
         }
     }
@@ -262,6 +263,7 @@ fun ReminderRow(planner: PlannerViewModel, r: ReminderEntity, overdue: Boolean) 
     SwipeToDismissBox(
         state = state,
         backgroundContent = {
+            if (state.dismissDirection == SwipeToDismissBoxValue.Settled) return@SwipeToDismissBox
             val toEnd = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
             Row(
                 Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(Radii.Card))

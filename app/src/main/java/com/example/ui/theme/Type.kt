@@ -25,13 +25,13 @@ val GeistMono = FontFamily(listOf(400, 500, 600).map { variable(R.font.geistmono
 object TimelyType {
     private const val TNUM = "tnum, lnum"
 
-    val Display = TextStyle(fontFamily = Geist, fontWeight = FontWeight.SemiBold, fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-1.2).sp, fontFeatureSettings = TNUM)
-    val TitleL = TextStyle(fontFamily = Geist, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.6).sp)
-    val TitleM = TextStyle(fontFamily = Geist, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp)
-    val Body = TextStyle(fontFamily = Geist, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp, fontFeatureSettings = TNUM)
+    val Display = TextStyle(fontFamily = Geist, fontWeight = FontWeight.SemiBold, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-1.1).sp, fontFeatureSettings = TNUM)
+    val TitleL = TextStyle(fontFamily = Geist, fontWeight = FontWeight.SemiBold, fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.6).sp)
+    val TitleM = TextStyle(fontFamily = Geist, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = (-0.3).sp)
+    val Body = TextStyle(fontFamily = Geist, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp, fontFeatureSettings = TNUM)
     val BodyStrong = Body.copy(fontWeight = FontWeight.SemiBold)
     val Label = TextStyle(fontFamily = Geist, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp, fontFeatureSettings = TNUM)
-    val Caption = TextStyle(fontFamily = Geist, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp, fontFeatureSettings = TNUM)
+    val Caption = TextStyle(fontFamily = Geist, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.1.sp, fontFeatureSettings = TNUM)
     val MonoS = TextStyle(fontFamily = GeistMono, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
     val MonoM = TextStyle(fontFamily = GeistMono, fontWeight = FontWeight.Medium, fontSize = 22.sp, lineHeight = 28.sp)
     val MonoL = TextStyle(fontFamily = GeistMono, fontWeight = FontWeight.Medium, fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-1).sp)

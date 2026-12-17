@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,14 +27,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.ViewTimeline
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.ViewTimeline
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -49,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -65,50 +65,43 @@ import kotlinx.coroutines.delay
 private data class DockItem(val tab: Tab, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
 
 private val dockItems = listOf(
-    DockItem(Tab.TODAY, "Today", Icons.Outlined.ViewTimeline, Icons.Rounded.ViewTimeline),
+    DockItem(Tab.TODAY, "Today", Icons.Outlined.Home, Icons.Rounded.Home),
     DockItem(Tab.CALENDAR, "Calendar", Icons.Outlined.CalendarMonth, Icons.Rounded.CalendarMonth),
     DockItem(Tab.MAP, "Map", Icons.Outlined.Map, Icons.Rounded.Map),
     DockItem(Tab.FOCUS, "Focus", Icons.Outlined.Timer, Icons.Rounded.Timer)
 )
 
-/** Floating Glass 2 dock: 68dp high, inset 16 sides and 8 bottom, four equal targets. */
+/** Each destination retains a full touch target and an accessible name. */
 @Composable
 fun BottomDock(current: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier
-            .navigationBarsPadding()
-            .padding(start = Space.l, end = Space.l, bottom = Space.s)
-            .fillMaxWidth()
-            .height(68.dp)
-            .glass(RoundedCornerShape(Radii.Dock), GlassLevel.Two, blur = true),
+        modifier.padding(horizontal = Space.l, vertical = Space.s)
+            .fillMaxWidth().background(TimelyColors.Solid, CircleShape).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         dockItems.forEach { item ->
-            val selected = item.tab == current
-            Column(
-                Modifier
-                    .weight(1f)
-                    .height(68.dp)
+            val active = item.tab == current
+            Row(
+                Modifier.weight(if (active) 1.9f else 1f)
+                    .heightIn(min = 48.dp).clip(CircleShape)
+                    .background(if (active) TimelyColors.TextPrimary else Color.Transparent)
                     .clickable(role = Role.Tab) { onSelect(item.tab) }
-                    .semantics { this.selected = selected },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                    .semantics {
+                        selected = active
+                        contentDescription = item.label
+                    },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    Modifier
-                        .size(width = 56.dp, height = 32.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) TimelyColors.Selected else Color.Transparent),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (selected) item.selectedIcon else item.icon, null,
-                        tint = if (selected) TimelyColors.TextPrimary else TimelyColors.TextMuted,
-                        modifier = Modifier.size(24.dp)
-                    )
+                Icon(
+                    if (active) item.selectedIcon else item.icon, null,
+                    tint = if (active) TimelyColors.Inverse else TimelyColors.TextMuted,
+                    modifier = Modifier.size(22.dp)
+                )
+                if (active) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(item.label, style = TimelyType.Label, color = TimelyColors.Inverse, maxLines = 1)
                 }
-                Spacer(Modifier.height(Space.xs))
-                Text(item.label, style = TimelyType.Caption, color = if (selected) TimelyColors.TextPrimary else TimelyColors.TextMuted)
             }
         }
     }
@@ -212,11 +205,11 @@ fun TimelyDialog(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
-                .padding(Space.xxl)
-                .widthIn(max = 400.dp)
+                .padding(Space.m)
+                .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .glass(RoundedCornerShape(Radii.Modal), GlassLevel.Three)
-                .padding(Space.xxl)
+                .padding(Space.l)
         ) {
             Text(title, style = TimelyType.TitleL, color = TimelyColors.TextPrimary)
             Spacer(Modifier.height(Space.m))

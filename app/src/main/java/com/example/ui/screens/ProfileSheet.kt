@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,10 +26,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.LocalPermissions
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.HabitEntity
@@ -61,8 +61,8 @@ import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.PlannerViewModel
 import com.example.ui.viewmodel.ProfilePage
-import kotlinx.coroutines.launch
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileSheet(planner: PlannerViewModel) {
@@ -200,12 +200,21 @@ private fun ExportPage(planner: PlannerViewModel) {
 }
 
 @Composable
-private fun SyncPage(planner: PlannerViewModel) {
+internal fun SyncPage(planner: PlannerViewModel) {
     val chrome by planner.chrome.collectAsState()
     val subs by planner.subscriptions.collectAsState()
     val permissions = LocalPermissions.current
     var url by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { if (planner.hasDeviceCalendarPermission()) planner.scanDeviceCalendars() }
+    val context = LocalContext.current
+    var asked by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        if (planner.hasDeviceCalendarPermission()) planner.scanDeviceCalendars()
+        onPauseOrDispose {}
+    }
+    chrome.toast?.let { message ->
+        Text(message.message, style = TimelyType.Label, color = TimelyColors.Accent)
+        LaunchedEffect(message.id) { kotlinx.coroutines.delay(5000); planner.clearToast(message.id) }
+    }
 
     subs.forEach { s ->
         ListRow(
@@ -221,24 +230,29 @@ private fun SyncPage(planner: PlannerViewModel) {
             }
         )
     }
-    SecondaryButton(if (chrome.isSyncing) "Syncing…" else "Sync now", planner::syncAllCalendars, Modifier.fillMaxWidth().padding(vertical = Space.s), enabled = !chrome.isSyncing)
+    if (subs.isNotEmpty()) SecondaryButton(if (chrome.isSyncing) "Syncing…" else "Sync now", planner::syncAllCalendars, Modifier.fillMaxWidth().padding(vertical = Space.s), enabled = !chrome.isSyncing)
 
     Text("On this phone", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
     if (!planner.hasDeviceCalendarPermission()) {
-        TextAction("Allow calendar access", permissions.calendar)
+        Text("Google, Samsung, Outlook and other calendars synced to Android.", style = TimelyType.Label, color = TimelyColors.TextMuted)
+        Spacer(Modifier.height(Space.m))
+        SecondaryButton(if (asked) "Open permissions" else "Find calendars", {
+            if (asked) context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}")))
+            else { asked = true; permissions.calendar() }
+        }, Modifier.fillMaxWidth(), icon = Icons.Rounded.CalendarMonth)
     } else {
         val connected = subs.map { it.deviceCalendarId }.toSet()
         chrome.deviceCalendars.filter { it.id !in connected }.forEach { c ->
-            ListRow(c.displayName, supporting = c.accountName, trailing = { TextAction("Add", { planner.connectDeviceCalendar(c) }) })
+            ListRow(c.displayName, supporting = c.subtitle, trailing = { TextAction("Add", { planner.connectDeviceCalendar(c) }, enabled = !chrome.isSyncing) })
         }
         if (chrome.deviceCalendarsScanned && chrome.deviceCalendars.all { it.id in connected }) {
-            Text("All phone calendars added.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
+            Text(if (chrome.deviceCalendars.isEmpty()) "No calendars found. Turn on calendar sync in your calendar app or use a link below." else "All phone calendars added.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
         }
     }
 
     Text("Subscribe by link", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
     TimelyField(url, { url = it }, ".ics or webcal link", placeholder = "https://…", keyboardType = KeyboardType.Uri)
-    SecondaryButton("Subscribe", { planner.connectCalendar(url.trim()); url = "" }, Modifier.fillMaxWidth(), enabled = url.isNotBlank())
+    SecondaryButton("Subscribe", { planner.connectCalendar(url.trim()); url = "" }, Modifier.fillMaxWidth(), enabled = url.isNotBlank() && !chrome.isSyncing)
 }
 
 @Composable
@@ -310,71 +324,29 @@ private fun SettingsPage(planner: PlannerViewModel) {
     }
 }
 
-/** Download, import or remove Gemma 3 1B, and switch the AI features on or off. */
+/** Local AI works out of the box. Imported bundles remain optional. */
 @Composable
 private fun OnDeviceAiSection(planner: PlannerViewModel) {
     val state by planner.aiState.collectAsState()
     val enabled by planner.aiEnabled.collectAsState()
     val scope = rememberCoroutineScope()
-    var token by remember { mutableStateOf(planner.ai.token) }
-    var url by remember { mutableStateOf(planner.ai.modelUrl) }
-    var advanced by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             planner.toast(if (planner.ai.import(uri)) "Model imported" else "That file isn't a Gemma .task model")
         }
     }
 
-    Text("On-device AI", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
-    Text(
-        "Gemma 3 1B runs on this phone for Smart add, Plan my day and the travel brief. What you type never leaves the device, and every suggestion is checked against your calendar before it's used.",
-        style = TimelyType.Caption, color = TimelyColors.TextMuted
-    )
-    Spacer(Modifier.height(Space.s))
-    val status = when (val st = state) {
-        ModelManager.State.NotDownloaded -> "Not downloaded · about 530 MB"
-        is ModelManager.State.Downloading ->
-            if (st.total > 0) "Downloading ${(st.fraction * 100).toInt()}% of ${st.total / 1_000_000} MB · Wi-Fi only" else "Waiting for Wi-Fi…"
-        is ModelManager.State.Importing -> "Importing ${st.bytes / 1_000_000} MB…"
-        is ModelManager.State.Ready -> "Ready · ${st.sizeBytes / 1_000_000} MB on device"
-        is ModelManager.State.Failed -> st.message
-    }
-    Text(
-        status, style = TimelyType.Label,
-        color = if (state is ModelManager.State.Failed) TimelyColors.Accent else TimelyColors.TextSecondary
-    )
-    (state as? ModelManager.State.Downloading)?.takeIf { it.total > 0 }?.let {
-        Spacer(Modifier.height(Space.s))
-        LinearProgressIndicator(
-            progress = { it.fraction },
-            modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-            color = TimelyColors.Accent, trackColor = TimelyColors.Raised, drawStopIndicator = {}
-        )
-    }
-    Spacer(Modifier.height(Space.s))
-    when (state) {
+    ToggleRow("On-device AI", enabled, planner.ai::setEnabled,
+        supporting = "MiniLM is built in. It recognizes appointments and helps schedule tasks offline.")
+    when (val st = state) {
         is ModelManager.State.Ready -> {
-            ToggleRow("Use on-device AI", enabled, planner.ai::setEnabled)
-            TextAction("Delete model", { planner.ai.delete(); planner.toast("Model deleted") })
+            Text("Custom Gemma model · ${st.sizeBytes / 1_000_000} MB", style = TimelyType.Label, color = TimelyColors.TextSecondary)
+            TextAction("Remove and use MiniLM", planner.ai::delete)
         }
-        is ModelManager.State.Downloading -> TextAction("Cancel download", { planner.ai.cancelDownload() })
-        is ModelManager.State.Importing -> Unit
+        is ModelManager.State.Importing -> Text("Importing…", style = TimelyType.Label, color = TimelyColors.TextSecondary)
         else -> {
-            TimelyField(token, { token = it; planner.ai.token = it }, "Hugging Face token", placeholder = "hf_…", secret = true)
-            Text(
-                "Gemma is free but gated: sign in at huggingface.co, accept the Gemma licence on litert-community/Gemma3-1B-IT, then create a read token.",
-                style = TimelyType.Caption, color = TimelyColors.TextMuted
-            )
-            Spacer(Modifier.height(Space.s))
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
-                PrimaryButton("Download", { planner.ai.download() }, Modifier.weight(1f))
-                SecondaryButton("Import file", { picker.launch(arrayOf("*/*")) }, Modifier.weight(1f))
-            }
-            TextAction(if (advanced) "Hide address" else "Model address", { advanced = !advanced })
-            if (advanced) {
-                TimelyField(url, { url = it; planner.ai.modelUrl = it }, "Model download address", keyboardType = KeyboardType.Uri)
-                TextAction("Reset", { url = ModelManager.DEFAULT_URL; planner.ai.modelUrl = ModelManager.DEFAULT_URL })
-            }
+            if (st is ModelManager.State.Failed) Text(st.message, color = TimelyColors.Accent)
+            TextAction("Import optional Gemma .task", { picker.launch(arrayOf("*/*")) })
         }
     }
 }

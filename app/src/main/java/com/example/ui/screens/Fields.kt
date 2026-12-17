@@ -36,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,11 +52,11 @@ import com.example.ui.theme.Radii
 import com.example.ui.theme.Space
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
-import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
+import kotlinx.coroutines.delay
 
 /** Labelled text field, 52dp, Field radius, hairline border. */
 @Composable
@@ -67,10 +69,12 @@ fun TimelyField(
     singleLine: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
     leading: (@Composable () -> Unit)? = null,
-    secret: Boolean = false
+    requestFocus: Boolean = false
 ) {
+    val requester = remember { FocusRequester() }
+    if (requestFocus) LaunchedEffect(Unit) { requester.requestFocus() }
     Column(modifier.fillMaxWidth().padding(vertical = Space.xs)) {
-        Text(label, style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(bottom = Space.xs))
+        if (label.isNotEmpty()) Text(label, style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(bottom = Space.xs))
         Row(
             Modifier
                 .fillMaxWidth()
@@ -89,11 +93,8 @@ fun TimelyField(
                     singleLine = singleLine,
                     textStyle = TimelyType.Body.copy(color = TimelyColors.TextPrimary),
                     cursorBrush = SolidColor(TimelyColors.Accent),
-                    keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
-                    else KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = keyboardType),
-                    visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation()
-                    else androidx.compose.ui.text.input.VisualTransformation.None,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = keyboardType),
+                    modifier = Modifier.fillMaxWidth().focusRequester(requester)
                 )
             }
         }
@@ -175,26 +176,34 @@ fun PlaceSearchField(
     label: String,
     initial: String,
     saved: List<PickedPlace>,
+    requestFocus: Boolean = false,
     onPick: (PickedPlace) -> Unit,
     onClear: () -> Unit
 ) {
     var query by remember { mutableStateOf(initial) }
     var results by remember { mutableStateOf<List<PickedPlace>>(emptyList()) }
     var editing by remember { mutableStateOf(false) }
+    var searchHint by remember { mutableStateOf("") }
     LaunchedEffect(query, editing) {
-        if (!editing || query.trim().length < 3) { results = emptyList(); return@LaunchedEffect }
+        searchHint = ""
+        results = emptyList()
+        if (!editing || query.trim().length < 2 || saved.any { it.name.equals(query.trim(), true) }) { results = emptyList(); return@LaunchedEffect }
         delay(400)
-        results = runCatching { OpenStreetMapGeocodingService.search(query) }.getOrDefault(emptyList()).map {
+        val found = OpenStreetMapGeocodingService.search(query)
+        if (found.matches.isEmpty()) searchHint = if (found.unavailable) "Search unavailable. Check your connection." else "Try adding a town or postcode."
+        results = found.matches.map {
             PickedPlace(it.formattedAddress.substringBefore(',').ifBlank { query }, it.formattedAddress, LatLng(it.latitude, it.longitude))
         }
     }
     TimelyField(
-        query, { query = it; editing = true; if (it.isBlank()) onClear() }, label,
-        placeholder = "Search address or place",
+        query, { query = it; editing = true; onClear() }, label,
+        placeholder = "Search address or place", requestFocus = requestFocus,
         leading = { Icon(Icons.Rounded.Search, null, tint = TimelyColors.TextMuted, modifier = Modifier.size(20.dp)) }
     )
-    val options = if (editing && query.isNotBlank()) results else if (editing || initial.isBlank()) saved else emptyList()
-    options.take(6).forEach { p ->
+    val local = saved.filter { it.name.contains(query.trim(), true) || it.address.contains(query.trim(), true) }
+    val options = if (editing) local + results else if (initial.isBlank()) saved else emptyList()
+    if (options.isEmpty() && searchHint.isNotBlank()) Text(searchHint, style = TimelyType.Caption, color = TimelyColors.TextMuted)
+    options.take(8).forEach { p ->
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Field)).clickable {
                 query = p.name; editing = false; results = emptyList(); onPick(p)

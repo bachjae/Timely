@@ -6,17 +6,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -28,11 +26,13 @@ import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.LocalPermissions
 import com.example.data.local.ReminderEntity
@@ -52,7 +51,6 @@ import com.example.domain.time.Dates
 import com.example.domain.travel.TravelMode
 import com.example.ui.components.IconAction
 import com.example.ui.components.PrimaryButton
-import com.example.ui.components.SecondaryButton
 import com.example.ui.components.SegmentedControl
 import com.example.ui.components.Stepper
 import com.example.ui.components.TimelyChip
@@ -63,6 +61,7 @@ import com.example.ui.theme.Space
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.PlannerViewModel
+import com.example.ui.viewmodel.ReminderShortcut
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -78,7 +77,9 @@ private fun Divider() = HorizontalDivider(Modifier.padding(vertical = Space.s), 
 // ---------------------------------------------------------------- Reminder editor
 
 @Composable
-fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
+fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, shortcut: ReminderShortcut? = null) {
+    val repeatRequest = remember { BringIntoViewRequester() }
+    var shortcutHandled by rememberSaveable { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
     val context = LocalContext.current
     val permissions = LocalPermissions.current
@@ -87,7 +88,7 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
     var title by remember { mutableStateOf(original.title) }
     var notes by remember { mutableStateOf(original.notes) }
     val initialDue = original.dueAtMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime() }
-    var hasDate by remember { mutableStateOf(initialDue != null) }
+    var hasDate by remember { mutableStateOf(initialDue != null || shortcut == ReminderShortcut.REPEAT) }
     var date by remember { mutableStateOf(initialDue?.toLocalDate() ?: LocalDate.now()) }
     var allDay by remember { mutableStateOf(original.isAllDay) }
     var time by remember {
@@ -111,6 +112,17 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
         if (uri != null) {
             runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             imageUri = uri.toString()
+        }
+    }
+
+    LaunchedEffect(shortcut) {
+        if (!shortcutHandled) {
+            shortcutHandled = true
+            when (shortcut) {
+                ReminderShortcut.TIME -> pickTime = true
+                ReminderShortcut.IMAGE -> imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                else -> Unit
+            }
         }
     }
 
@@ -164,7 +176,11 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
             ToggleRow("All day", allDay, { allDay = it })
             if (!allDay) PickerRow("Time", Dates.formatTime(time), { pickTime = true })
             Text("Repeat", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.s, bottom = Space.xs))
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+            if (shortcut == ReminderShortcut.REPEAT) LaunchedEffect(Unit) { repeatRequest.bringIntoView() }
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier.bringIntoViewRequester(repeatRequest),
+                horizontalArrangement = Arrangement.spacedBy(Space.xs)
+            ) {
                 listOf(Repeat.NONE to "Never", Repeat.DAILY to "Daily", Repeat.WEEKLY to "Weekly", Repeat.MONTHLY to "Monthly", Repeat.YEARLY to "Yearly").forEach { (rule, label) ->
                     TimelyChip(label, selected = repeat == rule, onClick = {
                         repeat = rule
@@ -191,6 +207,7 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
         PlaceSearchField(
             "Remind me at a place", placeName,
             places.map { PickedPlace(it.name, it.address, LatLng(it.latitude, it.longitude)) },
+            requestFocus = shortcut == ReminderShortcut.PLACE,
             onPick = {
                 placeName = it.name; placeAddress = it.address; placePoint = it.point
                 if (trigger == ReminderEntity.TRIGGER_NONE) trigger = ReminderEntity.TRIGGER_ARRIVE
@@ -224,7 +241,7 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TimelyField(newItem, { newItem = it }, "", Modifier.weight(1f), placeholder = "Add item")
+            TimelyField(newItem, { newItem = it }, "", Modifier.weight(1f), placeholder = "Add item", requestFocus = shortcut == ReminderShortcut.CHECKLIST)
             IconAction(Icons.Rounded.Add, "Add item", { if (newItem.isNotBlank()) { checklist.add(newItem.trim()); newItem = "" } })
         }
 
@@ -240,7 +257,12 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
     }
 
     if (pickDate) DatePickerSheet(date, { pickDate = false }) { date = it }
-    if (pickTime) TimePickerSheet(time, { pickTime = false }) { time = it }
+    if (pickTime) TimePickerSheet(time, { pickTime = false }) {
+        if (!hasDate && it.isBefore(LocalTime.now())) date = LocalDate.now().plusDays(1)
+        time = it
+        allDay = false
+        hasDate = true
+    }
 }
 
 @Composable

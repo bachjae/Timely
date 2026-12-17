@@ -57,7 +57,7 @@ object TravelAdvisor {
 
     fun describe(fact: Fact): String = when (fact) {
         is Fact.Leave -> "Leave at ${Dates.formatTime(fact.leaveMinutes)} for ${fact.title} (${fact.travelMinutes} min ${modeWord(fact.mode)}${if (fact.live) ", live" else ""})."
-        is Fact.Tight -> "${fact.previous} to ${fact.next} is ${fact.shortByMinutes} min short; leave early or move ${fact.next}."
+        is Fact.Tight -> "${fact.previous} to ${fact.next} is ${fact.shortByMinutes} min short. Leave early or move ${fact.next}."
         is Fact.Late -> "You're ${fact.minutesLate} min past the time to leave for ${fact.title}."
     }
 

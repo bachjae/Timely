@@ -12,22 +12,28 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Event
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -47,6 +53,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,12 +68,9 @@ import com.example.domain.time.Dates
 import com.example.domain.travel.TravelMode
 import com.example.domain.travel.TravelTargets
 import com.example.ui.components.Avatar
-import com.example.ui.components.LocalBackdrop
-import com.example.ui.components.backdropSource
-import com.example.ui.components.rememberBackdrop
-import androidx.compose.runtime.CompositionLocalProvider
-import com.example.ui.components.EmptyState
+import com.example.ui.components.ClockPhoto
 import com.example.ui.components.GlassLevel
+import com.example.ui.components.IconAction
 import com.example.ui.components.SegmentedControl
 import com.example.ui.components.TextAction
 import com.example.ui.components.glass
@@ -73,6 +81,7 @@ import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.FocusViewModel
 import com.example.ui.viewmodel.NavigateRequest
 import com.example.ui.viewmodel.PlannerViewModel
+import com.example.ui.viewmodel.ProfilePage
 import com.example.ui.viewmodel.Tab
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -98,34 +107,36 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
     val backlog = remember(tasks) { tasks.filter { it.isBacklog && !it.isCompleted } }
     val openReminders = reminders.count { !it.isCompleted }
 
-    // The composer floats over this screen's own content, so it samples a backdrop of just that
-    // content; sampling the app-wide one would include the composer itself.
-    val backdrop = rememberBackdrop()
-    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
         Column(
-            Modifier
-                .fillMaxSize()
-                .backdropSource(backdrop)
-                .verticalScroll(rememberScrollState())
-                .statusBarsPadding()
-                .padding(horizontal = Space.Gutter)
-                .padding(bottom = 220.dp)
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = Space.Gutter).padding(bottom = Space.l)
         ) {
             Row(Modifier.fillMaxWidth().padding(top = Space.l), verticalAlignment = Alignment.CenterVertically) {
+                val name = settings?.displayName.orEmpty().trim()
+                Avatar(name) { planner.openProfile(true) }
+                Spacer(Modifier.width(Space.s))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())).uppercase(),
+                        LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())),
                         style = TimelyType.Caption, color = TimelyColors.TextMuted
                     )
-                    Text("Today", style = TimelyType.Display, color = TimelyColors.TextPrimary)
+                    val greeting = when (Dates.toLocalDateTime(now).hour) {
+                        in 5..11 -> "Good morning"
+                        in 12..17 -> "Good afternoon"
+                        else -> "Good evening"
+                    }
+                    Text(if (name.isBlank()) greeting else "$greeting, ${name.substringBefore(' ')}",
+                        style = TimelyType.TitleM, color = TimelyColors.TextPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Avatar(settings?.displayName?.ifBlank { "Me" } ?: "Me") { planner.openProfile(true) }
+                IconAction(Icons.Outlined.Alarm, "Alarms", { planner.showAlarms(true) },
+                    Modifier.background(TimelyColors.Solid, CircleShape), size = 22.dp)
             }
-
+            Spacer(Modifier.height(Space.l))
             NextUp(planner, todays, departures, now)
-            TravelBriefCard(planner)
-
-            Spacer(Modifier.height(Space.xl))
+            WeekStrip(planner, tasks)
+            Spacer(Modifier.height(Space.m))
             SegmentedControl(
                 TodaySegment.entries, segment,
                 label = { if (it == TodaySegment.REMINDERS && openReminders > 0) "${it.label} $openReminders" else it.label },
@@ -134,45 +145,98 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             )
 
             when (segment) {
-                TodaySegment.TIMELINE -> Timeline(planner, focus, todays, backlog, departures, now)
+                TodaySegment.TIMELINE -> {
+                    TravelBriefCard(planner)
+                    Timeline(planner, focus, todays, backlog, departures, now)
+                }
                 TodaySegment.REMINDERS -> ReminderGroups(planner, reminders, now)
             }
         }
 
-        CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            QuickAddComposer(
-                planner,
-                Modifier.align(Alignment.BottomCenter).imePadding().padding(horizontal = Space.l).padding(bottom = 108.dp)
+        QuickAddComposer(planner, Modifier.padding(horizontal = Space.l, vertical = Space.xs))
+    }
+}
+
+@Composable
+private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, departures: Map<String, DepartureEstimateEntity>, now: Long) {
+    val minute = Dates.nowMinutesOfDay()
+    val next = todays.firstOrNull { !it.isCompleted && it.startTimeMinutes + it.durationMinutes > minute }
+    val dep = next?.let { departures[TravelTargets.taskKey(it.id)] }
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Card))
+            .background(TimelyColors.Solid)
+            .clickable(role = Role.Button) {
+                if (next == null) planner.newTask(Dates.today()) else planner.editTask(next)
+            }
+    ) {
+        ClockPhoto(Modifier.matchParentSize(), wide = true)
+        Column(Modifier.fillMaxWidth().heightIn(min = 168.dp).padding(Space.xl),
+            verticalArrangement = Arrangement.SpaceBetween) {
+            Text(
+                when {
+                    next == null -> "Today"
+                    next.startTimeMinutes <= minute -> "In progress"
+                    else -> "Up next"
+                }, style = TimelyType.Label, color = TimelyColors.TextSecondary
             )
+            Spacer(Modifier.height(Space.s))
+            Text(next?.title ?: if (todays.isEmpty()) "A clear day" else "All done",
+                Modifier.fillMaxWidth(.51f), style = TimelyType.TitleL.copy(fontWeight = FontWeight.Medium),
+                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (next != null) {
+                Text(
+                    "${Dates.formatTime(next.startTimeMinutes)} – ${Dates.formatTime(next.startTimeMinutes + next.durationMinutes)}",
+                    Modifier.fillMaxWidth(.55f), style = TimelyType.Label, color = Color.White
+                )
+                if (next.location.isNotBlank()) {
+                    Text(next.location, Modifier.fillMaxWidth(.54f), style = TimelyType.Caption,
+                        color = TimelyColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (dep != null) {
+                    Spacer(Modifier.height(Space.m))
+                    LeaveChip(dep, now, large = true) { planner.requestNavigate(dep.toNavigate()) }
+                }
+            } else {
+                Spacer(Modifier.height(Space.l))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Add, null, Modifier.background(Color.White, CircleShape).padding(7.dp).size(18.dp),
+                        tint = TimelyColors.Inverse)
+                    Spacer(Modifier.width(Space.s))
+                    Text("Add block", style = TimelyType.Label, color = Color.White)
+                }
+            }
         }
     }
 }
 
-/** The next timed thing today, with its leave chip — the screen's single most useful line. */
 @Composable
-private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, departures: Map<String, DepartureEstimateEntity>, now: Long) {
-    val minute = Dates.nowMinutesOfDay()
-    val next = todays.firstOrNull { !it.isCompleted && it.startTimeMinutes + it.durationMinutes > minute } ?: return
-    val dep = departures[TravelTargets.taskKey(next.id)]
-    Spacer(Modifier.height(Space.xl))
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .glass(RoundedCornerShape(Radii.Card), GlassLevel.One)
-            .clickable { planner.editTask(next) }
-            .padding(Space.l)
-    ) {
-        Text(if (next.startTimeMinutes <= minute) "NOW" else "NEXT", style = TimelyType.Caption, color = TimelyColors.TextMuted)
-        Spacer(Modifier.height(Space.xs))
-        Text(next.title, style = TimelyType.TitleM, color = TimelyColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(
-            "${Dates.formatTime(next.startTimeMinutes)} – ${Dates.formatTime(next.startTimeMinutes + next.durationMinutes)}" +
-                if (next.location.isNotBlank()) " · ${next.location}" else "",
-            style = TimelyType.Label, color = TimelyColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        if (dep != null) {
-            Spacer(Modifier.height(Space.m))
-            LeaveChip(dep, now, large = true) { planner.requestNavigate(dep.toNavigate()) }
+private fun WeekStrip(planner: PlannerViewModel, tasks: List<TaskBlockEntity>) {
+    val today = LocalDate.now()
+    val start = today.with(java.time.DayOfWeek.MONDAY)
+    val busy = remember(tasks) { tasks.filterNot { it.isBacklog }.mapTo(hashSetOf()) { it.dateString } }
+    Row(Modifier.padding(top = Space.l).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+        repeat(7) { index ->
+            val day = start.plusDays(index.toLong())
+            val selected = day == today
+            val foreground = if (selected) TimelyColors.Inverse else TimelyColors.TextPrimary
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                    .background(if (selected) TimelyColors.TextPrimary else Color.Transparent)
+                    .clickable(role = Role.Button) {
+                        planner.selectDate(Dates.format(day))
+                        planner.setTab(Tab.CALENDAR)
+                    }
+                    .semantics { contentDescription = day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")) }
+                    .padding(vertical = Space.s),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(day.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, Locale.getDefault()),
+                    style = TimelyType.Caption, color = if (selected) foreground else TimelyColors.TextMuted)
+                Spacer(Modifier.height(Space.xs))
+                Text(day.dayOfMonth.toString(), style = TimelyType.BodyStrong, color = foreground)
+                Spacer(Modifier.height(Space.xs))
+                Box(Modifier.size(4.dp).background(if (Dates.format(day) in busy) foreground else Color.Transparent, CircleShape))
+            }
         }
     }
 }
@@ -183,12 +247,14 @@ private fun TravelBriefCard(planner: PlannerViewModel) {
     val brief by planner.travelBrief.collectAsState()
     val b = brief ?: return
     val warn = b.facts.any { it !is TravelAdvisor.Fact.Leave }
+    var expanded by remember(b.text) { mutableStateOf(false) }
     Spacer(Modifier.height(Space.m))
     Row(
         Modifier
             .fillMaxWidth()
             .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
-            .padding(Space.l),
+            .clickable { expanded = !expanded }
+            .padding(Space.m),
         verticalAlignment = Alignment.Top
     ) {
         Icon(
@@ -199,12 +265,17 @@ private fun TravelBriefCard(planner: PlannerViewModel) {
         Spacer(Modifier.width(Space.m))
         Column(Modifier.weight(1f)) {
             Text(
-                if (b.byAi) "TRAVEL BRIEF · ON-DEVICE AI" else "TRAVEL BRIEF",
+                if (b.byAi) "Travel brief · on device" else "Travel brief",
                 style = TimelyType.Caption, color = TimelyColors.TextMuted
             )
             Spacer(Modifier.height(Space.xs))
-            Text(b.text, style = TimelyType.Body, color = TimelyColors.TextPrimary)
+            val tight = b.facts.filterIsInstance<TravelAdvisor.Fact.Tight>().firstOrNull()
+            val preview = tight?.let { "You need ${it.shortByMinutes} more min to get to ${it.next}." }
+            Text(if (!expanded && preview != null) preview else b.text, style = TimelyType.Label, color = TimelyColors.TextPrimary,
+                maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
         }
+        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            if (expanded) "Collapse travel brief" else "Read travel brief", tint = TimelyColors.TextMuted)
     }
 }
 
@@ -215,11 +286,11 @@ fun DepartureEstimateEntity.toNavigate() = NavigateRequest(
 
 fun modeIcon(mode: String) = when (TravelMode.from(mode)) {
     TravelMode.WALKING -> Icons.AutoMirrored.Rounded.DirectionsWalk
-    TravelMode.CYCLING -> Icons.Rounded.DirectionsBike
+    TravelMode.CYCLING -> Icons.AutoMirrored.Rounded.DirectionsBike
     else -> Icons.Rounded.DirectionsCar
 }
 
-/** "Leave in 12 min" / "Leave now" / "Late by 4 min". Blue once it's time to act. */
+/** "Leave in 12 min" / "Leave now" / "Late by 4 min". Invert the chip when it is time to act. */
 @Composable
 fun LeaveChip(dep: DepartureEstimateEntity, nowMillis: Long, large: Boolean = false, onNavigate: () -> Unit) {
     val minutes = Math.floorDiv(dep.departureMillis - nowMillis, 60_000L).toInt()
@@ -266,29 +337,36 @@ private fun Timeline(
 ) {
     val settings by planner.settings.collectAsState()
     val minute = Dates.nowMinutesOfDay()
-    Row(Modifier.fillMaxWidth().padding(top = Space.l), verticalAlignment = Alignment.CenterVertically) {
-        Text("Schedule", style = TimelyType.TitleM, color = TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
-        val chrome by planner.chrome.collectAsState()
-        TextAction(if (chrome.aiBusy) "Planning…" else "Auto-plan", { if (!chrome.aiBusy) planner.previewAutoSchedule() })
-        TextAction("Add", { planner.newTask() })
-    }
-    if (todays.isEmpty()) {
-        EmptyState(
-            Icons.Rounded.Event, "A clear day",
-            "Add a block, or let Auto-plan fit your backlog between ${Dates.formatTime(settings?.dayStartMinutes ?: 480)} and ${Dates.formatTime(settings?.dayEndMinutes ?: 1290)}.",
-            action = "Add block", onAction = { planner.newTask() }
-        )
+    if (todays.isEmpty() && backlog.isEmpty()) {
+        Spacer(Modifier.height(Space.l))
+        Shortcut(Icons.Outlined.CalendarMonth, "Import events", "Phone calendar or iCal link") {
+            planner.openProfile(true)
+            planner.openProfilePage(ProfilePage.SYNC)
+        }
+        Shortcut(Icons.Outlined.Timer, "Start a focus session", "Set a timer or limit apps") {
+            planner.setTab(Tab.FOCUS)
+        }
     } else {
+        Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+            Text("Schedule", style = TimelyType.TitleM, color = TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
+            val chrome by planner.chrome.collectAsState()
+            TextAction(if (chrome.aiBusy) "Planning…" else "Auto-plan", { planner.previewAutoSchedule() }, enabled = !chrome.aiBusy)
+            IconAction(Icons.Rounded.Add, "Add block", { planner.newTask(Dates.today()) }, tint = TimelyColors.Accent)
+        }
+    }
+    if (todays.isNotEmpty()) {
         var cursor = settings?.dayStartMinutes ?: todays.first().startTimeMinutes
         var nowDrawn = false
         Column(Modifier.padding(top = Space.s)) {
             for (task in todays) {
-                val gap = task.startTimeMinutes - cursor
                 if (!nowDrawn && minute < task.startTimeMinutes) {
                     if (minute >= cursor) NowLine(minute)
                     nowDrawn = true
                 }
-                if (gap >= 30) FreeGap(cursor, gap) { planner.newTask(startMinutes = cursor.coerceAtLeast(minute)) }
+                val freeStart = maxOf(cursor, minute)
+                if (task.startTimeMinutes - freeStart >= 30) {
+                    FreeGap(freeStart, task.startTimeMinutes - freeStart) { planner.newTask(Dates.today(), freeStart) }
+                }
                 TimelineBlock(planner, focus, task, departures[TravelTargets.taskKey(task.id)], now, minute)
                 cursor = maxOf(cursor, task.startTimeMinutes + task.durationMinutes)
             }
@@ -313,6 +391,23 @@ private fun Timeline(
             }
             Icon(Icons.Rounded.AutoAwesome, null, tint = TimelyColors.TextSecondary)
         }
+    }
+}
+
+@Composable
+private fun Shortcut(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Field))
+            .clickable(role = Role.Button, onClick = onClick).padding(vertical = Space.m),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.background(TimelyColors.Solid, CircleShape).padding(11.dp).size(22.dp),
+            tint = TimelyColors.TextPrimary)
+        Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
+            Text(title, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
+            Text(detail, style = TimelyType.Caption, color = TimelyColors.TextMuted)
+        }
+        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = TimelyColors.TextSecondary)
     }
 }
 

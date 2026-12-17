@@ -9,7 +9,8 @@ import java.time.LocalDateTime
  * The three AI features. In each, the model only proposes; the engine checks the proposal and
  * falls back to its own deterministic answer when the model is off, slow, or wrong.
  */
-class AiAssistant(private val generator: TextGenerator) {
+class AiAssistant(private val generator: TextGenerator, private val offline: OfflinePlanner?) {
+    constructor(generator: TextGenerator) : this(generator, null)
 
     /** Smart add: a checked reading of a quick-add line, or null to use [QuickAddParser] alone. */
     suspend fun smartAdd(input: String, now: LocalDateTime = LocalDateTime.now()): SmartAddProposal? {
@@ -40,7 +41,9 @@ class AiAssistant(private val generator: TextGenerator) {
     ): DayPlan? {
         if (flexible.isEmpty()) return null
         val prompt = AiPrompts.planDay(date, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes)
-        val slots = generator.generate(prompt)?.let(AiParsers::parsePlan) ?: return null
+        val slots = generator.generate(prompt)?.let(AiParsers::parsePlan)
+            ?: offline?.suggest(fixed, flexible, maxOf(dayStartMinutes, earliestMinutes), dayEndMinutes)
+            ?: return null
         val outcome = PlanVerifier.verify(slots, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes)
         if (outcome.accepted.isEmpty()) return null
 
@@ -53,7 +56,7 @@ class AiAssistant(private val generator: TextGenerator) {
             backlogTasks = outcome.leftover,
             habits = habits,
             allowSplitting = true,
-            dayStartMinutes = dayStartMinutes,
+            dayStartMinutes = maxOf(dayStartMinutes, earliestMinutes),
             dayEndMinutes = dayEndMinutes
         ).map { t -> originalPin[t.id]?.let { t.copy(isPinned = it) } ?: t }
         return DayPlan(result, outcome.accepted.size, outcome.rejected)
