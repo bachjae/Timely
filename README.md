@@ -1,34 +1,39 @@
 # Timely
 
-**A daily planner that plans the day for you.** Timely is an Android app that takes your to-do list and turns it into a realistic timeline: hard tasks go where your focus is sharpest, travel time is blocked out before anything with a location, and nothing overlaps. Timmy, a hamster who reacts to how your day is really going, keeps you on track.
+**Reminders, calendar and maps in one app — and it tells you when to leave.** Timely is a dark, greyscale, liquid-glass Android app. Type a reminder the way you'd say it, see your day on a timeline, and get turn-by-turn directions that show which lane to be in.
 
 ## Install
 
-Grab the latest APK from [Releases](../../releases) on an Android 7.0+ phone and open it. Builds are demo pre-releases for now.
+Grab the latest APK from [Releases](../../releases) on an Android 8.0+ phone and open it. Builds are demo pre-releases for now.
 
 ## What it does
 
-- **Auto-schedule:** tap once and Timely slots your backlog into the open gaps of the day. Deep work lands in the morning peak, lighter tasks in the afternoon, with a buffer between blocks. Night shifts that run past midnight work too.
-- **Travel time:** give a block a place and Timely works out how long it takes to get there (OpenStreetMap geocoding), blocks out the commute and tells you when to leave.
-- **Calendar sync:** pull in your phone's calendars or any `.ics` feed (Google Calendar, school, work). Events update on their own in the background; anything you already finished is never erased.
-- **Morning kickoff and evening wrap-up:** start the day with a plan and end it with a review.
-- **Focus mode:** a Pomodoro timer with built-in focus sounds, generated on the device.
-- **Habits and analytics:** track habits and see where your time really went. Export everything to CSV.
-- **Timmy:** your hamster reacts to your schedule. He gets hungry when you slack, pouts when something is overdue, panics when blocks overlap and is happy when you are in flow. Finish blocks to earn accessories for his wardrobe.
-- **Reminders:** notifications before each block and before it is time to leave.
+- **Quick add, Samsung Reminder style:** type “Call mum tomorrow 6pm” or “Pay rent on the 1st every month”. The date is read as you type. Tap Time, Place, Repeat, Image or Checklist for the rest.
+- **Place reminders:** remind me when I arrive at, or leave, a place.
+- **Leave on time:** for anything with a place, Timely measures the trip from where you are (live GPS + Valhalla routing), adds your buffer and a rush-hour margin, and alerts you “Leave in 15 min” and “Leave now”, each with a Navigate button. It re-checks every 15 minutes, then every 5 as departure nears.
+- **Navigation with lane guidance:** MapLibre maps, Ferrostar turn-by-turn, and a lane bar that highlights which lanes to use before each turn.
+- **Calendar:** month, week and day views. Pulls in your phone's calendars or any `.ics` feed.
+- **Auto-plan:** fits your backlog into today's free gaps, with a preview before anything moves.
+- **Focus:** a Pomodoro timer with on-device focus sounds, linked to the block you're working on.
+- **Habits, insights, CSV export, morning kickoff and evening wrap-up.**
 
 ## Built with
 
-Kotlin, Jetpack Compose, Room, WorkManager and Firebase. Screenshot tests run with Roborazzi.
+Kotlin, Jetpack Compose, Room and WorkManager.
+
+- Maps: [MapLibre Native](https://github.com/maplibre/maplibre-native) with [OpenFreeMap](https://openfreemap.org) tiles (© OpenStreetMap contributors)
+- Routing and lanes: [Ferrostar](https://github.com/stadiamaps/ferrostar) on [Valhalla](https://github.com/valhalla/valhalla) (public server `valhalla1.openstreetmap.de` by default; change it in Settings)
+- Liquid glass: [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass) by Kyant0
+- Type: [Geist and Geist Mono](https://github.com/vercel/geist-font)
+- Design spec: [`docs/design/DESIGN_SPEC.md`](docs/design/DESIGN_SPEC.md)
 
 ## Build it yourself
 
 ```bash
 git clone https://github.com/bachjae/Timely.git
 cd Timely
-cp .env.example .env    # add a GOOGLE_MAPS_API_KEY if you have one
 ./gradlew assembleDebug
-./gradlew test
+./gradlew recordRoborazziDebug   # unit tests + screenshots in app/build/screenshots
 ```
 
-The APK lands in `app/build/outputs/apk/debug/`. Pushing a `v*` tag builds a release APK and publishes it through GitHub Actions.
+The APK lands in `app/build/outputs/apk/debug/`. Every push runs CI; pushing a `v*` tag publishes a release APK.
