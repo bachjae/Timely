@@ -174,6 +174,7 @@ class FocusScreenshot : ScreenshotTest() { @Test fun focus() = shoot("4_focus", 
 class OnboardingWelcomeScreenshot : ScreenshotTest() { @Test fun welcome() = shootOnboarding(0) }
 class OnboardingDayScreenshot : ScreenshotTest() { @Test fun day() = shootOnboarding(1) }
 class OnboardingPermissionsScreenshot : ScreenshotTest() { @Test fun permissions() = shootOnboarding(2) }
+class OnboardingAiScreenshot : ScreenshotTest() { @Test fun ai() = shootOnboarding(3) }
 
 /**
  * Stand-in for MapLibre (no GL in Robolectric), drawn in the app's dark map style: city blocks,

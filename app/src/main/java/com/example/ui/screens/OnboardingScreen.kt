@@ -1,153 +1,179 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.LocalPermissions
-import com.example.domain.time.Dates
-import com.example.ui.components.GlassCard
+import com.example.ui.components.IconAction
 import com.example.ui.components.PrimaryButton
-import com.example.ui.components.SecondaryButton
-import com.example.ui.components.Stepper
-import com.example.ui.components.TextAction
+import com.example.ui.components.glass
+import com.example.ui.screens.onboarding.AiSetup
+import com.example.ui.screens.onboarding.DaySetup
+import com.example.ui.screens.onboarding.PermissionSetup
+import com.example.ui.screens.onboarding.WelcomePreview
+import com.example.ui.theme.Radii
 import com.example.ui.theme.Space
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.PlannerViewModel
 
-/** Three steps: what Timely does, your day, permissions. */
+private const val StepCount = 4
+
 @Composable
 fun OnboardingScreen(planner: PlannerViewModel) {
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var dayStart by rememberSaveable { mutableIntStateOf(480) }
+    var dayEnd by rememberSaveable { mutableIntStateOf(1290) }
+    var buffer by rememberSaveable { mutableIntStateOf(10) }
+    var askedNotifications by rememberSaveable { mutableStateOf(false) }
+    var askedLocation by rememberSaveable { mutableStateOf(false) }
+    // Keep an unfinished secret out of saved instance state and preferences.
+    var token by remember(planner) { mutableStateOf(planner.ai.token) }
     val permissions = LocalPermissions.current
-    var step by remember { mutableIntStateOf(0) }
-    var dayStart by remember { mutableIntStateOf(480) }
-    var dayEnd by remember { mutableIntStateOf(1290) }
-    var buffer by remember { mutableIntStateOf(10) }
-    var askedNotifications by remember { mutableStateOf(false) }
-    var askedLocation by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val back = {
+        focus.clearFocus()
+        step = (step - 1).coerceAtLeast(0)
+    }
+    val finish = {
+        focus.clearFocus()
+        planner.finishOnboarding(dayStart, dayEnd, buffer)
+    }
+    BackHandler(enabled = step > 0, onBack = back)
 
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = Space.Gutter)
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(TimelyColors.Canvas).safeDrawingPadding().imePadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        Row(Modifier.padding(top = Space.l), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-            repeat(3) { i ->
-                Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(if (i <= step) TimelyColors.TextPrimary else TimelyColors.Raised))
-            }
-        }
-        AnimatedContent(step, Modifier.weight(1f), label = "onboarding") { s ->
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = Space.x5)) {
-                when (s) {
-                    0 -> {
-                        Text("Timely", style = TimelyType.Display, color = TimelyColors.TextPrimary)
-                        Spacer(Modifier.height(Space.s))
-                        Text("Reminders, calendar and maps in one place — and it tells you when to leave.", style = TimelyType.Body, color = TimelyColors.TextSecondary)
-                        Spacer(Modifier.height(Space.x3))
-                        Feature(Icons.Rounded.Notifications, "Add reminders like you'd say them", "“Pay rent on the 1st every month”")
-                        Feature(Icons.Rounded.Schedule, "Leave on time", "Live traffic-aware alerts 15 min before, and when it's time to go")
-                        Feature(Icons.Rounded.Map, "Turn-by-turn with lane guidance", "Know which lane to be in before the turn")
-                    }
-                    1 -> {
-                        Text("Your day", style = TimelyType.TitleL, color = TimelyColors.TextPrimary)
-                        Spacer(Modifier.height(Space.s))
-                        Text("Auto-plan fits work between these times.", style = TimelyType.Body, color = TimelyColors.TextSecondary)
-                        Spacer(Modifier.height(Space.xl))
-                        GlassCard(Modifier.fillMaxWidth()) {
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Starts", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-                                    Stepper(dayStart, { dayStart = it }, 0..(dayEnd - 60), 30, Dates::formatTime)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Ends", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-                                    Stepper(dayEnd, { dayEnd = it }, (dayStart + 60)..1439, 30, Dates::formatTime)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Arrive early by", style = TimelyType.Body, color = TimelyColors.TextSecondary)
-                                        Text("Added to every leave time", style = TimelyType.Caption, color = TimelyColors.TextMuted)
-                                    }
-                                    Stepper(buffer, { buffer = it }, 0..60, 5) { "$it min" }
-                                }
-                            }
+        val width = minOf(maxWidth, 480.dp)
+        val height = maxHeight
+        val gutter = if (width < 360.dp) Space.m else Space.Gutter
+        val compactHeight = height < 660.dp
+        Column(Modifier.widthIn(max = 480.dp).fillMaxSize()) {
+            StepProgress(step, Modifier.padding(horizontal = gutter, vertical = if (compactHeight) Space.s else Space.xl))
+            AnimatedContent(
+                targetState = step,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val direction = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(320)) { direction * it / 5 } + fadeIn(tween(220, 60)))
+                        .togetherWith(slideOutHorizontally(tween(240)) { -direction * it / 5 } + fadeOut(tween(140)))
+                },
+                label = "Onboarding step"
+            ) { page ->
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                        .padding(if (page == 0) PaddingValues(0.dp) else PaddingValues(gutter, Space.l)),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    when (page) {
+                        0 -> {
+                            WelcomePreview(width < 396.dp, height)
+                            OnboardingTitle(
+                                "Welcome to Timely", "Plan your day. Know when to leave.",
+                                Modifier.padding(horizontal = gutter, vertical = Space.s),
+                                small = width < 360.dp
+                            )
                         }
-                    }
-                    else -> {
-                        Text("Stay on time", style = TimelyType.TitleL, color = TimelyColors.TextPrimary)
-                        Spacer(Modifier.height(Space.s))
-                        Text("Timely needs two things to warn you when to leave. You can change these later.", style = TimelyType.Body, color = TimelyColors.TextSecondary)
-                        Spacer(Modifier.height(Space.xl))
-                        GlassCard(Modifier.fillMaxWidth()) {
-                            Column {
-                                Text("Notifications", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-                                Text("For reminders and leave alerts.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
-                                TextAction(if (askedNotifications) "Asked" else "Allow", { permissions.notifications(); askedNotifications = true }, enabled = !askedNotifications)
-                            }
-                        }
-                        Spacer(Modifier.height(Space.m))
-                        GlassCard(Modifier.fillMaxWidth()) {
-                            Column {
-                                Text("Location", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-                                Text("Measures the drive from where you are. Never leaves your phone except to ask the route server.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
-                                TextAction(if (askedLocation) "Asked" else "Allow", { permissions.location(); askedLocation = true }, enabled = !askedLocation)
-                            }
-                        }
+                        1 -> DaySetup(dayStart, dayEnd, buffer, { dayStart = it }, { dayEnd = it }, { buffer = it })
+                        2 -> PermissionSetup(
+                            askedNotifications, askedLocation, compactHeight,
+                            onNotifications = { askedNotifications = true; permissions.notifications() },
+                            onLocation = { askedLocation = true; permissions.location() }
+                        )
+                        3 -> AiSetup(planner, token, { token = it }, onSkip = finish)
                     }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth().padding(vertical = Space.l), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            if (step > 0) SecondaryButton("Back", { step-- }, Modifier.weight(1f))
-            PrimaryButton(
-                if (step < 2) "Continue" else "Start using Timely",
-                { if (step < 2) step++ else planner.finishOnboarding(dayStart, dayEnd, buffer) },
-                Modifier.weight(if (step > 0) 2f else 1f)
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = if (compactHeight) Space.s else Space.l),
+                horizontalArrangement = Arrangement.spacedBy(Space.m),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (step > 0) {
+                    IconAction(
+                        Icons.AutoMirrored.Rounded.ArrowBack, "Back", back,
+                        Modifier.size(52.dp).glass(RoundedCornerShape(Radii.Button), shadow = false)
+                    )
+                }
+                val last = step == StepCount - 1
+                val label = if (last) "Start using Timely" else "Continue"
+                // PrimaryButton is single-line. Let the longer final label wrap at large text sizes.
+                if (last && width - gutter * 2 - 104.dp < 144.dp * LocalDensity.current.fontScale) {
+                    Text(
+                        label,
+                        Modifier.weight(1f).clip(RoundedCornerShape(Radii.Button))
+                            .background(TimelyColors.TextPrimary).clickable(role = Role.Button, onClick = finish)
+                            .padding(Space.m),
+                        style = TimelyType.BodyStrong, color = TimelyColors.Inverse, textAlign = TextAlign.Center
+                    )
+                } else {
+                    PrimaryButton(label, { if (last) finish() else step++ }, Modifier.weight(1f))
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun Feature(icon: ImageVector, title: String, body: String) {
-    Row(Modifier.padding(vertical = Space.m)) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(TimelyColors.Raised), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = TimelyColors.TextPrimary, modifier = Modifier.size(20.dp))
+private fun StepProgress(step: Int, modifier: Modifier) {
+    Row(
+        modifier.semantics { contentDescription = "Step ${step + 1} of $StepCount" },
+        horizontalArrangement = Arrangement.spacedBy(Space.s)
+    ) {
+        repeat(StepCount) { index ->
+            val color by animateColorAsState(
+                when {
+                    index == step -> TimelyColors.Accent
+                    index < step -> TimelyColors.TextPrimary
+                    else -> TimelyColors.Raised
+                },
+                tween(180), label = "Step color"
+            )
+            Spacer(Modifier.weight(1f).height(4.dp).background(color, CircleShape))
         }
-        Spacer(Modifier.width(Space.l))
-        Column {
-            Text(title, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-            Text(body, style = TimelyType.Label, color = TimelyColors.TextMuted)
-        }
+    }
+}
+
+@Composable
+internal fun OnboardingTitle(title: String, subtitle: String, modifier: Modifier = Modifier, small: Boolean = false) {
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            title, Modifier.semantics { heading() },
+            style = if (small || LocalDensity.current.fontScale > 1.3f) TimelyType.TitleL else TimelyType.Display,
+            color = TimelyColors.TextPrimary, textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(Space.s))
+        Text(subtitle, style = if (small) TimelyType.Label else TimelyType.Body, color = TimelyColors.TextSecondary, textAlign = TextAlign.Center)
     }
 }
