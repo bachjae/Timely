@@ -10,93 +10,138 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
 import com.example.R
 
 /**
- * Every local notification Timely posts goes through here. Nothing leaves the device: there is no
- * push service, no server and no account -- WorkManager wakes the app, the app reads its own Room
- * database, and posts directly to the system tray.
+ * Every local notification Timely posts goes through here. Nothing leaves the device: WorkManager
+ * and AlarmManager wake the app, the app reads its own database, and posts to the tray.
  */
 object AppNotifications {
 
-    const val CHANNEL_TIMMY = "timmy_checkins"
+    const val CHANNEL_REMINDERS = "reminders"
+    const val CHANNEL_TRAVEL = "travel"
     const val CHANNEL_SCHEDULE = "schedule_reminders"
 
-    private const val ID_TIMMY = 4201
-    private const val ID_REMINDER_BASE = 5000
+    const val EXTRA_ACTION = "timely_action"
+    const val ACTION_NAVIGATE = "navigate"
+    const val ACTION_OPEN_REMINDER = "open_reminder"
+    const val EXTRA_LAT = "lat"
+    const val EXTRA_LON = "lon"
+    const val EXTRA_NAME = "name"
+    const val EXTRA_MODE = "mode"
+    const val EXTRA_TARGET_KEY = "target_key"
+    const val EXTRA_START_NOW = "start_now"
+    const val EXTRA_REMINDER_ID = "reminder_id"
 
-    /** True when the OS will actually show what we post (API 33+ needs the runtime grant). */
+    private const val ID_SCHEDULE_BASE = 5000
+    private const val ID_REMINDER_BASE = 20000
+    private const val ID_TRAVEL_BASE = 40000
+
     fun canPost(context: Context): Boolean =
         Build.VERSION.SDK_INT < 33 ||
             ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun postTimmyNudge(context: Context, title: String, message: String) {
-        post(context, CHANNEL_TIMMY, ID_TIMMY, title, message, NotificationCompat.PRIORITY_DEFAULT)
+    fun reminderNotificationId(reminderId: Long) = ID_REMINDER_BASE + (reminderId % 20000).toInt()
+    fun travelNotificationId(targetKey: String) = ID_TRAVEL_BASE + (targetKey.hashCode() and 0x3FFF)
+
+    /** A schedule block about to start. */
+    fun postScheduleReminder(context: Context, taskId: Long, title: String, message: String) {
+        val id = ID_SCHEDULE_BASE + (taskId % 1000).toInt()
+        post(context, id, base(context, CHANNEL_SCHEDULE, title, message, openApp(context, id)))
+    }
+
+    /** A reminder that came due, with Complete and Snooze actions. */
+    fun postReminder(context: Context, reminderId: Long, title: String, message: String) {
+        val id = reminderNotificationId(reminderId)
+        val open = openApp(context, id) {
+            putExtra(EXTRA_ACTION, ACTION_OPEN_REMINDER)
+            putExtra(EXTRA_REMINDER_ID, reminderId)
+        }
+        val builder = base(context, CHANNEL_REMINDERS, title, message, open)
+            .addAction(0, "Complete", ReminderActionReceiver.pending(context, reminderId, ReminderActionReceiver.ACTION_COMPLETE))
+            .addAction(0, "Snooze 10 min", ReminderActionReceiver.pending(context, reminderId, ReminderActionReceiver.ACTION_SNOOZE))
+        post(context, id, builder)
     }
 
     /**
-     * Posts a reminder for one scheduled block. The id is derived from the task so a re-run of the
-     * worker updates the existing notification instead of stacking duplicates.
+     * "Leave in 15 min" / "Leave now". Navigate starts guidance; tapping the body opens the
+     * route preview. Re-posting for the same target replaces the earlier stage.
      */
-    fun postScheduleReminder(context: Context, taskId: Long, title: String, message: String) {
-        val id = ID_REMINDER_BASE + (taskId % 1000).toInt()
-        post(context, CHANNEL_SCHEDULE, id, title, message, NotificationCompat.PRIORITY_HIGH)
+    fun postLeaveAlert(
+        context: Context,
+        targetKey: String,
+        title: String,
+        body: String,
+        latitude: Double,
+        longitude: Double,
+        destinationName: String,
+        mode: String
+    ) {
+        val id = travelNotificationId(targetKey)
+        fun navIntent(startNow: Boolean, requestCode: Int) = openApp(context, requestCode) {
+            putExtra(EXTRA_ACTION, ACTION_NAVIGATE)
+            putExtra(EXTRA_LAT, latitude)
+            putExtra(EXTRA_LON, longitude)
+            putExtra(EXTRA_NAME, destinationName)
+            putExtra(EXTRA_MODE, mode)
+            putExtra(EXTRA_TARGET_KEY, targetKey)
+            putExtra(EXTRA_START_NOW, startNow)
+        }
+        val builder = base(context, CHANNEL_TRAVEL, title, body, navIntent(false, id))
+            .addAction(0, "Navigate", navIntent(true, id + 1))
+            .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+        post(context, id, builder)
     }
 
-    private fun post(
-        context: Context,
-        channelId: String,
-        notificationId: Int,
-        title: String,
-        message: String,
-        priority: Int
-    ) {
-        if (!canPost(context)) return
-        ensureChannels(context)
+    fun cancel(context: Context, notificationId: Int) {
+        NotificationManagerCompat.from(context).cancel(notificationId)
+    }
 
-        val openApp = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            notificationId,
-            openApp,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.mipmap.ic_launcher)
+    private fun base(context: Context, channel: String, title: String, message: String, content: PendingIntent) =
+        NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_stat_timely)
+            .setColor(0xFFF8F8F8.toInt())
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setPriority(priority)
-            .setContentIntent(pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(content)
             .setAutoCancel(true)
-            .build()
 
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(notificationId, notification)
+    private fun openApp(context: Context, requestCode: Int, extras: Intent.() -> Unit = {}): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            extras()
+        }
+        return PendingIntent.getActivity(
+            context, requestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
-    private fun ensureChannels(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    private fun post(context: Context, id: Int, builder: NotificationCompat.Builder) {
+        if (!canPost(context)) return
+        ensureChannels(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(id, builder.build())
+    }
 
-        if (manager.getNotificationChannel(CHANNEL_TIMMY) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_TIMMY, "Timmy's Check-ins", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Gentle nudges from Timmy about overdue blocks or schedule conflicts."
-                }
-            )
-        }
-        if (manager.getNotificationChannel(CHANNEL_SCHEDULE) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_SCHEDULE, "Schedule Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Heads-up before a block starts, and when it's time to leave for one."
-                }
-            )
-        }
+    fun ensureChannels(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.deleteNotificationChannel("timmy_checkins")
+        listOf(
+            NotificationChannel(CHANNEL_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Reminders when they come due or when you reach a place."
+            },
+            NotificationChannel(CHANNEL_TRAVEL, "Travel", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "When to leave to arrive on time."
+            },
+            NotificationChannel(CHANNEL_SCHEDULE, "Schedule", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "A heads-up before a block starts."
+            }
+        ).forEach { if (manager.getNotificationChannel(it.id) == null) manager.createNotificationChannel(it) }
     }
 }

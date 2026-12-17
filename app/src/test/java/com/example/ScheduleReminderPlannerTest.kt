@@ -97,20 +97,6 @@ class ScheduleReminderPlannerTest {
     }
 
     @Test
-    fun `fires a leave-now reminder ahead of the travel departure`() {
-        // Starts 600, 30 min travel => leave at 570, alert 10 min earlier => window opens at 545.
-        val due = ScheduleReminderPlanner.dueReminders(
-            tasks = listOf(task(startTimeMinutes = 600, travelTimeMinutes = 30)),
-            nowMinutes = 562,
-            leadMinutes = 10,
-            alreadyNotified = emptySet()
-        )
-
-        assertEquals(listOf(Kind.LEAVE_NOW), due.map { it.kind })
-        assertEquals(8, due.first().minutesUntil)
-    }
-
-    @Test
     fun `never repeats a reminder that already fired`() {
         val tasks = listOf(task(startTimeMinutes = 600))
         val first = ScheduleReminderPlanner.dueReminders(tasks, 592, 10, emptySet())

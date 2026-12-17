@@ -8,7 +8,7 @@ import com.example.data.local.TaskBlockEntity
  */
 object ScheduleReminderPlanner {
 
-    enum class Kind { LEAVE_NOW, STARTING_SOON }
+    enum class Kind { STARTING_SOON }
 
     data class Reminder(
         val task: TaskBlockEntity,
@@ -19,20 +19,11 @@ object ScheduleReminderPlanner {
         val dedupeKey: String get() = "${task.dateString}:${task.id}:$kind"
 
         val title: String
-            get() = when (kind) {
-                Kind.LEAVE_NOW -> "Time to head out"
-                Kind.STARTING_SOON -> "Starting soon"
-            }
+            get() = "Starting soon"
 
         val message: String
-            get() = when (kind) {
-                Kind.LEAVE_NOW ->
-                    "Leave now for \"${task.title}\" — about ${task.travelTimeMinutes} min of travel" +
-                        if (task.location.isNotBlank()) " to ${task.location}." else "."
-                Kind.STARTING_SOON ->
-                    if (minutesUntil <= 0) "\"${task.title}\" starts now."
-                    else "\"${task.title}\" starts in $minutesUntil min."
-            }
+            get() = if (minutesUntil <= 0) "\"${task.title}\" starts now."
+            else "\"${task.title}\" starts in $minutesUntil min."
     }
 
     /**
@@ -54,13 +45,7 @@ object ScheduleReminderPlanner {
         for (task in tasks) {
             if (task.isCompleted || task.isBacklog) continue
 
-            if (task.travelTimeMinutes > 0) {
-                val departure = task.startTimeMinutes - task.travelTimeMinutes
-                val alertAt = departure - task.leaveAlertMinutes
-                if (nowMinutes in (alertAt - WAKE_CADENCE_MINUTES)..departure) {
-                    candidates += Reminder(task, Kind.LEAVE_NOW, departure - nowMinutes)
-                }
-            }
+            // Leave alerts are LeaveAlertWorker's job; it measures the route live.
 
             val alertAt = task.startTimeMinutes - leadMinutes
             if (nowMinutes in (alertAt - WAKE_CADENCE_MINUTES) until task.startTimeMinutes) {

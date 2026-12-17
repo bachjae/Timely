@@ -5,7 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.data.local.AppDatabase
 import com.example.data.repository.PlannerRepository
-import com.example.data.repository.SampleDataProvider
+import com.example.domain.time.Dates
 import kotlinx.coroutines.flow.firstOrNull
 
 /**
@@ -25,8 +25,8 @@ class TaskReminderWorker(
         if (!settings.notificationsEnabled || !settings.taskRemindersEnabled) return Result.success()
         if (!AppNotifications.canPost(context)) return Result.success()
 
-        val today = SampleDataProvider.getTodayDateString()
-        val nowMinutes = SampleDataProvider.getNowMinutesOfDay()
+        val today = Dates.today()
+        val nowMinutes = Dates.nowMinutesOfDay()
         val todayTasks = (repository.getAllTasks().firstOrNull() ?: emptyList())
             .filter { it.dateString == today && !it.isBacklog }
 

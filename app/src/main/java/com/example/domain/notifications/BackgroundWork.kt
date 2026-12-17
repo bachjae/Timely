@@ -21,6 +21,7 @@ object BackgroundWork {
 
     private const val TAG = "TimelyBackgroundWork"
     private const val WORK_MOOD = "timmy_mood_check"
+    private const val WORK_LEAVE_BACKSTOP = "timely_leave_backstop"
     private const val WORK_REMINDERS = "timely_task_reminders"
     private const val WORK_CALENDAR_SYNC = "timely_calendar_sync"
 
@@ -28,10 +29,15 @@ object BackgroundWork {
         try {
             val workManager = WorkManager.getInstance(context)
 
+            // Timmy's old mood check is gone; make sure an upgraded install stops running it.
+            workManager.cancelUniqueWork(WORK_MOOD)
+
+            // LeaveAlertWorker re-enqueues itself on a tight cadence near departures. This periodic
+            // run only restarts that loop if the OS ever drops it.
             workManager.enqueueUniquePeriodicWork(
-                WORK_MOOD,
+                WORK_LEAVE_BACKSTOP,
                 ExistingPeriodicWorkPolicy.KEEP,
-                PeriodicWorkRequestBuilder<TimmyMoodWorker>(30, TimeUnit.MINUTES).build()
+                PeriodicWorkRequestBuilder<LeaveAlertWorker>(30, TimeUnit.MINUTES).build()
             )
 
             // 15 minutes is WorkManager's floor for periodic work; ScheduleReminderPlanner widens
