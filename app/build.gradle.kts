@@ -46,7 +46,8 @@ android {
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
-    debug { signingConfig = signingConfigs.getByName("debugConfig") }
+    // The shared debug.keystore is gitignored; without it (e.g. on CI) use the SDK's debug key.
+    debug { if (file("${rootDir}/debug.keystore").exists()) signingConfig = signingConfigs.getByName("debugConfig") }
   }
   packaging {
     jniLibs {
