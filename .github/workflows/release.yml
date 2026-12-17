@@ -31,7 +31,7 @@ jobs:
         with:
           distribution: temurin
           # AGP 9 needs a modern JDK even though the app targets Java 11 bytecode.
-          java-version: "17"
+          java-version: "21"
 
       - uses: android-actions/setup-android@v3
         with:
