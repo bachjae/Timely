@@ -9,6 +9,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -142,24 +150,74 @@ class CalendarScreenshot : ScreenshotTest() { @Test fun calendar() = shoot("2_ca
 class NavigationScreenshot : ScreenshotTest() { @Test fun navigation() = shootNavigation() }
 class FocusScreenshot : ScreenshotTest() { @Test fun focus() = shoot("4_focus", Tab.FOCUS) }
 
-/** Stand-in for MapLibre (no GL in Robolectric): greyscale street grid and a blue route. */
+/**
+ * Stand-in for MapLibre (no GL in Robolectric), drawn in the app's dark map style: city blocks,
+ * minor streets, one avenue, a river, the position puck, and the route ahead turning left onto
+ * St. Peter Street, as the navigation camera shows it (heading up, puck in the lower third).
+ */
 @Composable
 private fun FakeMap(modifier: Modifier) {
+    val measurer = rememberTextMeasurer()
     Canvas(modifier.background(Color(0xFF0B0B0B))) {
-        val r = Random(3)
-        repeat(26) {
-            val x = r.nextFloat() * size.width
-            drawLine(Color(0xFF242424), Offset(x, 0f), Offset(x + r.nextFloat() * 400 - 200, size.height), strokeWidth = 3f + r.nextFloat() * 10)
+        val w = size.width
+        val h = size.height
+        val block = w / 4.2f
+        val avenueX = w * 0.5f
+        val turnY = h * 0.44f
+
+        // River along the top-right.
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.62f, 0f); cubicTo(w * 0.7f, h * 0.12f, w * 0.95f, h * 0.16f, w, h * 0.22f)
+                lineTo(w, 0f); close()
+            },
+            Color(0xFF050505)
+        )
+        // Buildings: a few per block, inset from the streets.
+        val r = Random(7)
+        var y = -block * 0.3f
+        while (y < h) {
+            var x = -block * 0.4f
+            while (x < w) {
+                repeat(3) {
+                    val bw = block * (0.25f + r.nextFloat() * 0.3f)
+                    val bh = block * (0.25f + r.nextFloat() * 0.3f)
+                    val bx = x + 12f + r.nextFloat() * (block - bw - 24f)
+                    val by = y + 12f + r.nextFloat() * (block - bh - 24f)
+                    drawRect(Color(0xFF151515), Offset(bx, by), Size(bw, bh))
+                }
+                x += block
+            }
+            y += block
         }
-        repeat(30) {
-            val y = r.nextFloat() * size.height
-            drawLine(Color(0xFF1E1E1E), Offset(0f, y), Offset(size.width, y + r.nextFloat() * 300 - 150), strokeWidth = 2f + r.nextFloat() * 8)
-        }
-        repeat(40) { drawCircle(Color(0xFF5C5C5C), 4f, Offset(r.nextFloat() * size.width, r.nextFloat() * size.height)) }
-        val route = listOf(Offset(size.width * 0.55f, size.height * 0.95f), Offset(size.width * 0.6f, size.height * 0.6f), Offset(size.width * 0.35f, size.height * 0.5f), Offset(size.width * 0.4f, size.height * 0.2f))
-        route.zipWithNext().forEach { (a, b) ->
-            drawLine(Color(0x594FB3FF), a, b, strokeWidth = 48f, cap = StrokeCap.Round)
-            drawLine(Color(0xFF4FB3FF), a, b, strokeWidth = 16f, cap = StrokeCap.Round)
-        }
+        // Minor streets.
+        var gx = -block * 0.4f
+        while (gx < w) { drawLine(Color(0xFF1E1E1E), Offset(gx, 0f), Offset(gx, h), strokeWidth = 10f); gx += block }
+        var gy = -block * 0.3f
+        while (gy < h) { drawLine(Color(0xFF1E1E1E), Offset(0f, gy), Offset(w, gy), strokeWidth = 10f); gy += block }
+        // The avenue we're on, and St. Peter Street.
+        drawLine(Color(0xFF363636), Offset(avenueX, 0f), Offset(avenueX, h), strokeWidth = 22f)
+        drawLine(Color(0xFF2A2A2A), Offset(0f, turnY), Offset(w, turnY), strokeWidth = 16f)
+        drawText(
+            measurer, "St. Peter Street", Offset(w * 0.1f, turnY + 14f),
+            style = TextStyle(color = Color(0xFF7A7A7A), fontSize = 11.sp)
+        )
+        repeat(14) { drawCircle(Color(0xFF5C5C5C), 4f, Offset(r.nextFloat() * w, r.nextFloat() * h)) }
+
+        // Route: travelled part grey, the rest blue with a glow.
+        val puck = Offset(avenueX, h * 0.78f)
+        drawLine(Color(0xFF5C5C5C), Offset(avenueX, h), puck, strokeWidth = 14f, cap = StrokeCap.Round)
+        val ahead = Path().apply { moveTo(puck.x, puck.y); lineTo(avenueX, turnY); lineTo(-20f, turnY) }
+        drawPath(ahead, Color(0x594FB3FF), style = Stroke(44f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(ahead, Color(0xFF4FB3FF), style = Stroke(16f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+        // Puck: heading cone, white dot, blue ring.
+        drawPath(
+            Path().apply { moveTo(puck.x, puck.y - 70f); lineTo(puck.x - 34f, puck.y); lineTo(puck.x + 34f, puck.y); close() },
+            Color(0x334FB3FF)
+        )
+        drawCircle(Color(0x404FB3FF), 34f, puck)
+        drawCircle(Color.White, 15f, puck)
+        drawCircle(Color(0xFF4FB3FF), 15f, puck, style = Stroke(5f))
     }
 }
