@@ -41,8 +41,12 @@ object TravelAdvisor {
             val dep = departures[TravelTargets.taskKey(t.id)]
             val travel = dep?.travelMinutes ?: t.travelTimeMinutes
             if (travel <= 0) return@forEachIndexed
-            val leave = dep?.let { Dates.toLocalDateTime(it.departureMillis).toLocalTime().let { lt -> lt.hour * 60 + lt.minute } }
-                ?: (t.startTimeMinutes - travel - bufferMinutes)
+            // Minutes from the block's own midnight: a departure late the evening before is negative.
+            val leave = dep?.let {
+                val at = Dates.toLocalDateTime(it.departureMillis)
+                val day = Dates.parseOrNull(t.dateString) ?: at.toLocalDate()
+                at.hour * 60 + at.minute + 1440 * java.time.temporal.ChronoUnit.DAYS.between(day, at.toLocalDate()).toInt()
+            } ?: (t.startTimeMinutes - travel - bufferMinutes)
             if (leave < nowMinutes) out += Fact.Late(t.title, nowMinutes - leave)
             else out += Fact.Leave(t.title, leave, travel, dep?.travelMode ?: t.travelMode, dep?.isLive == true)
 
@@ -76,9 +80,14 @@ object TravelAdvisor {
      */
     fun acceptPhrasing(text: String, facts: List<Fact>): Boolean {
         if (text.isBlank() || text.length > 320) return false
+        // Warnings are worded by the engine only: a model must not soften "you're late".
+        if (facts.any { it !is Fact.Leave }) return false
+        // Every trip and its departure time must survive the rewording.
+        if (facts.any { !text.contains((it as Fact.Leave).title, ignoreCase = true) }) return false
         val source = facts.joinToString(" ") { describe(it) }
         val allowedTimes = TIME.findAll(source).map { normalise(it.value) }.toSet()
-        if (TIME.findAll(text).any { normalise(it.value) !in allowedTimes }) return false
+        val usedTimes = TIME.findAll(text).map { normalise(it.value) }.toSet()
+        if (usedTimes != allowedTimes) return false
         val withoutTimes = TIME.replace(text, " ")
         val allowedNumbers = NUMBER.findAll(source).map { it.value }.toSet()
         return NUMBER.findAll(withoutTimes).all { it.value in allowedNumbers }

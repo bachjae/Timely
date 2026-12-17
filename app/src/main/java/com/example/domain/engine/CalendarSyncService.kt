@@ -35,8 +35,8 @@ class CalendarSyncService(
      * Injectable so tests can drive reconciliation off a fixed feed instead of the network. Kept
      * last so the common test form -- a trailing lambda supplying the feed -- still reads well.
      */
-    private val fetchFeed: suspend (String) -> IcsCalendarImporter.ImportResult =
-        IcsCalendarImporter::fetchAndParse
+    private val fetchFeed: (suspend (String) -> IcsCalendarImporter.ImportResult)? =
+        null
 ) {
 
     data class SyncOutcome(
@@ -115,7 +115,8 @@ class CalendarSyncService(
         val fetched = if (subscription.sourceType == CalendarSubscriptionEntity.SOURCE_DEVICE) {
             fetchDeviceCalendar(subscription.deviceCalendarId, windowStartMillis, windowEndMillis)
         } else {
-            fetchFeed(subscription.url)
+            fetchFeed?.invoke(subscription.url)
+                ?: IcsCalendarImporter.fetchAndParse(subscription.url, windowStartMillis, windowEndMillis)
         }
         return when (val result = fetched) {
             is IcsCalendarImporter.ImportResult.Failure -> {
@@ -171,13 +172,17 @@ class CalendarSyncService(
                 continue
             }
             // Carry the calendar's authoritative fields onto the row, keeping everything the user owns.
+            val samePlace = previous.location == event.location
             val merged = previous.copy(
                 title = event.title,
                 description = event.description,
                 dateString = event.dateString,
                 startTimeMinutes = event.startTimeMinutes,
                 durationMinutes = event.durationMinutes,
-                location = event.location
+                location = event.location,
+                latitude = previous.latitude.takeIf { samePlace },
+                longitude = previous.longitude.takeIf { samePlace },
+                formattedAddress = previous.formattedAddress.takeIf { samePlace }
             )
             if (merged != previous) {
                 toWrite += merged

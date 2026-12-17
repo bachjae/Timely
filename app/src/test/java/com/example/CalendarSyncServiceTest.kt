@@ -22,6 +22,33 @@ import org.junit.Test
  */
 class CalendarSyncServiceTest {
 
+    @Test fun truncatedFeedPreservesRows() = runTest {
+        val tasks = FakeTaskDao()
+        val subs = FakeSubscriptionDao()
+        var result: IcsCalendarImporter.ImportResult = IcsCalendarImporter.ImportResult.Success(listOf(eventAt("a", "Meeting", 24)))
+        val service = CalendarSyncService(tasks, subs) { result }
+        service.subscribeAndSync("https://example.com", null)
+        result = IcsCalendarImporter.parseFeed("BEGIN:VCALENDAR\nBEGIN:VEVENT", 0, Long.MAX_VALUE)
+        assertTrue(!service.syncAll().single().isSuccess)
+        assertEquals(1, tasks.tasks.size)
+    }
+
+    @Test fun locationChangeClearsGeocoding() = runTest {
+        val event = eventAt("a", "Meeting", 24).copy(location = "A")
+        val (service, tasks, _) = serviceFor(listOf(event), listOf(event), listOf(event.copy(location = "B")))
+        service.subscribeAndSync("https://example.com", null)
+        val row = tasks.tasks.values.single()
+        tasks.tasks[row.id] = row.copy(latitude = 1.0, longitude = 2.0, formattedAddress = "A Street")
+        service.syncAll()
+        assertNotNull(tasks.tasks[row.id]!!.latitude)
+        service.syncAll()
+        val moved = tasks.tasks.values.single()
+        assertNull(moved.latitude)
+        assertNull(moved.longitude)
+        assertNull(moved.formattedAddress)
+    }
+
+
     private val nowMillis = System.currentTimeMillis()
 
     private fun eventAt(uid: String, summary: String, offsetHours: Long, durationMinutes: Int = 60) =
@@ -213,12 +240,12 @@ class CalendarSyncServiceTest {
                 .forEach { tasks.remove(it.id) }
         }
 
-        override suspend fun insertTasks(tasksToInsert: List<TaskBlockEntity>) {
-            tasksToInsert.forEach { task ->
+        override suspend fun insertTasks(tasksToInsert: List<TaskBlockEntity>): List<Long> =
+            tasksToInsert.map { task ->
                 val id = if (task.id == 0L) nextId++ else task.id
                 tasks[id] = task.copy(id = id)
+                id
             }
-        }
 
         override suspend fun insertTask(task: TaskBlockEntity): Long {
             val id = if (task.id == 0L) nextId++ else task.id

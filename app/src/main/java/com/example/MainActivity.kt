@@ -87,16 +87,35 @@ class MainActivity : ComponentActivity() {
     private val focus: FocusViewModel by viewModels { factory }
     private val map: MapViewModel by viewModels { factory }
 
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // Android shows one permission dialog at a time and drops a second request made while one is
+    // up, so prompts asked together (location, then notifications on Save) run one after another.
+    private val queued = ArrayDeque<() -> Unit>()
+    private var asking = false
+    private fun ask(request: () -> Unit) {
+        if (asking) { queued.addLast(request); return }
+        asking = true
+        request()
+    }
+    private fun answered() {
+        asking = false
+        queued.removeFirstOrNull()?.let(::ask)
+    }
+    private fun granted(permission: String) =
+        androidx.core.content.ContextCompat.checkSelfPermission(this, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { answered() }
     private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         planner.scanDeviceCalendars()
+        answered()
     }
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         map.onLocationPermission()
         planner.refreshDeparturesNow()
         LeaveAlertWorker.enqueue(applicationContext, 0)
+        answered()
     }
     private val backgroundLocationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        answered()
         planner.viewModelScopeRearm()
     }
 
@@ -113,14 +132,16 @@ class MainActivity : ComponentActivity() {
 
         val permissions = Permissions(
             notifications = {
-                if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) {
+                    ask { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                }
             },
-            calendar = { calendarPermission.launch(Manifest.permission.READ_CALENDAR) },
+            calendar = { ask { calendarPermission.launch(Manifest.permission.READ_CALENDAR) } },
             location = {
-                locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                ask { locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
             },
             backgroundLocation = {
-                if (Build.VERSION.SDK_INT >= 29) backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                if (Build.VERSION.SDK_INT >= 29) ask { backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
             }
         )
 
@@ -212,6 +233,8 @@ fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewMode
         // Measure system bars, cutouts and IME once. Each tab gets only the space
         // left above the actual dock, including on three-button navigation devices.
         val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        // Each tab keeps its own view choices (Week, Reminders…) while another tab is shown.
+        val tabState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         Column(Modifier.fillMaxSize().background(TimelyColors.Canvas).safeDrawingPadding()) {
             Box(Modifier.fillMaxWidth().weight(1f).backdropSource(backdrop)) {
                 AnimatedContent(
@@ -219,11 +242,13 @@ fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewMode
                     transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) },
                     label = "tabs"
                 ) { tab ->
-                    when (tab) {
-                        Tab.TODAY -> TodayScreen(planner, focus)
-                        Tab.CALENDAR -> CalendarScreen(planner)
-                        Tab.MAP -> MapScreen(planner, map)
-                        Tab.FOCUS -> FocusScreen(planner, focus)
+                    tabState.SaveableStateProvider(tab.name) {
+                        when (tab) {
+                            Tab.TODAY -> TodayScreen(planner, focus)
+                            Tab.CALENDAR -> CalendarScreen(planner)
+                            Tab.MAP -> MapScreen(planner, map)
+                            Tab.FOCUS -> FocusScreen(planner, focus)
+                        }
                     }
                 }
             }

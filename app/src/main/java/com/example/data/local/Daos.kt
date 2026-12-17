@@ -26,7 +26,7 @@ interface TaskBlockDao {
     suspend fun insertTask(task: TaskBlockEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertTasks(tasks: List<TaskBlockEntity>)
+    suspend fun insertTasks(tasks: List<TaskBlockEntity>): List<Long>
 
     @Update
     suspend fun updateTask(task: TaskBlockEntity)

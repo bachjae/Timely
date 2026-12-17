@@ -46,6 +46,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,7 +97,7 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
     val reminders by planner.reminders.collectAsState()
     val departures by planner.departuresByKey.collectAsState()
     val now by planner.now.collectAsState()
-    var segment by remember { mutableStateOf(TodaySegment.TIMELINE) }
+    var segment by rememberSaveable { mutableStateOf(TodaySegment.TIMELINE) }
 
     LaunchedEffect(Unit) { planner.maybeOfferRitual() }
 
@@ -374,22 +375,56 @@ private fun Timeline(
         }
     }
     if (backlog.isNotEmpty()) {
-        Row(
+        var open by rememberSaveable { mutableStateOf(false) }
+        val chrome by planner.chrome.collectAsState()
+        Column(
             Modifier
                 .fillMaxWidth()
                 .padding(top = Space.l)
                 .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
-                .clickable { planner.previewAutoSchedule() }
-                .padding(Space.l),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Inbox, null, tint = TimelyColors.TextSecondary)
-            Spacer(Modifier.width(Space.m))
-            Column(Modifier.weight(1f)) {
-                Text("Backlog", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-                Text("${backlog.size} unplaced · tap to fit into today", style = TimelyType.Caption, color = TimelyColors.TextMuted)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClickLabel = if (open) "Hide backlog" else "Show backlog") { open = !open }
+                    .padding(Space.l),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Inbox, null, tint = TimelyColors.TextSecondary)
+                Spacer(Modifier.width(Space.m))
+                Column(Modifier.weight(1f)) {
+                    Text("Backlog", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
+                    Text("${backlog.size} unplaced", style = TimelyType.Caption, color = TimelyColors.TextMuted)
+                }
+                Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = TimelyColors.TextSecondary)
             }
-            Icon(Icons.Rounded.AutoAwesome, null, tint = TimelyColors.TextSecondary)
+            if (open) {
+                backlog.forEach { t ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(onClickLabel = "Edit or place") { planner.editTask(t) }
+                            .padding(horizontal = Space.l, vertical = Space.s),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(t.title, style = TimelyType.Body, color = TimelyColors.TextPrimary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(Dates.formatDuration(t.durationMinutes), style = TimelyType.MonoS, color = TimelyColors.TextMuted)
+                    }
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !chrome.aiBusy, role = Role.Button) { planner.previewAutoSchedule() }
+                    .padding(horizontal = Space.l, vertical = Space.m),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, null, tint = TimelyColors.Accent)
+                Spacer(Modifier.width(Space.m))
+                Text(if (chrome.aiBusy) "Planning…" else "Fit into today", style = TimelyType.BodyStrong, color = TimelyColors.Accent)
+            }
         }
     }
 }

@@ -67,9 +67,13 @@ data class AutoSchedulePreview(
     val unplaced: Int,
     /** Set when the on-device model proposed the plan, e.g. "AI placed 4 · 1 rejected by checks". */
     val aiNote: String? = null,
-    /** Ids of the blocks the planner was given; only these may be replaced on apply. */
-    val inputIds: Set<Long> = emptySet()
-)
+    /** The blocks the planner was given, as they were; only these may be replaced on apply. */
+    val inputs: List<TaskBlockEntity> = emptyList()
+) {
+    val inputIds: Set<Long> get() = inputs.mapTo(hashSetOf()) { it.id }
+    /** Scheduled blocks the plan pushes into Backlog. */
+    val displaced: Int get() = moves.count { it.second.isBacklog }
+}
 
 data class UiChrome(
     val tab: Tab = Tab.TODAY,
@@ -232,37 +236,54 @@ class PlannerViewModel(
     fun moveToBacklog(task: TaskBlockEntity) {
         viewModelScope.launch {
             repository.updateTask(task.copy(isBacklog = true))
-            toast("Moved to Backlog")
+            toast("Moved to Backlog", undo = { viewModelScope.launch { repository.updateTask(task) } })
         }
     }
 
+    /** The day's blocks and open backlog that a plan for [date] works from. */
+    private fun planInputs(date: String): Pair<List<TaskBlockEntity>, List<TaskBlockEntity>> =
+        tasks.value.filter { it.dateString == date && !it.isBacklog } to
+            tasks.value.filter { it.isBacklog && !it.isCompleted && it.calendarSource == "LOCAL" }
+
     fun previewAutoSchedule() {
+        if (_chrome.value.aiBusy) return
         viewModelScope.launch {
             val date = if (_chrome.value.tab == Tab.TODAY) Dates.today() else _chrome.value.selectedDate
             val s = settings.value ?: AppSettingsEntity()
-            val current = tasks.value.filter { it.dateString == date && !it.isBacklog }
-            val backlog = tasks.value.filter { it.isBacklog && !it.isCompleted }
+            val (current, backlog) = planInputs(date)
             val now = if (date == Dates.today()) Dates.nowMinutesOfDay() else -1
-            val earliest = maxOf(s.dayStartMinutes, ((now + 4) / 5) * 5)
+            val nowFloor = ((now + 4) / 5) * 5
+            val earliest = maxOf(s.dayStartMinutes, nowFloor)
             val regularDay = s.dayEndMinutes > s.dayStartMinutes
             if (regularDay && earliest >= s.dayEndMinutes) {
                 toast("No working hours left today. Adjust your hours in Settings.")
                 return@launch
             }
-            val (fixed, movable) = current.partition { PlanVerifier.isFixed(it) || it.startTimeMinutes <= now }
+            // Imported events, pins, finished and already-started blocks stay put. A live route
+            // estimate counts as the journey before a block, so nothing is planned into it.
+            val deps = departuresByKey.value
+            val (fixedRows, movable) = current.partition { PlanVerifier.isFixed(it) || it.startTimeMinutes <= now }
+            val fixed = fixedRows.map { t ->
+                val live = deps[com.example.domain.travel.TravelTargets.taskKey(t.id)]?.travelMinutes ?: 0
+                if (live > t.travelTimeMinutes) t.copy(travelTimeMinutes = live) else t
+            }
+            val original = fixedRows.associateBy { it.id }
             if (ai.isActive && regularDay) {
                 val flexible = (movable + backlog).map { it.copy(dateString = date) }
                 _chrome.update { it.copy(aiBusy = true) }
-                val plan = runCatching {
-                    assistant.planDay(date, fixed, flexible, habits.value, s.dayStartMinutes, s.dayEndMinutes, earliest)
-                }.getOrNull()
-                _chrome.update { it.copy(aiBusy = false) }
+                val plan = try {
+                    runCatching {
+                        assistant.planDay(date, fixed, flexible, habits.value, s.dayStartMinutes, s.dayEndMinutes, earliest)
+                    }.getOrNull()
+                } finally {
+                    _chrome.update { it.copy(aiBusy = false) }
+                }
                 if (plan != null) {
                     val note = buildString {
                         append("Planned on device · ${plan.aiPlaced} placed by AI")
                         if (plan.rejected > 0) append(" · ${plan.rejected} failed checks")
                     }
-                    showPreview(date, current, backlog, plan.result, note)
+                    showPreview(date, current, backlog, plan.result.map { original[it.id] ?: it }, note)
                     return@launch
                 }
             }
@@ -273,9 +294,9 @@ class PlannerViewModel(
                 habits = habits.value,
                 allowSplitting = true,
                 dayStartMinutes = if (regularDay) earliest else s.dayStartMinutes,
-                dayEndMinutes = s.dayEndMinutes
+                dayEndMinutes = s.dayEndMinutes,
+                notBeforeMinutes = maxOf(nowFloor, 0)
             )
-            val original = fixed.associateBy { it.id }
             showPreview(date, current, backlog, result.map { original[it.id] ?: it }, null)
         }
     }
@@ -287,35 +308,45 @@ class PlannerViewModel(
         result: List<TaskBlockEntity>,
         aiNote: String?
     ) {
-        run {
-            val before = (current + backlog).associateBy { it.id }
-            val moves = result.mapNotNull { after ->
-                val old = before[after.id]
-                when {
-                    after.isBacklog -> null
-                    old == null -> null to after
-                    old.isBacklog && !after.isBacklog -> old to after
-                    old.startTimeMinutes != after.startTimeMinutes && !after.isBacklog -> old to after
-                    else -> null
-                }
+        val before = (current + backlog).associateBy { it.id }
+        val moves = result.mapNotNull { after ->
+            val old = before[after.id]
+            when {
+                old == null -> if (after.isBacklog) null else null to after
+                old.isBacklog && after.isBacklog -> null
+                old.isBacklog || after.isBacklog -> old to after
+                old.startTimeMinutes != after.startTimeMinutes || old.durationMinutes != after.durationMinutes ||
+                    old.title != after.title -> old to after
+                else -> null
             }
-            // Counts pieces left in Backlog, including the unplaced half of a split block.
-            val unplaced = result.count { it.isBacklog }
-            _chrome.update {
-                it.copy(autoPreview = AutoSchedulePreview(date, result, moves, unplaced, aiNote, (current + backlog).mapTo(hashSetOf()) { t -> t.id }))
-            }
+        }
+        // Work that was already in Backlog and still doesn't fit, including an unplaced split half.
+        val unplaced = result.count { it.isBacklog && before[it.id]?.isBacklog != false }
+        _chrome.update {
+            it.copy(autoPreview = AutoSchedulePreview(date, result, moves, unplaced, aiNote, current + backlog))
         }
     }
 
     fun applyAutoSchedule() {
         val preview = _chrome.value.autoPreview ?: return
         viewModelScope.launch {
-            repository.applySchedule(preview.result, preview.inputIds)
+            // Something changed while the plan was being made or reviewed: don't overwrite it.
+            val (current, backlog) = planInputs(preview.date)
+            if ((current + backlog).toSet() != preview.inputs.toSet()) {
+                _chrome.update { it.copy(autoPreview = null) }
+                toast("Your day changed. Tap Auto-plan again.")
+                return@launch
+            }
+            val created = repository.applySchedule(preview.result, preview.inputIds)
             _chrome.update { it.copy(autoPreview = null) }
-            val placed = preview.moves.size
+            val placed = preview.moves.size - preview.displaced
             toast(
-                if (preview.unplaced > 0) "$placed blocks fit. ${preview.unplaced} stay in Backlog."
-                else "$placed blocks fit."
+                buildString {
+                    append(if (placed == 1) "1 block planned" else "$placed blocks planned")
+                    if (preview.displaced > 0) append(" · ${preview.displaced} to Backlog")
+                    if (preview.unplaced > 0) append(" · ${preview.unplaced} still in Backlog")
+                },
+                undo = { viewModelScope.launch { repository.undoSchedule(preview.inputs, created) } }
             )
         }
     }
@@ -334,74 +365,75 @@ class PlannerViewModel(
      */
     fun quickAdd(text: String, fallback: ReminderEntity) {
         if (!ai.isActive) { saveReminder(fallback); return }
+        if (_chrome.value.aiBusy) return
+        _chrome.update { it.copy(aiBusy = true) }
         viewModelScope.launch {
-            _chrome.update { it.copy(aiBusy = true) }
-            val proposal = runCatching {
-                assistant.smartAdd(text) ?: ai.offline.smartAdd(text, places.value.map { it.name })
-            }.getOrNull()
-            if (proposal == null) {
+            val proposal = try {
+                runCatching {
+                    assistant.smartAdd(text) ?: ai.offline.smartAdd(text, places.value.map { it.name })
+                }.getOrNull()?.let { p ->
+                    val savedPlace = p.place?.let { name -> places.value.firstOrNull { it.name.equals(name, ignoreCase = true) } }
+                    val found = p.place?.takeIf { savedPlace == null }
+                        ?.let { runCatching { OpenStreetMapGeocodingService.resolveLocation(it) }.getOrNull() }
+                    Triple(p, savedPlace, found)
+                }
+            } finally {
                 _chrome.update { it.copy(aiBusy = false) }
-                saveReminder(fallback)
+            }
+            // The user opened an editor while this was read: don't replace or close it.
+            val editorOpen = _chrome.value.editingTask != null || _chrome.value.editingReminder != null
+            if (proposal == null) {
+                saveReminder(fallback, close = !editorOpen)
                 return@launch
             }
+            val (p, savedPlace, found) = proposal
             val zone = java.time.ZoneId.systemDefault()
-            val dueMillis = proposal.dueAt?.atZone(zone)?.toInstant()?.toEpochMilli()
-            val savedPlace = proposal.place?.let { name -> places.value.firstOrNull { it.name.equals(name, ignoreCase = true) } }
-            val found = proposal.place?.takeIf { savedPlace == null }?.let { OpenStreetMapGeocodingService.resolveLocation(it) }
+            val dueMillis = p.dueAt?.atZone(zone)?.toInstant()?.toEpochMilli()
             val lat = savedPlace?.latitude ?: found?.latitude
             val lon = savedPlace?.longitude ?: found?.longitude
             val address = savedPlace?.address ?: found?.formattedAddress.orEmpty()
-            _chrome.update { it.copy(aiBusy = false) }
+            val reminder = fallback.copy(
+                title = p.title,
+                dueAtMillis = dueMillis,
+                isAllDay = p.isAllDay,
+                repeatRule = p.repeatRule,
+                repeatDetail = p.repeatDetail,
+                placeName = p.place.orEmpty(),
+                placeAddress = address,
+                placeLatitude = lat,
+                placeLongitude = lon,
+                // No time given: remind on arrival there.
+                placeTrigger = if (dueMillis == null && lat != null) ReminderEntity.TRIGGER_ARRIVE else ReminderEntity.TRIGGER_NONE
+            )
             when {
-                proposal.isEvent && proposal.dueAt != null -> {
-                    val start = proposal.dueAt
+                p.isSimple -> saveReminder(reminder, close = !editorOpen)
+                editorOpen -> saveReminder(reminder, close = false)
+                p.isEvent && p.dueAt != null -> {
+                    val start = p.dueAt
                     editTask(
                         TaskBlockEntity(
-                            title = proposal.title,
+                            title = p.title,
                             dateString = Dates.format(start.toLocalDate()),
                             startTimeMinutes = start.hour * 60 + start.minute,
-                            durationMinutes = proposal.durationMinutes,
+                            durationMinutes = p.durationMinutes,
                             isPinned = true,
-                            location = proposal.place.orEmpty(),
+                            location = p.place.orEmpty(),
                             formattedAddress = address.ifBlank { null },
                             latitude = lat,
                             longitude = lon,
-                            travelMode = proposal.travelMode
+                            travelMode = p.travelMode
                         )
                     )
                 }
-                proposal.isSimple -> saveReminder(
-                    fallback.copy(
-                        title = proposal.title,
-                        dueAtMillis = dueMillis,
-                        isAllDay = proposal.isAllDay,
-                        repeatRule = proposal.repeatRule,
-                        repeatDetail = proposal.repeatDetail
-                    )
-                )
-                else -> editReminder(
-                    fallback.copy(
-                        title = proposal.title,
-                        dueAtMillis = dueMillis,
-                        isAllDay = proposal.isAllDay,
-                        repeatRule = proposal.repeatRule,
-                        repeatDetail = proposal.repeatDetail,
-                        placeName = proposal.place.orEmpty(),
-                        placeAddress = address,
-                        placeLatitude = lat,
-                        placeLongitude = lon,
-                        // No time given: remind on arrival there.
-                        placeTrigger = if (dueMillis == null && lat != null) ReminderEntity.TRIGGER_ARRIVE else ReminderEntity.TRIGGER_NONE
-                    )
-                )
+                else -> editReminder(reminder)
             }
         }
     }
 
-    fun saveReminder(reminder: ReminderEntity, announce: Boolean = true) {
+    fun saveReminder(reminder: ReminderEntity, announce: Boolean = true, close: Boolean = true) {
         viewModelScope.launch {
             val id = repository.saveReminder(reminder)
-            _chrome.update { it.copy(editingReminder = null) }
+            if (close) _chrome.update { it.copy(editingReminder = null) }
             if (announce && reminder.id == 0L) {
                 toast("Reminder added", undo = { viewModelScope.launch { repository.deleteReminder(id) } })
             }

@@ -265,8 +265,10 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
                             } else {
                                 val names = listOf("Home", "Work")
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                                    for (name in names + places.map { it.name }.filter { label -> names.none { it.equals(label, true) } }) {
-                                        val place = places.firstOrNull { it.name.equals(name, true) }
+                                    // Each saved place gets its own chip, even if two share a name.
+                                    val chips = names.map { n -> n to places.firstOrNull { it.name.equals(n, true) } } +
+                                        places.filter { p -> names.none { it.equals(p.name, true) } }.map { it.name to it }
+                                    for ((name, place) in chips) {
                                         val icon = when (name) {
                                             "Home" -> Icons.Rounded.Home
                                             "Work" -> Icons.Rounded.Work
@@ -293,6 +295,8 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
         }
         val isMove = movingId != null && target != null
         val replacing = !isMove && places.count { it.name.equals(name.trim(), true) } == 1
+        // Two bookmarks with one name can't be told apart in directions or reminders.
+        val clash = places.any { it.name.equals(name.trim(), true) && (if (isMove) it.id != movingId else !replacing) }
         TimelySheet("Save place", { saving = false }, footer = {
             PrimaryButton(when { isMove -> "Move bookmark here"; replacing -> "Replace saved location"; else -> "Save place" }, {
                 val label = name.trim()
@@ -302,9 +306,13 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
                 target = null
                 movingId = null
                 choose(null)
-            }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
+            }, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && !clash)
         }) {
             Text(place.address, style = TimelyType.Label, color = TimelyColors.TextSecondary)
+            if (clash) {
+                Text("You already have a place called ${name.trim()}. Pick another name.",
+                    style = TimelyType.Caption, color = TimelyColors.TextSecondary)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 for (label in listOf("Home", "Work")) {
                     TimelyChip(label, selected = label.equals(name.trim(), true)) { name = label }

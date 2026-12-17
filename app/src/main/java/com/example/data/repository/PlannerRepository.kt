@@ -135,10 +135,21 @@ class PlannerRepository(
      * Writes an accepted auto-schedule preview. Only the blocks the planner was given ([replaced])
      * may be removed, so rows it never saw (completed backlog items dated that day) survive.
      */
-    suspend fun applySchedule(result: List<TaskBlockEntity>, replaced: Collection<Long>) = database.withTransaction {
+    /**
+     * Writes a plan. Only [replaced] rows missing from [result] are deleted. Returns the ids of rows
+     * the plan created (split halves, habits), so [undoSchedule] can remove them again.
+     */
+    suspend fun applySchedule(result: List<TaskBlockEntity>, replaced: Collection<Long>): List<Long> = database.withTransaction {
         val kept = result.mapTo(hashSetOf()) { it.id }
         replaced.filter { it != 0L && it !in kept }.forEach { taskDao.deleteTaskById(it) }
-        taskDao.insertTasks(result)
+        val ids = taskDao.insertTasks(result)
+        result.indices.filter { result[it].id == 0L }.map { ids[it] }
+    }
+
+    /** Puts the blocks back exactly as they were before a plan was applied. */
+    suspend fun undoSchedule(before: List<TaskBlockEntity>, created: List<Long>) = database.withTransaction {
+        created.forEach { taskDao.deleteTaskById(it) }
+        taskDao.insertTasks(before)
     }
 
     suspend fun recalculateTravelBuffersForDate(dateString: String) {

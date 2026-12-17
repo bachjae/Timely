@@ -28,7 +28,7 @@ class ModelManager private constructor(private val context: Context) {
     /** Applies to both bundled and imported models. */
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
-    val llm = LocalLlm(context) { readyFile() }
+    val llm = LocalLlm(context) { if (_enabled.value) readyFile() else null }
 
     val offline = OfflinePlanner(MiniLm { context.assets.open("minilm/$it") })
 
@@ -50,11 +50,11 @@ class ModelManager private constructor(private val context: Context) {
     fun setEnabled(on: Boolean) {
         prefs.edit().putBoolean(KEY_ENABLED, on).apply()
         _enabled.value = on
-        if (!on) llm.close()
+        if (!on) llm.releaseLater()
     }
 
     fun delete() {
-        llm.close()
+        llm.releaseLater()
         modelFile.delete()
         partFile().delete()
         _state.value = State.NotDownloaded
@@ -63,7 +63,8 @@ class ModelManager private constructor(private val context: Context) {
     /** Copies a .task file the user picked (e.g. downloaded in a browser) into app storage. */
     suspend fun import(uri: Uri): Boolean = withContext(Dispatchers.IO) {
         _state.value = State.Importing(0)
-        llm.close()
+        // Wait for any running request; the next one loads the new file.
+        llm.release()
         val dir = modelFile.parentFile!!.apply { mkdirs() }
         val tmp = File(dir, "$FILE_NAME.import")
         val ok = runCatching {

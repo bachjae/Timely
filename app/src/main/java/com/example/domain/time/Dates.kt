@@ -31,7 +31,7 @@ object Dates {
     /** Epoch millis for a schedule date plus minute-of-day, in the device time zone. */
     fun toMillis(date: String, minuteOfDay: Int, zone: ZoneId = ZoneId.systemDefault()): Long {
         val day = parseOrNull(date) ?: LocalDate.now()
-        return day.atStartOfDay(zone).plusMinutes(minuteOfDay.toLong()).toInstant().toEpochMilli()
+        return day.atStartOfDay().plusMinutes(minuteOfDay.toLong()).atZone(zone).toInstant().toEpochMilli()
     }
 
     fun toLocalDateTime(millis: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDateTime =

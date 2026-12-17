@@ -9,6 +9,44 @@ import java.util.TimeZone
 
 class IcsCalendarImporterTest {
 
+    private fun entry(properties: String) = "BEGIN:VEVENT\nUID:x\n$properties\nEND:VEVENT\n"
+    private fun ms(iso: String) = java.time.Instant.parse(iso).toEpochMilli()
+
+    @Test fun strictTimestamps() {
+        fun parse(value: String) = IcsCalendarImporter.parseIcs(entry("DTSTART$value"))
+        assertEquals(ms("2026-07-01T13:00:00Z"), parse(";TZID=America/New_York:20260701T090000").single().startMillis)
+        assertEquals(ms("2026-07-01T09:00:00Z"), parse(":20260701T090000Z").single().startMillis)
+        val local = java.time.LocalDate.of(2026, 7, 1)
+        val zone = java.time.ZoneId.systemDefault()
+        assertEquals(local.atTime(9, 0).atZone(zone).toInstant().toEpochMilli(), parse(":20260701T090000").single().startMillis)
+        assertEquals(local.atStartOfDay(zone).toInstant().toEpochMilli(), parse(";VALUE=DATE:20260701").single().startMillis)
+        for (bad in listOf(":20260230", ":20260701T250000Z", ";TZID=Bad/Zone:20260701T090000", ":20260701\nDTEND:bad")) {
+            assertTrue(parse(bad).isEmpty())
+        }
+    }
+
+    @Test fun weeklyExceptionsAndMovedInstanceKeepOriginalKey() {
+        val master = entry("DTSTART:20260105T090000Z\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=4\nEXDATE:20260107T090000Z")
+        val moved = entry("RECURRENCE-ID:20260119T090000Z\nDTSTART:20260120T100000Z")
+        val events = IcsCalendarImporter.parseIcs(moved + master)
+        assertEquals(3, events.size)
+        assertEquals(3, events.map { it.uid }.distinct().size)
+        val id = IcsCalendarImporter.parseIcs(master)[1].uid
+        assertEquals(ms("2026-01-20T10:00:00Z"), events.single { it.uid == id }.startMillis)
+    }
+
+    @Test fun recurrenceBoundsAndInvalidCalendarDays() {
+        fun occurrences(date: String, rule: String) =
+            IcsCalendarImporter.parseIcs(entry("DTSTART:${date}T090000Z\nRRULE:FREQ=$rule"))
+        assertEquals(ms("2026-03-31T09:00:00Z"), occurrences("20260131", "MONTHLY;COUNT=2").last().startMillis)
+        assertEquals(ms("2028-02-29T09:00:00Z"), occurrences("20240229", "YEARLY;COUNT=2").last().startMillis)
+        assertEquals(2, occurrences("20260101", "DAILY;UNTIL=20260102T090000Z").size)
+        val from = ms("2026-01-02T09:00:00Z")
+        val daily = entry("DTSTART:20200101T090000Z\nRRULE:FREQ=DAILY")
+        assertEquals(from, IcsCalendarImporter.parseIcs(daily, from, from + 86400000).single().startMillis)
+    }
+
+
     @Test
     fun `parses a standard VEVENT`() {
         val ics = """

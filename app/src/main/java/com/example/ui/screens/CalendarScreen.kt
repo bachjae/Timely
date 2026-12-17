@@ -67,9 +67,9 @@ fun CalendarScreen(planner: PlannerViewModel) {
     val chrome by planner.chrome.collectAsState()
     val tasks by planner.tasks.collectAsState()
     val reminders by planner.reminders.collectAsState()
-    var view by remember { mutableStateOf(CalendarView.MONTH) }
+    var view by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(CalendarView.MONTH) }
     val selected = Dates.parseOrNull(chrome.selectedDate) ?: LocalDate.now()
-    var month by remember { mutableStateOf(YearMonth.from(selected)) }
+    var month by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(YearMonth.from(selected)) }
 
     val zone = ZoneId.systemDefault()
     val byDate = remember(tasks) { tasks.filter { !it.isBacklog }.groupBy { it.dateString } }

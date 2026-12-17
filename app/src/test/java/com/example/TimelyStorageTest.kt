@@ -96,6 +96,24 @@ class TimelyStorageTest {
         assertEquals(600, day[moving.id]?.startTimeMinutes)
     }
 
+    @Test fun undoingAPlanRestoresBlocksAndRemovesNewOnes() = runBlocking {
+        val repo = PlannerRepository(AppDatabase.getDatabase(context), context)
+        val date = "2026-12-16"
+        val long = TaskBlockEntity(id = 601, title = "Essay", dateString = date, startTimeMinutes = 0, durationMinutes = 240, isBacklog = true)
+        repo.insertTasks(listOf(long))
+        // A split: part 1 keeps the id, part 2 is a new row.
+        val plan = listOf(
+            long.copy(title = "Essay (Part 1)", startTimeMinutes = 540, durationMinutes = 110, isBacklog = false),
+            long.copy(id = 0, title = "Essay (Part 2)", startTimeMinutes = 780, durationMinutes = 130, isBacklog = false)
+        )
+        val created = repo.applySchedule(plan, setOf(long.id))
+        assertEquals(1, created.size)
+        assertEquals(2, repo.getAllTasks().first().count { it.dateString == date })
+        repo.undoSchedule(listOf(long), created)
+        val after = repo.getAllTasks().first().filter { it.dateString == date }
+        assertEquals(listOf(long), after)
+    }
+
     @Test fun alarmsLiveInDeviceProtectedStorageAndMigrate() {
         val legacy = ClockAlarm(id = "legacy", minute = 390, days = 127, enabled = false)
         context.getSharedPreferences("clock_alarms", Context.MODE_PRIVATE).edit()

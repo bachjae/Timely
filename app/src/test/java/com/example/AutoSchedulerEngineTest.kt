@@ -144,4 +144,23 @@ class AutoSchedulerEngineTest {
         assertTrue(parts.any { it.id == 7L })
         assertEquals(180, parts.sumOf { it.durationMinutes })
     }
+
+    @Test
+    fun `a block after working hours leaves the day free`() {
+        val dinner = TaskBlockEntity(id = 1, title = "Dinner", dateString = "2026-01-08", startTimeMinutes = 1140, durationMinutes = 60, isPinned = true)
+        val slots = AutoSchedulerEngine.findAvailableSlots(listOf(dinner), 480, 1020)
+        assertEquals(listOf(480 to 1020), slots.map { it.start to it.end })
+        val work = TaskBlockEntity(id = 2, title = "Report", dateString = "2026-01-08", startTimeMinutes = 0, durationMinutes = 60, isBacklog = true)
+        val result = AutoSchedulerEngine.autoScheduleDay("2026-01-08", listOf(dinner), listOf(work), dayStartMinutes = 480, dayEndMinutes = 1020)
+        assertFalse(result.first { it.id == 2L }.isBacklog)
+    }
+
+    @Test
+    fun `an overnight window never plans into time already gone`() {
+        val work = TaskBlockEntity(id = 2, title = "Shift notes", dateString = "2026-01-08", startTimeMinutes = 0, durationMinutes = 180, isBacklog = true)
+        // At noon with 22:00-06:00 hours, only 22:00-24:00 is left today: three hours don't fit.
+        val result = AutoSchedulerEngine.autoScheduleDay("2026-01-08", emptyList(), listOf(work), dayStartMinutes = 1320, dayEndMinutes = 360, notBeforeMinutes = 720)
+        assertTrue(result.first { it.id == 2L }.isBacklog || result.none { !it.isBacklog && it.startTimeMinutes < 720 })
+        assertTrue(result.filter { !it.isBacklog }.all { it.startTimeMinutes >= 720 })
+    }
 }

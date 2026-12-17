@@ -88,12 +88,15 @@ object AiParsers {
 
     private val WORD = Regex("[\\p{L}\\d]+")
 
-    /** True when most of [phrase]'s words were actually typed, so the model didn't invent it. */
+    /**
+     * True when every word of [phrase] was actually typed, so the model didn't invent or swap any
+     * of it ("Call Bob" for "Call Alice"). The model may only drop words, never add them.
+     */
     internal fun grounded(phrase: String, input: String): Boolean {
         val typed = WORD.findAll(input.lowercase()).map { it.value }.toSet()
         val words = WORD.findAll(phrase.lowercase()).map { it.value }.filter { it.length > 1 }.toList()
         if (words.isEmpty()) return false
-        return words.count { it in typed } * 2 >= words.size
+        return words.all { it in typed }
     }
 
     /**
@@ -103,6 +106,8 @@ object AiParsers {
      */
     fun parseSmartAdd(output: String, input: String, now: LocalDateTime): SmartAddProposal? {
         val obj = parseObject(output) ?: return null
+        // No recognisable answer: let the bundled model and the rule parser handle it.
+        val kind = obj.str("kind")?.lowercase()?.takeIf { it == "event" || it == "reminder" } ?: return null
         val rule = QuickAddParser.parse(input, now)
 
         val place = obj.str("place")?.take(100)?.takeIf { grounded(it, input) }
@@ -126,9 +131,7 @@ object AiParsers {
             }
         }
 
-        val wantsEvent = obj.str("kind")?.lowercase() == "event"
-        // A block on the calendar needs a start time.
-        val isEvent = wantsEvent && dueAt != null && !allDay
+        val wantsEvent = kind == "event"
         val duration = (obj.int("duration") ?: 60).let { if (it in 5..720) it else 60 }
 
         val mode = when (obj.str("mode")?.lowercase()) {
@@ -152,6 +155,9 @@ object AiParsers {
             }
         }
 
+        // A block on the calendar needs a start time, and blocks don't repeat: a repeating line
+        // stays a reminder so its repeat isn't lost.
+        val isEvent = wantsEvent && dueAt != null && !allDay && repeat == Repeat.NONE
         return SmartAddProposal(
             isEvent = isEvent,
             title = title,

@@ -11,13 +11,16 @@ import kotlinx.coroutines.withContext
 class OfflinePlanner(private val model: MiniLm) {
     suspend fun smartAdd(text: String, savedNames: List<String>): SmartAddProposal? = withContext(Dispatchers.Default) {
         val rule = QuickAddParser.parse(text)
+        var title = rule.title
         val place = savedNames.firstOrNull { name ->
-            listOf("at", "near", "to").any { rule.title.endsWith(" $it $name", ignoreCase = true) }
+            listOf("at", "near", "to").firstOrNull { title.endsWith(" $it $name", ignoreCase = true) }
+                ?.also { title = title.dropLast(" $it $name".length).trim() } != null
         }
+        if (title.isBlank()) title = rule.title
         val event = rule.dueAt != null && !rule.isAllDay && rule.repeatRule == Repeat.NONE &&
-            model.classify(rule.title) == MiniLm.Intent.EVENT
+            model.classify(title) == MiniLm.Intent.EVENT
         if (!event && place == null) return@withContext null
-        SmartAddProposal(event, rule.title, rule.dueAt, rule.isAllDay, 60, place,
+        SmartAddProposal(event, title, rule.dueAt, rule.isAllDay, 60, place,
             "DRIVING", rule.repeatRule, rule.repeatDetail)
     }
 

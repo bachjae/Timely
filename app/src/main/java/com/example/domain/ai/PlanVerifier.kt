@@ -30,7 +30,11 @@ object PlanVerifier {
         earliestMinutes: Int = dayStartMinutes
     ): Outcome {
         val byId = flexible.associateBy { it.id }
-        val placed = fixed.map { it.startTimeMinutes to it.startTimeMinutes + it.durationMinutes }.toMutableList()
+        // A fixed block also occupies its journey there and any buffer after it.
+        val placed = fixed.map {
+            it.startTimeMinutes - it.travelTimeMinutes.coerceAtLeast(0) to
+                it.startTimeMinutes + it.durationMinutes + it.bufferMinutes.coerceAtLeast(0)
+        }.toMutableList()
         val accepted = mutableListOf<TaskBlockEntity>()
         val used = mutableSetOf<Long>()
         var rejected = 0
