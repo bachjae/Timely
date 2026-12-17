@@ -8,7 +8,10 @@ import okhttp3.Request
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-import java.util.TimeZone
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.TimeUnit
 
 /**
@@ -43,7 +46,7 @@ object IcsCalendarImporter {
         .build()
 
     /** Fetches the given .ics URL (plain HTTPS GET, no auth headers) and parses its VEVENTs. */
-    suspend fun fetchAndParse(url: String): ImportResult = withContext(Dispatchers.IO) {
+    suspend fun fetchAndParse(url: String, fromMillis: Long, toMillis: Long): ImportResult = withContext(Dispatchers.IO) {
         val normalizedUrl = normalizeUrl(url.trim())
         if (normalizedUrl == null) {
             return@withContext ImportResult.Failure("That doesn't look like a calendar link. Paste the .ics / \"secret address in iCal format\" URL from your calendar app.")
@@ -55,11 +58,7 @@ object IcsCalendarImporter {
                     return@withContext ImportResult.Failure("Calendar server returned ${response.code}. Check the link is still valid and publicly shared.")
                 }
                 val body = response.body?.string().orEmpty()
-                if (body.isBlank() || !body.contains("BEGIN:VCALENDAR")) {
-                    return@withContext ImportResult.Failure("That link didn't return a valid .ics calendar feed.")
-                }
-                val events = parseIcs(body)
-                ImportResult.Success(events)
+                parseFeed(body, fromMillis, toMillis)
             }
         } catch (e: Exception) {
             ImportResult.Failure("Couldn't reach that calendar (${e.message ?: "network error"}). Check your connection and the link.")
@@ -77,59 +76,168 @@ object IcsCalendarImporter {
         return withScheme
     }
 
-    /** Minimal RFC 5545 parser: unfolds continuation lines, then reads VEVENT blocks. */
-    fun parseIcs(rawText: String): List<IcsEvent> {
-        val unfolded = unfoldLines(rawText)
-        val events = mutableListOf<IcsEvent>()
+    internal fun parseFeed(body: String, fromMillis: Long, toMillis: Long): ImportResult {
+        val lines = unfoldLines(body.trim().removePrefix("\uFEFF"))
+        if (lines.firstOrNull() != "BEGIN:VCALENDAR" || lines.lastOrNull() != "END:VCALENDAR") {
+            return ImportResult.Failure("Invalid or incomplete calendar feed.")
+        }
+        return ImportResult.Success(parseEvents(lines, fromMillis, toMillis))
+    }
 
-        var inEvent = false
-        var uid = ""
-        var summary = ""
-        var description = ""
-        var location = ""
-        var dtStart: Long? = null
-        var dtEnd: Long? = null
-        var allDay = false
+    fun parseIcs(rawText: String, fromMillis: Long = Long.MIN_VALUE, toMillis: Long = Long.MAX_VALUE) =
+        parseEvents(unfoldLines(rawText), fromMillis, toMillis)
 
-        for (line in unfolded) {
+    private val timestamp = DateTimeFormatter.ofPattern("uuuuMMdd'T'HHmmss", Locale.US)
+        .withResolverStyle(ResolverStyle.STRICT)
+
+    private data class Field(val header: String, val value: String, val zones: CalendarZones) {
+        val name = header.substringBefore(';').uppercase()
+        val dateOnly get() = value.length == 8
+
+        fun rules(defaultZone: java.time.zone.ZoneRules = ZoneId.systemDefault().rules): java.time.zone.ZoneRules {
+            val params = header.split(';').drop(1).associate {
+                it.substringBefore('=').uppercase() to it.substringAfter('=').trim('"')
+            }
+            if ("VALUE" in params) require(params["VALUE"] == if (dateOnly) "DATE" else "DATE-TIME")
+            if (dateOnly) return ZoneId.systemDefault().rules
+            if (value.endsWith('Z')) return ZoneOffset.UTC.rules
+            return params["TZID"]?.let { zones.rules(it) } ?: defaultZone
+        }
+
+        fun local(): LocalDateTime = if (dateOnly)
+            LocalDate.parse(value, DateTimeFormatter.BASIC_ISO_DATE).atStartOfDay()
+        else LocalDateTime.parse(value.removeSuffix("Z"), timestamp)
+
+        fun instant(zone: java.time.zone.ZoneRules = rules()) = local().resolve(zone)
+    }
+
+    // getOffset uses the earlier offset at overlaps and the pre-gap offset in gaps, like atZone.
+    private fun LocalDateTime.resolve(zone: java.time.zone.ZoneRules) = toInstant(zone.getOffset(this))
+
+    private fun parseEvents(lines: List<String>, from: Long, to: Long): List<IcsEvent> {
+        val events = linkedMapOf<String, IcsEvent>()
+        val overrides = mutableMapOf<String, IcsEvent?>()
+        val zones = CalendarZones(lines)
+        val fields = mutableListOf<Field>()
+        var depth = 0
+        for (line in lines) {
             when {
-                line.startsWith("BEGIN:VEVENT") -> {
-                    inEvent = true
-                    uid = ""; summary = ""; description = ""; location = ""; dtStart = null; dtEnd = null; allDay = false
-                }
-                line.startsWith("END:VEVENT") -> {
-                    if (inEvent && dtStart != null) {
-                        val end = dtEnd ?: (dtStart + if (allDay) 24 * 60 * 60 * 1000L else 60 * 60 * 1000L)
-                        events.add(
-                            IcsEvent(
-                                uid = uid.ifBlank { "${summary}_$dtStart" },
-                                summary = summary.ifBlank { "Untitled event" },
-                                description = description,
-                                location = location,
-                                startMillis = dtStart,
-                                endMillis = end,
-                                isAllDay = allDay
-                            )
-                        )
+                line == "BEGIN:VEVENT" -> { fields.clear(); depth = 1 }
+                depth == 0 -> continue
+                line.startsWith("BEGIN:") -> depth++
+                line.startsWith("END:") -> {
+                    depth--
+                    if (depth == 0 && line == "END:VEVENT") {
+                        try {
+                            expand(fields, from, to, events, overrides)
+                        } catch (_: DateTimeException) {
+                            // Invalid dates or unknown zones invalidate only this event.
+                        } catch (_: IllegalArgumentException) {
+                            // Invalid value type or recurrence parameter.
+                        }
                     }
-                    inEvent = false
                 }
-                !inEvent -> { /* ignore VCALENDAR/VTIMEZONE/etc properties */ }
-                line.startsWith("UID:") -> uid = line.removePrefix("UID:").trim()
-                line.startsWith("SUMMARY:") -> summary = unescapeText(line.removePrefix("SUMMARY:"))
-                line.startsWith("DESCRIPTION:") -> description = unescapeText(line.removePrefix("DESCRIPTION:"))
-                line.startsWith("LOCATION:") -> location = unescapeText(line.removePrefix("LOCATION:"))
-                line.startsWith("DTSTART") -> {
-                    val (millis, isDate) = parseIcsDateTime(line)
-                    dtStart = millis
-                    allDay = isDate
-                }
-                line.startsWith("DTEND") -> {
-                    dtEnd = parseIcsDateTime(line).first
-                }
+                depth == 1 -> fields += Field(line.substringBefore(':'), line.substringAfter(':').trim(), zones)
             }
         }
-        return events
+        for ((id, replacement) in overrides) {
+            if (replacement == null) events.remove(id) else events[id] = replacement
+        }
+        return events.values.toList()
+    }
+
+    private fun expand(
+        fields: List<Field>, from: Long, to: Long,
+        events: MutableMap<String, IcsEvent>, overrides: MutableMap<String, IcsEvent?>
+    ) {
+        fun field(name: String) = fields.firstOrNull { it.name == name }
+        fun text(name: String) = unescapeText(field(name)?.value.orEmpty())
+        val original = field("RECURRENCE-ID")?.instant()?.toEpochMilli()
+        val uid = text("UID")
+        if (text("STATUS") == "CANCELLED") {
+            if (original != null) overrides["$uid#$original"] = null
+            return
+        }
+        val startField = field("DTSTART") ?: return
+        val zone = startField.rules()
+        val start = startField.local()
+        val startInstant = start.resolve(zone)
+        val allDay = startField.dateOnly
+        val end = field("DTEND")?.instant() ?: if (allDay) start.plusDays(1).resolve(zone) else startInstant.plusSeconds(3600)
+        val duration = Duration.between(startInstant, end).toMillis()
+        if (duration < 0) return
+        val base = uid.ifBlank { "${text("SUMMARY")}_${startInstant.toEpochMilli()}" }
+        val event = IcsEvent(base, text("SUMMARY").ifBlank { "Untitled event" }, text("DESCRIPTION"),
+            text("LOCATION"), startInstant.toEpochMilli(), end.toEpochMilli(), allDay)
+        if (original != null) {
+            val id = "$base#$original"
+            overrides[id] = event.copy(uid = id).takeIf { it.startMillis in from until to }
+            return
+        }
+        val rule = field("RRULE")?.value?.uppercase()?.split(';')?.associate {
+            it.substringBefore('=') to it.substringAfter('=')
+        }
+        if (rule == null) {
+            if (event.startMillis in from until to) events[base] = event
+            return
+        }
+        val excluded = fields.filter { it.name == "EXDATE" }.flatMap { f ->
+            f.value.split(',').map { f.copy(value = it).instant(f.rules(zone)).toEpochMilli() }
+        }.toSet()
+        val until = rule["UNTIL"]?.let {
+            val limit = Field("", it, startField.zones)
+            if (limit.dateOnly) LocalDate.parse(it, DateTimeFormatter.BASIC_ISO_DATE)
+                .plusDays(1).atStartOfDay().resolve(zone).minusMillis(1)
+            else limit.instant(limit.rules(zone))
+        }
+        val count = rule["COUNT"]?.toInt() ?: Int.MAX_VALUE
+        val interval = rule["INTERVAL"]?.toInt() ?: 1
+        require(interval > 0 && count > 0)
+        val weekly = rule["FREQ"] == "WEEKLY"
+        val days = if (weekly && "BYDAY" in rule) {
+            val names = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+            rule.getValue("BYDAY").split(',').map {
+                val index = names.indexOf(it)
+                require(index >= 0)
+                index + 1 - start.dayOfWeek.value
+            }.distinct().sorted()
+        } else listOf(0)
+        val span = ChronoUnit.DAYS.between(start.toLocalDate(), field("DTEND")?.local()?.toLocalDate() ?: start.toLocalDate().plusDays(1))
+        // Anchor each period to DTSTART so February cannot shift a Jan 31 series.
+        // COUNT includes earlier, excluded occurrences. Otherwise seek near the window.
+        val unit = when (rule["FREQ"]) {
+            "DAILY" -> ChronoUnit.DAYS
+            "WEEKLY" -> ChronoUnit.WEEKS
+            "MONTHLY" -> ChronoUnit.MONTHS
+            "YEARLY" -> ChronoUnit.YEARS
+            else -> null
+        }
+        val lower = Instant.ofEpochMilli(from).let { LocalDateTime.ofInstant(it, zone.getOffset(it)) }
+        var period = if (unit != null && "COUNT" !in rule && lower > start) {
+            (unit.between(start, lower) / interval - 1).coerceAtLeast(0) * interval
+        } else 0L
+        var emitted = 0
+        while (emitted < count) {
+            val anchor = if (unit != null) start.plus(period, unit)
+                else if (period == 0L) start else return
+            period += interval
+            if (anchor.minusDays(7).resolve(zone) >= Instant.ofEpochMilli(to)) return
+            if ((unit == ChronoUnit.MONTHS || unit == ChronoUnit.YEARS) && anchor.dayOfMonth != start.dayOfMonth) continue
+            for (offset in days) {
+                val occurrence = anchor.plusDays(offset.toLong())
+                if (occurrence < start) continue
+                val instant = occurrence.resolve(zone)
+                if (instant >= Instant.ofEpochMilli(to) || (until != null && instant > until) || emitted >= count) return
+                val ms = instant.toEpochMilli()
+                emitted++
+                if (ms < from || ms in excluded) continue
+                val id = "$base#$ms"
+                val finish = if (allDay) occurrence.plusDays(span).resolve(zone).toEpochMilli() else ms + duration
+                events[id] = event.copy(uid = id, startMillis = ms, endMillis = finish)
+                // Bound open-ended rules when parsing outside the sync service.
+                if (to == Long.MAX_VALUE && emitted >= 1000) return
+            }
+        }
     }
 
     /** RFC 5545 line folding: a line starting with a space/tab is a continuation of the previous line. */
@@ -148,37 +256,6 @@ object IcsCalendarImporter {
 
     private fun unescapeText(value: String): String =
         value.trim().replace("\\n", " ").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
-
-    /**
-     * Parses a `DTSTART[;params]:VALUE` / `DTEND[;params]:VALUE` line.
-     * Returns (epochMillis, isDateOnly). Handles floating/UTC datetimes (YYYYMMDDTHHMMSS[Z])
-     * and all-day dates (YYYYMMDD) -- ignores explicit TZID offsets (treated as device-local),
-     * which is an acceptable approximation for a personal planner import.
-     */
-    private fun parseIcsDateTime(line: String): Pair<Long, Boolean> {
-        val value = line.substringAfter(':').trim()
-        return try {
-            when {
-                value.length == 8 -> { // YYYYMMDD (all-day)
-                    val sdf = SimpleDateFormat("yyyyMMdd", Locale.US)
-                    sdf.timeZone = TimeZone.getDefault()
-                    (sdf.parse(value)?.time ?: System.currentTimeMillis()) to true
-                }
-                value.endsWith("Z") -> { // UTC datetime
-                    val sdf = SimpleDateFormat("yyyyMMdd'T'HHmmss'Z'", Locale.US)
-                    sdf.timeZone = TimeZone.getTimeZone("UTC")
-                    (sdf.parse(value)?.time ?: System.currentTimeMillis()) to false
-                }
-                else -> { // floating local datetime
-                    val sdf = SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US)
-                    sdf.timeZone = TimeZone.getDefault()
-                    (sdf.parse(value)?.time ?: System.currentTimeMillis()) to false
-                }
-            }
-        } catch (e: Exception) {
-            System.currentTimeMillis() to false
-        }
-    }
 
     /**
      * Converts parsed events within [fromMillis, toMillis) into [TaskBlockEntity] rows ready to

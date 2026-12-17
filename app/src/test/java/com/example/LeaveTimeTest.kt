@@ -20,6 +20,28 @@ import java.time.ZoneOffset
 
 class LeaveTimeTest {
 
+    @Test fun staleRoutesAreIgnored() = runTest {
+        val now = LocalDateTime.of(2026, 12, 17, 7, 30)
+        val target = TravelTargets.from(listOf(task), emptyList(), 10, now, zone = zone).single()
+        val engine = DepartureEngine({ _, _, _ -> null }, zone)
+        val prior = engine.refresh(listOf(target.copy(knownTravelMinutes = 30)), emptyMap(), null, now, millis(now)).single()
+        val changed = listOf(target.copy(destination = LatLng(51.0, 13.4)), target.copy(mode = TravelMode.WALKING))
+        assertTrue(engine.refresh(changed, mapOf(target.key to prior), null, now, millis(now)).isEmpty())
+    }
+
+    @Test fun dstTransitionsUseElapsedMinutes() {
+        val ny = java.time.ZoneId.of("America/New_York")
+        for (arrival in listOf(LocalDateTime.of(2026, 3, 8, 3, 15), LocalDateTime.of(2026, 11, 1, 2, 15))) {
+            val plan = LeaveTimeCalculator.plan(arrival, 1800.0, TravelMode.WALKING, 0, zone = ny)
+            assertEquals(arrival.atZone(ny).toInstant().minusSeconds(1800), plan.departureInstant)
+            assertEquals(1, plan.departure.hour)
+            assertEquals(45, plan.departure.minute)
+            val alert = com.example.domain.time.Dates.toMillis(arrival.toLocalDate().toString(), 540, ny)
+            assertEquals(9, java.time.Instant.ofEpochMilli(alert).atZone(ny).hour)
+        }
+    }
+
+
     private val zone = ZoneOffset.UTC
     // Thursday
     private val arrival = LocalDateTime.of(2026, 12, 17, 9, 0)

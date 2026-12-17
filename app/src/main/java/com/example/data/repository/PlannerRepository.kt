@@ -1,16 +1,20 @@
 package com.example.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CalendarSubscriptionEntity
 import com.example.data.local.DailyRitualEntity
-import com.example.data.local.HabitEntity
 import com.example.data.local.DepartureEstimateEntity
+import com.example.data.local.HabitEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.ValhallaClient
+import com.example.domain.engine.AutoSchedulerEngine
+import com.example.domain.engine.CalendarSyncService
+import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.location.Locations
 import com.example.domain.notifications.LeaveAlertWorker
 import com.example.domain.notifications.ReminderScheduler
@@ -19,9 +23,6 @@ import com.example.domain.time.Dates
 import com.example.domain.travel.DepartureEngine
 import com.example.domain.travel.TravelTargets
 import java.time.LocalDateTime
-import com.example.domain.engine.AutoSchedulerEngine
-import com.example.domain.engine.CalendarSyncService
-import com.example.domain.engine.DeviceCalendarReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -56,12 +57,10 @@ class PlannerRepository(
     )
 
     init {
-        // A new install starts genuinely empty -- onboarding and the user's own calendar
-        // provide the first content, so nothing on the schedule is ever something they
-        // didn't put there. Only the two singleton rows the app needs to run are created.
+        // A delayed first-run insert must never overwrite an onboarding choice or profile.
         CoroutineScope(Dispatchers.IO).launch {
-            if (settingsDao.getSettings() == null) {
-                settingsDao.upsert(AppSettingsEntity(id = 0))
+            database.withTransaction {
+                if (settingsDao.getSettings() == null) settingsDao.upsert(AppSettingsEntity())
             }
         }
     }
@@ -132,9 +131,64 @@ class PlannerRepository(
         taskDao.insertTasks(autoScheduled)
     }
 
-    /** Replaces a day's schedule with an accepted auto-schedule preview. */
-    suspend fun applySchedule(dateString: String, result: List<TaskBlockEntity>) {
-        taskDao.deleteTasksForDate(dateString)
+    /**
+     * Writes an accepted auto-schedule preview. Only the blocks the planner was given ([replaced])
+     * may be removed, so rows it never saw (completed backlog items dated that day) survive.
+     */
+    /** What [applyPlan] changed, so [undoPlan] can put back exactly that and nothing else. */
+    data class AppliedPlan(
+        /** Rows as they were before, for every input the plan changed or removed. */
+        val before: List<TaskBlockEntity>,
+        /** Rows as the plan wrote them, with their real ids. */
+        val written: List<TaskBlockEntity>,
+        /** Input ids the plan removed. */
+        val removed: List<Long>,
+        /** Ids of rows the plan created (split halves, habits). */
+        val created: List<Long>
+    )
+
+    /**
+     * Writes a plan made from [inputs] for [date]. In one transaction it first checks the day and
+     * the backlog still look exactly like [inputs]; if anything changed since, nothing is written
+     * and null is returned. Only changed rows are written.
+     */
+    suspend fun applyPlan(date: String, inputs: List<TaskBlockEntity>, result: List<TaskBlockEntity>): AppliedPlan? =
+        database.withTransaction {
+            if (taskDao.planInputs(date).toSet() != inputs.toSet()) return@withTransaction null
+            val old = inputs.associateBy { it.id }
+            // A plan may only rewrite rows it was given, each once; anything else is a bug upstream.
+            val planIds = result.map { it.id }.filter { it != 0L }
+            if (planIds.size != planIds.toSet().size || planIds.any { it !in old }) return@withTransaction null
+            val kept = result.mapTo(hashSetOf()) { it.id }
+            val removed = inputs.map { it.id }.filter { it !in kept }
+            removed.forEach { taskDao.deleteTaskById(it) }
+            val changed = result.filter { it.id == 0L || old[it.id] != it }
+            val ids = taskDao.insertTasks(changed)
+            val written = changed.mapIndexed { i, t -> if (t.id == 0L) t.copy(id = ids[i]) else t }
+            AppliedPlan(
+                before = inputs.filter { it.id in removed || (it.id in kept && result.first { r -> r.id == it.id } != it) },
+                written = written,
+                removed = removed,
+                created = changed.indices.filter { changed[it].id == 0L }.map { ids[it] }
+            )
+        }
+
+    /**
+     * Reverts [plan] if every row it wrote is still as it left it and nothing it removed has come
+     * back. Returns false, changing nothing, when something was edited, synced or completed since.
+     */
+    suspend fun undoPlan(plan: AppliedPlan): Boolean = database.withTransaction {
+        if (plan.written.any { taskDao.getTaskById(it.id) != it }) return@withTransaction false
+        if (plan.removed.any { taskDao.getTaskById(it) != null }) return@withTransaction false
+        plan.created.forEach { taskDao.deleteTaskById(it) }
+        taskDao.insertTasks(plan.before)
+        true
+    }
+
+    /** Writes a plan's rows without checks; for callers that own the whole day. */
+    suspend fun applySchedule(result: List<TaskBlockEntity>, replaced: Collection<Long>) = database.withTransaction {
+        val kept = result.mapTo(hashSetOf()) { it.id }
+        replaced.filter { it != 0L && it !in kept }.forEach { taskDao.deleteTaskById(it) }
         taskDao.insertTasks(result)
     }
 
@@ -190,7 +244,7 @@ class PlannerRepository(
     suspend fun saveSettings(settings: AppSettingsEntity) = settingsDao.upsert(settings)
 
     /** Read-modify-write against the persisted row so concurrent toggles can't clobber each other. */
-    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) = database.withTransaction {
         val current = settingsDao.getSettings() ?: AppSettingsEntity()
         settingsDao.upsert(transform(current))
     }
@@ -269,7 +323,16 @@ class PlannerRepository(
 
     fun observePlaces(): Flow<List<SavedPlaceEntity>> = placeDao.observeAll()
 
-    suspend fun savePlace(place: SavedPlaceEntity): Long = placeDao.upsert(place)
+    /**
+     * A place with an id (Move, or Undo of a delete) updates that row. A new place replaces the one
+     * place with the same name, as the Save sheet says. With several, it can't tell which one is
+     * meant, so it is added alongside them.
+     */
+    suspend fun savePlace(place: SavedPlaceEntity): Long = database.withTransaction {
+        if (place.id != 0L) return@withTransaction placeDao.upsert(place)
+        val existing = placeDao.getAll().filter { it.name.equals(place.name, true) }
+        placeDao.upsert(place.copy(id = existing.singleOrNull()?.id ?: 0L))
+    }
 
     suspend fun deletePlace(id: Long) = placeDao.deleteById(id)
 

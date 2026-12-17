@@ -10,12 +10,12 @@ import com.example.data.repository.PlannerRepository
 import com.example.domain.time.Dates
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingEvent
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 
 private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -113,6 +113,16 @@ class ReminderActionReceiver : BroadcastReceiver() {
 /** Alarms and geofences don't survive a reboot or an app update; re-arm them. */
 class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action !in setOf(
+                Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+                Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED,
+                android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+            )) return
+        // AlarmBootReceiver re-arms clock alarms at boot, including before the first unlock.
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) com.example.domain.alarm.Alarms.restore(context)
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            com.example.domain.focus.FocusRules.restore(context)
+        }
         async {
             repository(context).rearmAllReminders()
             BackgroundWork.schedule(context)

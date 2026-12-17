@@ -1,10 +1,28 @@
 # Timely
 
-**Reminders, calendar and maps in one app — and it tells you when to leave.** Timely is a dark, greyscale, liquid-glass Android app. Type a reminder the way you'd say it, see your day on a timeline, and get turn-by-turn directions that show which lane to be in.
+**Reminders, calendar and maps in one app — and it tells you when to leave.** Timely is an Android planner with a greyscale interface. Type a reminder the way you'd say it, see your day on a timeline, and get turn-by-turn directions that show which lane to be in.
+
+![Timely welcome, Today, Calendar and Focus with sample data](docs/design/greyscale-preview.jpg)
 
 ## Install
 
-Grab the latest APK from [Releases](../../releases) on an Android 8.0+ phone and open it. Builds are demo pre-releases for now.
+For the published demo, open [Releases](../../releases) on an Android 8.0+ phone. To try this branch alongside the demo, use the ARM64 preview command below. **Timely Preview** has separate local data and permissions.
+
+## Getting started
+
+During setup, choose **Find calendars** to pick individual Google, Samsung, Outlook or other calendars already synced to Android. Timely reads them without writing changes back. You can also subscribe to an ICS or webcal feed. Skip any step and revisit calendars from the Calendar toolbar.
+
+- **Today** has an alarm clock beside the profile button. Choose a time, optional label and repeating weekdays. Enable notifications and exact alarms when requested. Allow full-screen alarms for lock-screen controls on Android 14 and newer. Ringing alarms use alarm volume, vibrate, and stop after ten minutes. Snooze adds nine minutes.
+- **Map** lets you set Home, Work and custom bookmarks from a search, current position or a long press. Search accepts coordinates in latitude, longitude order. Suggestions use Photon. Submitting a search adds Nominatim matches. Search text and location bias go to public map services. Directions and travel estimates also require network access.
+- **Driving** shows lane arrows and speaks the lane choice with Android text-to-speech when the route supplies recommendations. The route preview indicates coverage. Lane and voice availability depend on road data and the phone's English speech engine. Always follow road signs.
+- **Focus → App limits** lets you select apps to pause using weekday hours (including overnight) or a radius around a saved place. Create multiple rules to combine schedules and places. The optional Accessibility service checks app package names on window changes and sends you Home during an active rule. It cannot read screen contents. Disable it in Android Accessibility at any time. Android may restrict this setting for sideloaded apps. This is a voluntary focus aid and can be bypassed.
+- Place rules store a snapshot of the chosen pin. They require precise location, background access and Google Play services. Android can delay geofence updates. Edit the rule to move a pin. App limits and the Pomodoro timer are independent.
+
+## On-device model
+
+The APK includes the Apache-licensed, quantized **all-MiniLM-L6-v2** sentence encoder. No account, token, model download or cloud inference is required. It classifies English entries against example phrases, helps distinguish appointments from reminders, and suggests time slots for Auto-plan. The date parser, schedule checks and travel calculations run separately. The editor asks you to confirm new appointments. Uncertain inputs fall back to the usual planner.
+
+Model provenance, hashes and license are in [assets/minilm](app/src/main/assets/minilm/NOTICE.txt). You can turn off local AI or import an optional compatible Gemma file in Settings. Existing imported bundles remain usable.
 
 ## What it does
 
@@ -33,6 +51,7 @@ Kotlin, Jetpack Compose, Room and WorkManager.
 git clone https://github.com/bachjae/Timely.git
 cd Timely
 ./gradlew assembleDebug
+./gradlew assembleDebug -PtimelyPreview=true  # Optional ARM64 preview, separate app and data
 ./gradlew recordRoborazziDebug   # unit tests + screenshots in app/build/screenshots
 ```
 

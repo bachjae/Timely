@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -20,7 +19,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -28,11 +31,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import com.example.data.local.AppDatabase
 import com.example.data.repository.PlannerRepository
+import com.example.domain.alarm.Alarms
 import com.example.domain.notifications.AppNotifications
 import com.example.domain.notifications.BackgroundWork
 import com.example.domain.notifications.LeaveAlertWorker
@@ -41,6 +45,8 @@ import com.example.ui.components.LocalBackdrop
 import com.example.ui.components.ToastBar
 import com.example.ui.components.backdropSource
 import com.example.ui.components.rememberBackdrop
+import com.example.ui.map.MapScreen
+import com.example.ui.screens.AlarmSheet
 import com.example.ui.screens.AutoSchedulePreviewSheet
 import com.example.ui.screens.CalendarScreen
 import com.example.ui.screens.FocusScreen
@@ -51,10 +57,10 @@ import com.example.ui.screens.ReminderEditorSheet
 import com.example.ui.screens.TaskEditorSheet
 import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.WrapupDialog
-import com.example.ui.map.MapScreen
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyTheme
 import com.example.ui.viewmodel.FocusViewModel
+import com.example.ui.viewmodel.ProfilePage
 import com.example.ui.viewmodel.MapViewModel
 import com.example.ui.viewmodel.NavigateRequest
 import com.example.ui.viewmodel.PlannerViewModel
@@ -81,21 +87,58 @@ class MainActivity : ComponentActivity() {
     private val focus: FocusViewModel by viewModels { factory }
     private val map: MapViewModel by viewModels { factory }
 
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    // Android shows one permission dialog at a time and drops a second request made while one is
+    // up, so prompts asked together (location, then notifications on Save) run one after another.
+    // Prompts run one at a time; the queue is kept by name across rotation.
+    private enum class Ask { NOTIFICATIONS, CALENDAR, LOCATION, BACKGROUND_LOCATION }
+    private val prompts = com.example.domain.PromptQueue<Ask> { request ->
+        when (request) {
+            Ask.NOTIFICATIONS -> notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            Ask.CALENDAR -> calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+            Ask.LOCATION -> locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            Ask.BACKGROUND_LOCATION -> backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+    private fun ask(request: Ask) { prompts.ask(request) }
+    private fun answered(request: Ask) { prompts.answered(request) }
+
+    override fun onPause() {
+        prompts.onPause()
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_ASKING, prompts.showing?.name)
+        outState.putStringArrayList(KEY_QUEUED, ArrayList(prompts.queued.map { it.name }))
+    }
+    private fun granted(permission: String) =
+        androidx.core.content.ContextCompat.checkSelfPermission(this, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { answered(Ask.NOTIFICATIONS) }
     private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         planner.scanDeviceCalendars()
+        answered(Ask.CALENDAR)
     }
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        map.locate()
+        map.onLocationPermission()
         planner.refreshDeparturesNow()
         LeaveAlertWorker.enqueue(applicationContext, 0)
+        answered(Ask.LOCATION)
     }
     private val backgroundLocationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        answered(Ask.BACKGROUND_LOCATION)
         planner.viewModelScopeRearm()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.let { saved ->
+            prompts.restore(
+                saved.getString(KEY_ASKING)?.let { runCatching { Ask.valueOf(it) }.getOrNull() },
+                saved.getStringArrayList(KEY_QUEUED).orEmpty().mapNotNull { runCatching { Ask.valueOf(it) }.getOrNull() }
+            )
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -107,14 +150,12 @@ class MainActivity : ComponentActivity() {
 
         val permissions = Permissions(
             notifications = {
-                if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) ask(Ask.NOTIFICATIONS)
             },
-            calendar = { calendarPermission.launch(Manifest.permission.READ_CALENDAR) },
-            location = {
-                locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-            },
+            calendar = { ask(Ask.CALENDAR) },
+            location = { ask(Ask.LOCATION) },
             backgroundLocation = {
-                if (Build.VERSION.SDK_INT >= 29) backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                if (Build.VERSION.SDK_INT >= 29) ask(Ask.BACKGROUND_LOCATION)
             }
         )
 
@@ -134,12 +175,18 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        prompts.onResume()
+        com.example.domain.focus.FocusRules.revalidate(applicationContext)
         focus.onResume()
         planner.refreshDeparturesNow()
     }
 
     /** "Navigate" from a leave alert opens the map on that destination. */
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == Alarms.OPEN) {
+            planner.showAlarms(true)
+            intent.action = null
+        }
         if (intent?.getStringExtra(AppNotifications.EXTRA_ACTION) == AppNotifications.ACTION_NAVIGATE) {
             planner.requestNavigate(
                 NavigateRequest(
@@ -153,6 +200,11 @@ class MainActivity : ComponentActivity() {
             )
             intent.removeExtra(AppNotifications.EXTRA_ACTION)
         }
+    }
+
+    private companion object {
+        const val KEY_ASKING = "permission_asking"
+        const val KEY_QUEUED = "permission_queued"
     }
 }
 
@@ -198,35 +250,40 @@ fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewMode
     BackHandler(enabled = chrome.tab != Tab.TODAY && !navigating && mapUi.preview == null) { planner.setTab(Tab.TODAY) }
 
     CompositionLocalProvider(LocalBackdrop provides backdrop) {
-        Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+        // Measure system bars, cutouts and IME once. Each tab gets only the space
+        // left above the actual dock, including on three-button navigation devices.
+        val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        // Each tab keeps its own view choices (Week, Reminders…) while another tab is shown.
+        val tabState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        Column(Modifier.fillMaxSize().background(TimelyColors.Canvas).safeDrawingPadding()) {
+            Box(Modifier.fillMaxWidth().weight(1f).backdropSource(backdrop)) {
                 AnimatedContent(
                     targetState = chrome.tab,
                     transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) },
                     label = "tabs"
                 ) { tab ->
-                    when (tab) {
-                        Tab.TODAY -> TodayScreen(planner, focus)
-                        Tab.CALENDAR -> CalendarScreen(planner)
-                        Tab.MAP -> MapScreen(planner, map)
-                        Tab.FOCUS -> FocusScreen(planner, focus)
+                    tabState.SaveableStateProvider(tab.name) {
+                        when (tab) {
+                            Tab.TODAY -> TodayScreen(planner, focus)
+                            Tab.CALENDAR -> CalendarScreen(planner)
+                            Tab.MAP -> MapScreen(planner, map)
+                            Tab.FOCUS -> FocusScreen(planner, focus)
+                        }
                     }
                 }
             }
 
-            if (!navigating && mapUi.preview == null) {
-                Column(Modifier.align(Alignment.BottomCenter)) {
-                    ToastBar(chrome.toast, planner::clearToast)
-                    BottomDock(chrome.tab, planner::setTab)
-                }
-            } else if (chrome.tab != Tab.MAP) {
-                ToastBar(chrome.toast, planner::clearToast, Modifier.align(Alignment.BottomCenter))
+            // The Calendars page shows its own sync messages above the modal sheet.
+            if (!(chrome.profileOpen && chrome.profilePage == ProfilePage.SYNC)) ToastBar(chrome.toast, planner::clearToast)
+            if (!keyboardOpen && !navigating && mapUi.preview == null) {
+                BottomDock(chrome.tab, planner::setTab)
             }
         }
 
+        if (chrome.alarmsOpen) AlarmSheet { planner.showAlarms(false) }
         if (chrome.profileOpen) ProfileSheet(planner)
         chrome.editingTask?.let { TaskEditorSheet(planner, it) }
-        chrome.editingReminder?.let { ReminderEditorSheet(planner, it) }
+        chrome.editingReminder?.let { ReminderEditorSheet(planner, it, chrome.reminderShortcut) }
         chrome.autoPreview?.let { AutoSchedulePreviewSheet(planner, it) }
         if (chrome.kickoffOpen) KickoffDialog(planner)
         if (chrome.wrapupOpen) WrapupDialog(planner)

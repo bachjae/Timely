@@ -25,18 +25,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.LocalPermissions
+import com.example.ui.components.GlassCard
 import com.example.ui.components.IconAction
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.glass
-import com.example.ui.screens.onboarding.AiSetup
 import com.example.ui.screens.onboarding.DaySetup
 import com.example.ui.screens.onboarding.PermissionSetup
 import com.example.ui.screens.onboarding.WelcomePreview
@@ -56,8 +56,7 @@ fun OnboardingScreen(planner: PlannerViewModel) {
     var buffer by rememberSaveable { mutableIntStateOf(10) }
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
     var askedLocation by rememberSaveable { mutableStateOf(false) }
-    // Keep an unfinished secret out of saved instance state and preferences.
-    var token by remember(planner) { mutableStateOf(planner.ai.token) }
+    val chrome by planner.chrome.collectAsState()
     val permissions = LocalPermissions.current
     val focus = LocalFocusManager.current
     val back = {
@@ -70,8 +69,13 @@ fun OnboardingScreen(planner: PlannerViewModel) {
     }
     BackHandler(enabled = step > 0, onBack = back)
 
+    if (step == 0) {
+        WelcomePreview(onContinue = { step = 1 }, onSkip = finish)
+        return
+    }
+
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(TimelyColors.Canvas).safeDrawingPadding().imePadding(),
+        Modifier.fillMaxSize().background(TimelyColors.Canvas).safeDrawingPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
         val width = minOf(maxWidth, 480.dp)
@@ -79,7 +83,7 @@ fun OnboardingScreen(planner: PlannerViewModel) {
         val gutter = if (width < 360.dp) Space.m else Space.Gutter
         val compactHeight = height < 660.dp
         Column(Modifier.widthIn(max = 480.dp).fillMaxSize()) {
-            StepProgress(step, Modifier.padding(horizontal = gutter, vertical = if (compactHeight) Space.s else Space.xl))
+            StepProgress(step - 1, Modifier.padding(horizontal = gutter, vertical = if (compactHeight) Space.s else Space.xl))
             AnimatedContent(
                 targetState = step,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -92,26 +96,22 @@ fun OnboardingScreen(planner: PlannerViewModel) {
             ) { page ->
                 Column(
                     Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                        .padding(if (page == 0) PaddingValues(0.dp) else PaddingValues(gutter, Space.l)),
+                        .padding(PaddingValues(gutter, Space.l)),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     when (page) {
-                        0 -> {
-                            WelcomePreview(width < 396.dp, height)
-                            OnboardingTitle(
-                                "Welcome to Timely", "Plan your day. Know when to leave.",
-                                Modifier.padding(horizontal = gutter, vertical = Space.s),
-                                small = width < 360.dp
-                            )
+                        1 -> {
+                            OnboardingTitle("Your calendars", "Bring your plans into one timeline. Access is read-only and optional.")
+                            Spacer(Modifier.height(Space.xxl))
+                            GlassCard(Modifier.fillMaxWidth()) { Column { SyncPage(planner) } }
                         }
-                        1 -> DaySetup(dayStart, dayEnd, buffer, { dayStart = it }, { dayEnd = it }, { buffer = it })
-                        2 -> PermissionSetup(
+                        2 -> DaySetup(dayStart, dayEnd, buffer, { dayStart = it }, { dayEnd = it }, { buffer = it })
+                        3 -> PermissionSetup(
                             askedNotifications, askedLocation, compactHeight,
                             onNotifications = { askedNotifications = true; permissions.notifications() },
                             onLocation = { askedLocation = true; permissions.location() }
                         )
-                        3 -> AiSetup(planner, token, { token = it }, onSkip = finish)
                     }
                 }
             }
@@ -120,15 +120,17 @@ fun OnboardingScreen(planner: PlannerViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(Space.m),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (step > 0) {
-                    IconAction(
-                        Icons.AutoMirrored.Rounded.ArrowBack, "Back", back,
-                        Modifier.size(52.dp).glass(RoundedCornerShape(Radii.Button), shadow = false)
-                    )
-                }
+                IconAction(
+                    Icons.AutoMirrored.Rounded.ArrowBack, "Back", back,
+                    Modifier.size(52.dp).glass(RoundedCornerShape(Radii.Button), shadow = false)
+                )
                 val last = step == StepCount - 1
-                val label = if (last) "Start using Timely" else "Continue"
-                // PrimaryButton is single-line. Let the longer final label wrap at large text sizes.
+                val label = when {
+                    last -> "Open Today"
+                    step == 1 && chrome.isSyncing -> "Importing…"
+                    else -> "Continue"
+                }
+                // Let the longer final label wrap at large text sizes.
                 if (last && width - gutter * 2 - 104.dp < 144.dp * LocalDensity.current.fontScale) {
                     Text(
                         label,
@@ -138,7 +140,7 @@ fun OnboardingScreen(planner: PlannerViewModel) {
                         style = TimelyType.BodyStrong, color = TimelyColors.Inverse, textAlign = TextAlign.Center
                     )
                 } else {
-                    PrimaryButton(label, { if (last) finish() else step++ }, Modifier.weight(1f))
+                    PrimaryButton(label, { focus.clearFocus(); if (last) finish() else step++ }, Modifier.weight(1f), enabled = !chrome.isSyncing)
                 }
             }
         }
@@ -148,10 +150,10 @@ fun OnboardingScreen(planner: PlannerViewModel) {
 @Composable
 private fun StepProgress(step: Int, modifier: Modifier) {
     Row(
-        modifier.semantics { contentDescription = "Step ${step + 1} of $StepCount" },
+        modifier.semantics { contentDescription = "Step ${step + 1} of ${StepCount - 1}" },
         horizontalArrangement = Arrangement.spacedBy(Space.s)
     ) {
-        repeat(StepCount) { index ->
+        repeat(StepCount - 1) { index ->
             val color by animateColorAsState(
                 when {
                     index == step -> TimelyColors.Accent

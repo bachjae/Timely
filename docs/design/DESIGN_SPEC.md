@@ -1,6 +1,6 @@
 # Timely · Android design specification
 
-Kotlin · Jetpack Compose · Material 3 interaction primitives · API 24+ · dark only. Replace the entire visual theme, including launch art and notifications. Remove Timmy, portraits, accessories, moods, rewards, ranks, game scores and associated copy from every flow.
+Kotlin · Jetpack Compose · Material 3 interaction primitives · API 26+ · dark only. Replace the entire visual theme, including launch art and notifications. Remove Timmy, portraits, accessories, moods, rewards, ranks, game scores and associated copy from every flow.
 
 ## 1. Principles
 
@@ -8,7 +8,7 @@ Kotlin · Jetpack Compose · Material 3 interaction primitives · API 24+ · dar
 2. **Capture in one line.** A title is enough. Show every interpretation before saving and let the user correct it.
 3. **Keep the day honest.** Show travel, conflicts, unscheduled work and stale estimates explicitly.
 4. **Use depth for context.** Let the map or schedule continue beneath floating controls. Keep reading surfaces still and text sharp.
-5. **Reserve blue for progress and direction.** Only the route, recommended lanes and primary focus arc emit blue light.
+5. **Keep the palette greyscale.** Use white for the route, selected controls and the timer arc. Mark recommended lanes with an outline, underline and spoken or written guidance.
 
 ## 2. Foundations
 
@@ -26,16 +26,16 @@ Hex is sRGB followed by opacity. Disable dynamic color, tonal elevation tint and
 
 | Token | Value | Use |
 |---|---|---|
-| Canvas / well | #0B0B0B 100% / #101010 100% | Page / recessed track |
-| Solid / raised | #181818 100% / #252525 100% | Reading panel / nested control |
+| Canvas / well | #090909 100% / #131313 100% | Page / recessed track |
+| Solid / raised | #191919 100% / #2A2A2A 100% | Reading panel / nested control |
 | Glass 1 / 2 / 3 | #181818 80% / #161616 86% / #1C1C1C 92% | Card / floating chrome / modal |
 | Scrim / legibility veil | #000000 60% / #101010 90% | Behind modal / behind map text |
-| Primary / secondary / muted | #F8F8F8 100% / #CECECE 100% / #B4B4B4 100% | Heading / body / metadata, hint |
-| Disabled / inverse | #828282 100% / #101010 100% | Inert only / on light fill |
+| Primary / secondary / muted | #F7F7F7 100% / #CCCCCC 100% / #A8A8A8 100% | Heading / body / metadata, hint |
+| Disabled / inverse | #909090 100% / #101010 100% | Inert only / on light fill |
 | Hairline / divider / control | #FFFFFF 16% / #FFFFFF 10% / #969696 100% | Edge / decorative rule / required outline |
 | Selected / pressed | #FFFFFF 12% / #FFFFFF 8% | State overlays on dark surfaces |
 | Destructive | #FFFFFF 100% on #383838 100% | Trash glyph + explicit verb, double underline on text-only actions |
-| Accent / glow | #4FB3FF 100% / #4FB3FF 24% | Blue core / bloom only |
+| Accent / glow | #FFFFFF 100% / #FFFFFF 15% | Navigation and timer |
 
 | Elevation | Surface | Backdrop blur | Fallback fill opacity | Shadow y / blur / black opacity |
 |---|---|---:|---:|---|
@@ -52,13 +52,13 @@ Bundle Geist and Geist Mono from Google Fonts with the app. Use platform sans fa
 
 | Role | Size / line | Weight | Tracking | Use |
 |---|---:|---:|---:|---|
-| Display | 36 / 42 | 600 | −1.2 | Day, headline metric |
-| Title L | 26 / 32 | 600 | −0.6 | Screen and dialog |
-| Title M | 20 / 26 | 600 | −0.3 | Maneuver, section |
-| Body | 16 / 24 | 400 | 0 | Prose, fields |
-| Body strong | 16 / 24 | 600 | 0 | Item title, button |
+| Display | 32 / 38 | 600 | −1.1 | Day, headline metric |
+| Title L | 24 / 30 | 600 | −0.6 | Screen and dialog |
+| Title M | 18 / 24 | 600 | −0.3 | Maneuver, section |
+| Body | 15 / 22 | 400 | 0 | Prose, fields |
+| Body strong | 15 / 22 | 600 | 0 | Item title, button |
 | Label | 14 / 20 | 500 | 0.1 | Chips, street, metadata |
-| Caption | 12 / 16 | 500 | 0.2 | Dock, units, weekday |
+| Caption | 12 / 17 | 500 | 0.1 | units, weekday |
 | Mono S / M | 14 / 20, 22 / 28 | 500 | 0 | Rail time / speed |
 | Mono L / XL | 32 / 38, 60 / 72 | 500 | −1 | ETA / timer |
 
@@ -78,13 +78,13 @@ Each independent target owns at least 48 × 48, including around smaller visuals
 
 | Component | Anatomy and behavior |
 |---|---|
-| Bottom dock | Glass 2, 68 high, inset 16 sides and 8 bottom, 4 equal targets. Today / Calendar / Map / Focus use timeline / calendar_month / map / timer. Stack 24 icon, 4 gap, Caption. Selected white on 56 × 32 selected capsule behind filled icon, others muted. Reselect returns to now, current date, position or active timer respectively. |
+| Bottom dock | Charcoal capsule with 16 side and 8 vertical margins. Each tab has a 48 minimum touch target. The active tab expands into a white capsule with the icon and name. Keep accessible names on all four tabs. Hide the dock during keyboard entry. |
 | Top bar | 64 high, Title L left, trailing 48 action slots, last slot 32 circular grayscale photo or initials on raised, hairline border. Avatar opens Profile. Transparent at rest, Glass 2 on scroll. Detail screens use 48 back in place of root navigation. |
 | Glass card | Glass 1, radius 20, inset 16, 8 internal gap. Title, optional trailing control, body, optional action row. Whole card opens detail only where no child action intercepts. |
 | Timeline block | 56 time column Mono S, 12 gap, flexible card min 80 with 12 inset. Title, duration · location, optional 48 action row. Current has 2 white leading rule and “Now”, pinned has lock, conflict has warning + “Overlap”. Completed uses checked icon and muted struck title. Travel uses 56 high inset row with route icon, duration and destination, attached 4 above event. |
 | Reminder row | Solid, min 64, 48 leading circle target (22 outline, control stroke 2), title and optional metadata, trailing 48 More. Add 48 second action row for place, 40 thumbnail for image, “2 of 4” for checklist. Checked = filled white circle, inverse tick and muted strike. Tap body to edit. |
 | Row swipe | Reveal after 16 horizontal travel. Toward end exposes check + Complete (Reopen if done), toward start trash + Delete on destructive fill. Snap open at 120 after 48 drag, otherwise spring closed. Release past 60% commits directly. Tapping exposed action also commits. One row open. Stack icon over label, widen for translations. Both actions offer Undo for 6 s in a 56 Glass 2 bar above composer. More contains equivalents. |
-| Quick add | Glass 2 capsule, 56 min, 16 side margins, 8 above dock. Leading 24 plus, “Add reminder”, trailing 48 send when editing. Expanded radius 20, 12 inset, input grows 1–3 lines then scrolls. Parsed chip flows after title, wraps whole. Below, 48 horizontal scrolling strip with Time, Place, Repeat, Image, Checklist in order. |
+| Quick add | Place in its own row above the dock. Text can grow to three lines. Show parsed date, then shortcuts for time, place, repeat, image and checklist. Size the list to the remaining space above it. |
 | Chip | Raised capsule 32 high, 12 horizontal inset, Label, optional 18 icon with 6 gap. Selected white with inverse tick/text. Parsed date uses calendar icon + date/time, tap to edit. Removable version has separate 48 clear slot. |
 | Segmented control | Well capsule 48 high, 4 inset, equal slots, selected raised 40 capsule + primary semibold Label, others muted. Whole slot targets full height. |
 | Buttons | Primary 52 high, radius 16, 20 side padding, primary white fill with inverse label. Secondary same size, transparent, 1 control outline. Icon gap 8. Press primary adds black 10%. Disabled raised fill and disabled text. Busy replaces icon with 20 spinner and retains width. No FAB. |
@@ -101,7 +101,7 @@ Each independent target owns at least 48 × 48, including around smaller visuals
 | Rail | Vertical 2 line, 6 dash / 6 gap. Upcoming #FFFFFF 64%, passed 16%. Destination and next maneuver each have 12 white core, 24 outer ring with 2 white 56% stroke and 10 blur white 24% halo. Passed nodes use 10 grey core and 22 ring at 20%, no glow. No pulsing. |
 | Speed | 10 white dot on rail, 8 white blur at 16%, value 16 to its right in Mono M, unit Label baseline aligned. “56 km/h” or “— km/h” without a fix. |
 | ETA | Bottom-right aligned solid dark backing at 90%, radius 16, 12 inset, min width 104. Mono L “20” over Label “minutes”, Caption arrival time 4 below. Under a minute show “<1” and “minute”. |
-| Lane bar | Glass 2, radius 20, 12 padding, centered single row, 6 gap. Each lane 40 × 52, radius 12. Inactive #262626, #A6A6A6 arrows. Recommended accent at 12% over solid, 2 accent outline, accent arrow, 12 × 3 blue underline and 8 glow. Valid-only lanes stay grey. |
+| Lane bar | Glass 2, radius 20, 12 padding, centered single row, 6 gap. Each lane up to 46 × 52, sized to fit the available width, radius 12. Inactive #262626, #A6A6A6 arrows. Recommended accent at 12% over solid, 2 accent outline, accent arrow, 12 × 3 white underline and 8 glow. Valid-only lanes stay grey. |
 | Lane glyphs | 24 square, 2.25 rounded strokes, 6 arrowheads. Straight ↑, slight left/right ±45°, normal ±90°, sharp ±135° from vertical up, U-turn 180° hook on indicated side, merge left/right diagonal joining a vertical shaft. Combine allowed directions on a common stem. Light only recommended branches. Unknown = grey dash. |
 | Overflow | Keep road order left to right. Shrink gap to 4 and width evenly to 28 minimum, glyph 20. If still too wide, replace row with full-width 52 text summary “Use lanes 2–3 of 10 from the left” using actual indices. No scrolling or interaction. |
 
@@ -115,11 +115,11 @@ Read each layout from top to bottom. Root screens end in the dock. Route preview
 
 | Region | Layout and behavior |
 |---|---|
-| Header | Top bar “Today”, add block and avatar. Display local weekday and date below, 12 gap to Timeline / Reminders segments. Keep segments pinned below collapsed bar. |
+| Header | Avatar and greeting on the left, alarm clock on the right. The clock photograph frames the current or upcoming block. Tapping an empty card adds a block. Follow with a week strip linking each date to Calendar and the Timeline / Reminders selector. |
 | Timeline | 16 gap, 56 “Backlog · 4” row with Auto-schedule, 12 gap. All-day reminders first, then blocks, travel and due reminders merged by time, 8 apart. Mark now with 8 dot and 1 white line. Initial scroll to current block with preceding travel visible. Open gaps ≥15 min get a 48 “35 min free” row to add a block. |
 | Editing | Tap block or gap for sheet with 56 title, 56 date/time and duration, 56 place, 48 Pin, expandable options for energy, buffer after and notes, then Save. New blocks default to 30 min at next quarter hour. No start time sends to Backlog. Imported events show source and read-only details. |
 | Scheduling | Backlog opens selectable rows. Auto-schedule previews moves in a sheet with old/new times, unplaced count and Apply. Protect completed, pinned, busy and imported blocks, travel and post-block padding (10 min default). Fit flexible tasks in remaining working hours, matching energy and habit windows. Leave overflow in Backlog. “No gaps today” links to working hours. |
-| Bottom | Persistent quick add in both segments. Empty timeline “Your day is open” with Add block. Keep Backlog visible. |
+| Bottom | Keep quick add available in both segments. When the timeline and backlog are empty, offer calendar import and a focus session. |
 
 **Daily dialogs.** On first Today visit during the working window show “Plan your day” once per shift with count of fixed blocks, next departure, optional 80 intention field and Review schedule / Later. Review opens the scheduling preview. On first visit after shift end before next start show “Wrap up your day” with completed count, actual versus planned focus minutes, 80 optional reflection, selectable unfinished items to return to backlog and Finish / Later. Key overnight shifts by start date. Never interrupt navigation, editing or a running timer. Defer to a 48 inline reopen row.
 
@@ -197,7 +197,9 @@ Update turn, distance, speed and ETA with each matched fix. Advance on confirmed
 
 ### Focus
 
-Top bar “Focus” and avatar, 48 Focus / Short break / Long break segments, 24 gap, 56 linked block selector (“No task selected” allowed). Center a ring of diameter min(W − 64, 288), 8 track #666666, round caps, start at 12 o’clock. Remaining arc recedes clockwise, blue with 12 glow in focus, white on breaks. Center Mono XL “25:00” and Label “Session 1 of 4”. Below, 48 duration presets (15, 25, 45, 60, 90 min), 52 Start, 56 Sound row, dock. Scroll when short.
+Top bar “Focus” and App limits. Choose Focus, Short break or Long break and optionally link a task. Center a dial with minute marks and a silver arc above duration presets and playback controls. Scroll when short.
+
+App limits shows Accessibility status, a disclosure and editable rules. Choose apps and either weekday hours or a radius around a saved place. Keep system controls and emergency calls accessible.
 
 Start locks duration. Running shows Pause and End, paused shows Resume and Reset. Confirm before discarding. At zero stop sound, record elapsed focus once against linked block, show Start break / Skip. Short break 5 min, long 15 after four completed focus intervals. No auto-start. Restore remaining time after backgrounding. Sound sheet has Off (default), Pink noise, Rain and stream, 40 Hz pulse, Rhythm, plus 48 volume slider. Generate locally, fade 250 ms on change, pause with timer or audio interruption.
 
@@ -215,15 +217,15 @@ Profile sheet starts with 48 avatar, name and Close. Five 60 rows with leading 2
 
 **Settings.** Back bar, 24 section gaps, 64 rows with Label current value. Routing server URL opens 56 field prefilled from configured Valhalla base URL, Test connection and Save. Validate HTTPS and host, show inline failure, retain previous working value. Default leave buffer opens 0–60 min stepper in 5 min steps, initially 10. Working hours opens paired 56 time pickers, initially 08:00–21:30. Earlier end shows “Next day”, equal times show “24 hours”. Preview affected upcoming departures before applying changes. Finish with notification, calendar and location access rows linking to system settings when blocked.
 
-### Onboarding · three screens
+### Onboarding
 
-Shared 56 header with “1 of 3” and Skip, centered 200 monochrome preview, 24 gap, Title L and Body, then controls. Pin primary 16 above safe bottom. Back retains choices. Skip enters Today with remaining defaults. No permission wall.
+The full-screen clock photograph introduces Timely. Keep the heading and Continue button above the safe bottom edge. Skip setup opens Today with defaults. Continue starts three optional steps. Back retains choices.
 
-| Step | Preview and action |
+| Step | Action |
 |---|---|
-| 1 · Plan your day | Two sample timeline blocks and a free gap. Working hours pickers, Continue. |
-| 2 · Bring in your calendar | Read-only event preview. Choose calendars requests access on tap, lists sources, then Continue. Offer Add .ics feed and Later. Denial keeps manual planning available. |
-| 3 · Know when to leave | Sample travel and leave chip. Set leave buffer, Enable alerts requests notification permission where required, Open Today completes. Defer location requests to feature use. |
+| Your calendars | Offer read-only device calendar import and an ICS subscription. Request calendar permission on tap and list sources individually. |
+| Your day | Show the working window and the effect of the arrival buffer on a sample departure. |
+| Stay on time | Let people enable notifications and location separately. Open Today works with both permissions off. |
 
 ## 5. MapLibre GL cartography
 

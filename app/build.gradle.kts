@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.autoplan.kpqz"
     minSdk = 26
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.0.0"
+    versionCode = 3
+    versionName = "1.1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -39,6 +39,8 @@ android {
     }
   }
 
+  val preview = providers.gradleProperty("timelyPreview").orNull == "true"
+  defaultConfig.manifestPlaceholders["appLabel"] = "@string/app_name"
   buildTypes {
     release {
       isCrunchPngs = false
@@ -47,7 +49,16 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     // The shared debug.keystore is gitignored; without it (e.g. on CI) use the SDK's debug key.
-    debug { if (file("${rootDir}/debug.keystore").exists()) signingConfig = signingConfigs.getByName("debugConfig") }
+    debug {
+      if (file("${rootDir}/debug.keystore").exists()) signingConfig = signingConfigs.getByName("debugConfig")
+      // Let a locally signed preview coexist with a demo signed on a different runner.
+      if (preview) {
+        applicationIdSuffix = ".preview"
+        versionNameSuffix = "-preview"
+        manifestPlaceholders["appLabel"] = "Timely Preview"
+        ndk.abiFilters += "arm64-v8a"
+      }
+    }
   }
   packaging {
     jniLibs {
@@ -140,6 +151,7 @@ dependencies {
   implementation(libs.maplibre.android)
   implementation(libs.kyant.backdrop)
   implementation(libs.mediapipe.tasks.genai)
+  implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.2")
   coreLibraryDesugaring(libs.desugar.jdk.libs)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

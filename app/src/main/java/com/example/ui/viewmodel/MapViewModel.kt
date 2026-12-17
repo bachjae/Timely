@@ -18,6 +18,8 @@ import com.example.domain.travel.TravelMode
 import com.stadiamaps.ferrostar.core.FerrostarCore
 import com.stadiamaps.ferrostar.core.http.OkHttpClientProvider.Companion.toOkHttpClientProvider
 import com.stadiamaps.ferrostar.core.location.AndroidLocationProvider
+import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,8 +45,6 @@ import uniffi.ferrostar.WaypointKind
 import uniffi.ferrostar.WellKnownRouteProvider
 import uniffi.ferrostar.stepAdvanceDistanceEntryAndExit
 import uniffi.ferrostar.stepAdvanceDistanceToEndOfStep
-import java.time.Duration
-import java.time.Instant
 
 data class Place(val name: String, val address: String, val point: LatLng)
 
@@ -64,6 +64,8 @@ data class RoutePreview(
 /** What the active-navigation card shows. Derived from Ferrostar's trip state on every fix. */
 data class GuidanceUi(
     val instruction: String = "",
+    /** Changes at each new maneuver or route, even when two maneuvers read the same. */
+    val stepKey: String = "",
     val street: String = "",
     val distanceToManeuverMeters: Double = 0.0,
     val maneuverType: ManeuverType? = null,
@@ -84,6 +86,9 @@ data class GuidanceUi(
 data class MapUi(
     val query: String = "",
     val searching: Boolean = false,
+    val searchHint: String? = null,
+    val locating: Boolean = false,
+    val locationError: Boolean = false,
     val results: List<Place> = emptyList(),
     val selected: Place? = null,
     val fix: Fix? = null,
@@ -101,8 +106,11 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
     private val locationProvider by lazy { AndroidLocationProvider(application) }
     private var core: FerrostarCore? = null
     private var searchJob: Job? = null
+    private var pinJob: Job? = null
+    private var routeJob: Job? = null
     private var stateJob: Job? = null
     private var lastFixAt = 0L
+    private var lastFixTime: Instant? = null
 
     private fun config() = NavigationControllerConfig(
         WaypointAdvanceMode.WaypointWithinRange(100.0),
@@ -126,38 +134,76 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
         ).also { core = it }
     }
 
-    fun locate() {
+    private var pinRequested = false
+
+    fun requestPinPermission(request: () -> Unit) {
+        pinRequested = true
+        request()
+    }
+
+    fun onLocationPermission() {
+        val route = _ui.value.preview
+        if (route != null && _ui.value.guidance == null && Locations.hasAny(getApplication())) {
+            preview(route.destination, route.mode, route.targetKey)
+        } else locate(selectHere = pinRequested)
+        pinRequested = false
+    }
+
+    /** Bumped on every user selection, so a slow location fix never replaces a newer choice. */
+    private var selection = 0
+
+    fun locate(selectHere: Boolean = false) {
+        val requested = selection
         viewModelScope.launch {
-            val fix = Locations.current(getApplication())
-            _ui.update { it.copy(fix = fix ?: it.fix) }
+            _ui.update { it.copy(locating = true, locationError = false) }
+            val fresh = Locations.current(getApplication())?.takeIf(::isFresh)
+            _ui.update { it.copy(fix = fresh, locating = false, locationError = fresh == null) }
+            if (selectHere && fresh != null && requested == selection && _ui.value.query.isBlank() && _ui.value.preview == null) {
+                selectPoint(fresh.point)
+            }
         }
     }
 
-    // --- Search ---
+    private fun isFresh(fix: Fix) = System.currentTimeMillis() - fix.timeMillis <= 5 * 60_000
 
-    fun setQuery(query: String) {
-        _ui.update { it.copy(query = query) }
+    fun setQuery(query: String) = search(query, submit = false)
+    fun submitSearch() = search(_ui.value.query, submit = true)
+
+    private fun search(query: String, submit: Boolean) {
         searchJob?.cancel()
-        if (query.trim().length < 2) {
-            _ui.update { it.copy(results = emptyList(), searching = false) }
-            return
+        pinJob?.cancel()
+        val valid = query.trim().length >= 2
+        _ui.update {
+            it.copy(query = query, results = emptyList(), searching = valid, selected = null,
+                searchHint = if (!valid && query.isNotEmpty()) "Type at least two characters." else null)
         }
+        if (!valid) return
         searchJob = viewModelScope.launch {
-            delay(350)
-            _ui.update { it.copy(searching = true) }
-            val near = _ui.value.fix?.point
-            val found = OpenStreetMapGeocodingService.search(query, near).map { it.toPlace() }
-            _ui.update { it.copy(results = found, searching = false) }
+            if (!submit) delay(500)
+            val found = OpenStreetMapGeocodingService.search(query, _ui.value.fix?.point, submit)
+            val hint = when {
+                found.matches.isNotEmpty() -> null
+                !submit -> "Tap Search for more matches, or add a town or postcode."
+                found.unavailable -> "Search unavailable. Check your connection or drop a pin."
+                else -> "No matches. Try a nearby street or long-press the map."
+            }
+            _ui.update { it.copy(results = found.matches.map { p -> p.toPlace() }, searching = false, searchHint = hint) }
         }
     }
 
-    fun select(place: Place?) = _ui.update { it.copy(selected = place, results = if (place != null) emptyList() else it.results) }
+    fun select(place: Place?) {
+        selection++
+        searchJob?.cancel()
+        pinJob?.cancel()
+        _ui.update { it.copy(selected = place, query = "", searching = false, searchHint = null, results = emptyList()) }
+    }
 
     fun selectPoint(point: LatLng) {
-        viewModelScope.launch {
-            val found = OpenStreetMapGeocodingService.reverse(point)
-            val address = found?.formattedAddress ?: "%.5f, %.5f".format(point.latitude, point.longitude)
-            select(Place(address.substringBefore(',').ifBlank { "Dropped pin" }, address, point))
+        val coordinates = "%.5f, %.5f".format(java.util.Locale.US, point.latitude, point.longitude)
+        select(Place("Dropped pin", coordinates, point))
+        pinJob = viewModelScope.launch {
+            val found = OpenStreetMapGeocodingService.reverse(point) ?: return@launch
+            _ui.update { if (it.selected?.point == point) it.copy(selected = found.toPlace()) else it }
         }
     }
 
@@ -171,10 +217,16 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
 
     fun preview(destination: Place, mode: TravelMode = TravelMode.DRIVING, targetKey: String? = null, startWhenReady: Boolean = false) {
         _ui.update { it.copy(preview = RoutePreview(destination, mode, targetKey = targetKey), selected = destination) }
-        viewModelScope.launch {
-            val fix = Locations.current(getApplication())
+        routeJob?.cancel()
+        routeJob = viewModelScope.launch {
+            val found = Locations.current(getApplication())
+            if (!isActive) return@launch
+            // An hours-old last-known position would route from the wrong place.
+            val fix = found?.takeIf(::isFresh)
             if (fix == null) {
-                _ui.update { it.copy(preview = it.preview?.copy(loading = false, error = "Turn on location to get a route from where you are.")) }
+                val error = if (found == null) "Turn on location to get a route from where you are."
+                    else "Couldn't find where you are right now. Check GPS and try again."
+                _ui.update { it.copy(preview = it.preview?.copy(loading = false, error = error)) }
                 return@launch
             }
             _ui.update { it.copy(fix = fix) }
@@ -188,6 +240,7 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
                     if (startWhenReady && Locations.hasPrecise(getApplication())) startNavigation()
                 }
             } catch (e: Exception) {
+                if (!isActive) return@launch
                 Log.w("MapViewModel", "Route request failed", e)
                 _ui.update { it.copy(preview = it.preview?.copy(loading = false, error = "Couldn't get a route. Check your connection.")) }
             }
@@ -201,7 +254,10 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
 
     fun selectRoute(index: Int) = _ui.update { it.copy(preview = it.preview?.copy(selected = index)) }
 
-    fun closePreview() = _ui.update { it.copy(preview = null) }
+    fun closePreview() {
+        routeJob?.cancel()
+        _ui.update { it.copy(preview = null) }
+    }
 
     // --- Guidance ---
 
@@ -230,7 +286,13 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
                         val g = ui.guidance ?: return@update ui
                         ui.copy(guidance = when (nav) {
                             is TripState.Navigating -> {
-                                lastFixAt = System.currentTimeMillis()
+                                // Count only new positions: a reroute or ETA update re-emits the old fix.
+                                val fixTime = nav.userLocation.timestamp
+                                if (fixTime != lastFixTime) {
+                                    lastFixTime = fixTime
+                                    lastFixAt = System.currentTimeMillis()
+                                }
+                                val stale = System.currentTimeMillis() - lastFixAt > 10_000
                                 val visual = nav.visualInstruction
                                 val lanes = visual?.subContent?.laneInfo?.let { info ->
                                     LaneGuidance.fromComponents(info.map { Triple(it.active, it.directions, it.activeDirection) })
@@ -239,19 +301,23 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
                                 val next = nav.remainingSteps.getOrNull(1)
                                 g.copy(
                                     instruction = visual?.primaryContent?.text ?: step?.instruction.orEmpty(),
+                                    // Where the maneuver is and how many steps remain: unique per
+                                    // maneuver, and a reroute to another intersection changes it.
+                                    stepKey = (step?.geometry?.lastOrNull() ?: next?.geometry?.firstOrNull())
+                                        .let { "${nav.remainingSteps.size}@${it?.lat?.let { v -> "%.5f".format(java.util.Locale.ROOT, v) }},${it?.lng?.let { v -> "%.5f".format(java.util.Locale.ROOT, v) }}" },
                                     street = visual?.secondaryContent?.text ?: next?.roadName ?: step?.roadName.orEmpty(),
                                     distanceToManeuverMeters = nav.progress.distanceToNextManeuver,
                                     maneuverType = visual?.primaryContent?.maneuverType,
                                     maneuverModifier = visual?.primaryContent?.maneuverModifier,
-                                    lanes = if (state.isCalculatingNewRoute) emptyList() else lanes,
-                                    speedKmh = nav.userLocation.speed?.value?.let { (it * 3.6).toInt() },
+                                    lanes = if (stale || p.mode != TravelMode.DRIVING || state.isCalculatingNewRoute || nav.deviation is RouteDeviation.Deviation) emptyList() else lanes,
+                                    speedKmh = if (stale) null else nav.userLocation.speed?.value?.let { (it * 3.6).toInt() },
                                     remainingSeconds = nav.progress.durationRemaining,
                                     remainingMeters = nav.progress.distanceRemaining,
                                     position = nav.snappedUserLocation.coordinates.let { LatLng(it.lat, it.lng) },
                                     headingDegrees = nav.snappedUserLocation.courseOverGround?.degrees?.toFloat(),
                                     routeGeometry = state.routeGeometry.map { LatLng(it.lat, it.lng) },
                                     rerouting = state.isCalculatingNewRoute || nav.deviation is RouteDeviation.Deviation,
-                                    gpsLost = false,
+                                    gpsLost = stale,
                                     arrived = false
                                 )
                             }

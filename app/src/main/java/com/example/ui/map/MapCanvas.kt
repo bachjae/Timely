@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -15,6 +17,7 @@ import com.example.data.remote.LatLng
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng as MLatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
@@ -29,9 +32,8 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
-import org.maplibre.android.geometry.LatLng as MLatLng
 
-private const val ACCENT = "#4FB3FF"
+private const val ACCENT = "#FFFFFF"
 
 /** Imperative handle on the MapLibre map: Compose state is pushed in through these calls. */
 class MapController {
@@ -109,6 +111,8 @@ fun MapCanvas(
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val longPress by rememberUpdatedState(onLongPress)
+    val tap by rememberUpdatedState(onTap)
     val mapView = remember {
         MapLibre.getInstance(context)
         // TextureView so the map is captured by the liquid-glass backdrop like any other content.
@@ -124,8 +128,8 @@ fun MapCanvas(
                 setAttributionTintColor(android.graphics.Color.GRAY)
                 isRotateGesturesEnabled = true
             }
-            map.addOnMapLongClickListener { p -> onLongPress(LatLng(p.latitude, p.longitude)); true }
-            map.addOnMapClickListener { onTap(); false }
+            map.addOnMapLongClickListener { p -> longPress(LatLng(p.latitude, p.longitude)); true }
+            map.addOnMapClickListener { tap(); false }
             map.setStyle(Style.Builder().fromJson(loadStyle(context))) { style ->
                 listOf("route", "places", "selected", "me").forEach { style.addSource(GeoJsonSource(it)) }
                 style.addLayer(

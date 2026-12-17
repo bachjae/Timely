@@ -9,7 +9,8 @@ import java.time.LocalDateTime
  * The three AI features. In each, the model only proposes; the engine checks the proposal and
  * falls back to its own deterministic answer when the model is off, slow, or wrong.
  */
-class AiAssistant(private val generator: TextGenerator) {
+class AiAssistant(private val generator: TextGenerator, private val offline: OfflinePlanner?) {
+    constructor(generator: TextGenerator) : this(generator, null)
 
     /** Smart add: a checked reading of a quick-add line, or null to use [QuickAddParser] alone. */
     suspend fun smartAdd(input: String, now: LocalDateTime = LocalDateTime.now()): SmartAddProposal? {
@@ -40,9 +41,13 @@ class AiAssistant(private val generator: TextGenerator) {
     ): DayPlan? {
         if (flexible.isEmpty()) return null
         val prompt = AiPrompts.planDay(date, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes)
-        val slots = generator.generate(prompt)?.let(AiParsers::parsePlan) ?: return null
-        val outcome = PlanVerifier.verify(slots, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes)
-        if (outcome.accepted.isEmpty()) return null
+        fun check(slots: List<PlanSlot>?) = slots?.takeIf { it.isNotEmpty() }
+            ?.let { PlanVerifier.verify(it, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes) }
+            ?.takeIf { it.accepted.isNotEmpty() }
+        // The generative model first; if it gives nothing that passes the checks, the bundled one.
+        val outcome = check(generator.generate(prompt)?.let(AiParsers::parsePlan))
+            ?: check(offline?.suggest(fixed, flexible, maxOf(dayStartMinutes, earliestMinutes), dayEndMinutes))
+            ?: return null
 
         // Hold fixed and accepted blocks in place while the engine fills the rest, then restore flags.
         val anchors = (fixed + outcome.accepted).map { it.copy(isPinned = true) }
@@ -53,7 +58,7 @@ class AiAssistant(private val generator: TextGenerator) {
             backlogTasks = outcome.leftover,
             habits = habits,
             allowSplitting = true,
-            dayStartMinutes = dayStartMinutes,
+            dayStartMinutes = maxOf(dayStartMinutes, earliestMinutes),
             dayEndMinutes = dayEndMinutes
         ).map { t -> originalPin[t.id]?.let { t.copy(isPinned = it) } ?: t }
         return DayPlan(result, outcome.accepted.size, outcome.rejected)
@@ -63,7 +68,8 @@ class AiAssistant(private val generator: TextGenerator) {
     suspend fun travelBrief(facts: List<TravelAdvisor.Fact>, useModel: Boolean): TravelAdvisor.Brief? {
         if (facts.isEmpty()) return null
         val template = TravelAdvisor.template(facts)
-        if (!useModel) return TravelAdvisor.Brief(facts, template, byAi = false)
+        // Only plain departures are reworded; warnings always use the engine's exact wording.
+        if (!useModel || facts.singleOrNull() !is TravelAdvisor.Fact.Leave) return TravelAdvisor.Brief(facts, template, byAi = false)
         val worded = generator.generate(AiPrompts.travelBrief(facts))
             ?.trim()?.removeSurrounding("\"")?.lines()?.joinToString(" ") { it.trim().removePrefix("- ") }?.trim()
         return if (worded != null && TravelAdvisor.acceptPhrasing(worded, facts)) {

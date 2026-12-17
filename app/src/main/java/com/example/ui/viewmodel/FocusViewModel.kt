@@ -65,8 +65,11 @@ class FocusViewModel(private val repository: PlannerRepository) : ViewModel() {
 
     fun start() {
         val s = _state.value
-        endsAtMillis = System.currentTimeMillis() + s.remainingSeconds * 1000L
-        _state.update { it.copy(running = true, started = true, finished = false) }
+        // A finished interval starts again from its full length rather than ending at once.
+        val seconds = if (s.remainingSeconds <= 0) s.totalSeconds else s.remainingSeconds
+        // Monotonic clock: changing the phone's time must not end or stretch a session.
+        endsAtMillis = android.os.SystemClock.elapsedRealtime() + seconds * 1000L
+        _state.update { it.copy(running = true, started = true, finished = false, remainingSeconds = seconds) }
         s.sound?.let { FocusAudioSynthesizer.startSound(viewModelScope, it) }
         tick()
     }
@@ -122,7 +125,7 @@ class FocusViewModel(private val repository: PlannerRepository) : ViewModel() {
         ticker?.cancel()
         ticker = viewModelScope.launch {
             while (isActive) {
-                val left = ((endsAtMillis - System.currentTimeMillis() + 999) / 1000).toInt().coerceAtLeast(0)
+                val left = ((endsAtMillis - android.os.SystemClock.elapsedRealtime() + 999) / 1000).toInt().coerceAtLeast(0)
                 _state.update { it.copy(remainingSeconds = left) }
                 if (left == 0) {
                     finish()
