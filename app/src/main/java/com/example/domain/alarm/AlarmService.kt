@@ -30,6 +30,21 @@ class AlarmService : Service() {
 
         fun action(context: Context, action: String) =
             Intent(context, AlarmService::class.java).setAction(action)
+
+        fun ensureChannel(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CHANNEL) != null) return
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Alarm clock", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null)
+            })
+        }
+
+        /** True when the user turned off the alarm channel, which hides Snooze and Dismiss. */
+        fun channelBlocked(context: Context): Boolean =
+            context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL)
+                ?.importance == NotificationManager.IMPORTANCE_NONE
+
+        const val CHANNEL_ID = CHANNEL
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -43,7 +58,11 @@ class AlarmService : Service() {
             SNOOZE, DISMISS -> {
                 if (intent.action == SNOOZE) {
                     val until = System.currentTimeMillis() + 9 * 60_000L
-                    ringing.value.forEach { Alarms.save(this, it.copy(enabled = true, snoozeUntil = until)) }
+                    // Snooze the stored alarm, so edits are kept and a deleted alarm stays deleted.
+                    val stored = Alarms.all(this).associateBy { it.id }
+                    ringing.value.forEach { ring ->
+                        stored[ring.id]?.let { Alarms.save(this, it.copy(enabled = true, snoozeUntil = until)) }
+                    }
                 }
                 stopSelf()
                 return START_NOT_STICKY
@@ -51,16 +70,21 @@ class AlarmService : Service() {
         }
         val alarm = Alarms.all(this).firstOrNull { it.id == intent?.getStringExtra(Alarms.KEY) && it.enabled }
         if (alarm == null) {
-            if (ringing.value.isEmpty()) stopSelf()
+            if (ringing.value.isEmpty()) {
+                // Started with startForegroundService(): Android requires startForeground() even
+                // when there is nothing to ring, or it kills the app.
+                ensureChannel(this)
+                startForeground(NOTIFICATION, NotificationCompat.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_stat_timely).setContentTitle("Alarm").setSilent(true).build())
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelfResult(startId)
+            }
             return START_NOT_STICKY
         }
 
         val active = (ringing.value + alarm).distinctBy { it.id }
         ringing.value = active
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Alarm clock", NotificationManager.IMPORTANCE_HIGH).apply {
-            setSound(null, null)
-        })
+        ensureChannel(this)
         val fullScreen = PendingIntent.getActivity(this, 0, Intent(this, RingActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         fun button(command: String) = PendingIntent.getService(this, 0, action(this, command), PendingIntent.FLAG_IMMUTABLE)

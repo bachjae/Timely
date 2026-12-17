@@ -120,7 +120,9 @@ object AutoSchedulerEngine {
                         isSplitSubtask = true,
                         isBacklog = false
                     )
+                    // A new row: sharing part 1's id would make Room's REPLACE keep only one part.
                     val part2 = task.copy(
+                        id = 0,
                         title = "${task.title} (Part 2)",
                         durationMinutes = part2Duration,
                         isSplitSubtask = true,

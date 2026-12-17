@@ -136,6 +136,9 @@ interface SavedPlaceDao {
     @Query("SELECT * FROM saved_places ORDER BY savedAtMillis DESC")
     fun observeAll(): Flow<List<SavedPlaceEntity>>
 
+    @Query("SELECT * FROM saved_places ORDER BY savedAtMillis DESC")
+    suspend fun getAll(): List<SavedPlaceEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(place: SavedPlaceEntity): Long
 

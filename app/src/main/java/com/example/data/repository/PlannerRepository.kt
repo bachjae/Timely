@@ -131,9 +131,13 @@ class PlannerRepository(
         taskDao.insertTasks(autoScheduled)
     }
 
-    /** Replaces a day's schedule with an accepted auto-schedule preview. */
-    suspend fun applySchedule(dateString: String, result: List<TaskBlockEntity>) {
-        taskDao.deleteTasksForDate(dateString)
+    /**
+     * Writes an accepted auto-schedule preview. Only the blocks the planner was given ([replaced])
+     * may be removed, so rows it never saw (completed backlog items dated that day) survive.
+     */
+    suspend fun applySchedule(result: List<TaskBlockEntity>, replaced: Collection<Long>) = database.withTransaction {
+        val kept = result.mapTo(hashSetOf()) { it.id }
+        replaced.filter { it != 0L && it !in kept }.forEach { taskDao.deleteTaskById(it) }
         taskDao.insertTasks(result)
     }
 
@@ -268,10 +272,14 @@ class PlannerRepository(
 
     fun observePlaces(): Flow<List<SavedPlaceEntity>> = placeDao.observeAll()
 
+    /**
+     * A place with an id (Undo of a delete) is restored as it was. A new place replaces the most
+     * recent one with the same name, as the Save sheet says; older duplicates are left alone.
+     */
     suspend fun savePlace(place: SavedPlaceEntity): Long = database.withTransaction {
-        val existing = placeDao.observeAll().firstOrNull().orEmpty().filter { it.name.equals(place.name, true) }
-        existing.drop(1).forEach { placeDao.deleteById(it.id) }
-        placeDao.upsert(place.copy(id = existing.firstOrNull()?.id ?: place.id))
+        if (place.id != 0L) return@withTransaction placeDao.upsert(place)
+        val existing = placeDao.getAll().firstOrNull { it.name.equals(place.name, true) }
+        placeDao.upsert(place.copy(id = existing?.id ?: 0L))
     }
 
     suspend fun deletePlace(id: Long) = placeDao.deleteById(id)

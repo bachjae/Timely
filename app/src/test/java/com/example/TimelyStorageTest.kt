@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.SavedPlaceEntity
+import com.example.data.local.TaskBlockEntity
 import com.example.data.repository.PlannerRepository
 import com.example.domain.alarm.Alarms
 import com.example.domain.alarm.ClockAlarm
@@ -66,5 +67,43 @@ class TimelyStorageTest {
         assertEquals(rule, FocusRules.read(context).single())
         FocusRules.remove(context, rule)
         assertTrue(FocusRules.read(context).isEmpty())
+    }
+
+    @Test fun undoRestoresAPlaceWithoutDeletingSameNamedPlaces() = runBlocking {
+        val repo = PlannerRepository(AppDatabase.getDatabase(context), context)
+        val dao = AppDatabase.getDatabase(context).savedPlaceDao()
+        val first = SavedPlaceEntity(id = 41, name = "Gym", address = "North", latitude = 1.0, longitude = 1.0)
+        val second = SavedPlaceEntity(id = 42, name = "Gym", address = "South", latitude = 2.0, longitude = 2.0)
+        dao.upsert(first)
+        dao.upsert(second)
+        repo.deletePlace(first.id)
+        repo.savePlace(first)
+        val gyms = repo.observePlaces().first().filter { it.name == "Gym" }.sortedBy { it.id }
+        assertEquals(listOf(first, second), gyms)
+        gyms.forEach { repo.deletePlace(it.id) }
+    }
+
+    @Test fun applyingAPlanKeepsBlocksThePlannerNeverSaw() = runBlocking {
+        val repo = PlannerRepository(AppDatabase.getDatabase(context), context)
+        val date = "2026-12-15"
+        val done = TaskBlockEntity(id = 501, title = "Filed taxes", dateString = date, startTimeMinutes = 0, durationMinutes = 30,
+            isBacklog = true, isCompleted = true)
+        val moving = TaskBlockEntity(id = 502, title = "Write", dateString = date, startTimeMinutes = 540, durationMinutes = 60)
+        repo.insertTasks(listOf(done, moving))
+        repo.applySchedule(listOf(moving.copy(startTimeMinutes = 600)), setOf(moving.id))
+        val day = repo.getAllTasks().first().filter { it.dateString == date }.associateBy { it.id }
+        assertEquals(done, day[done.id])
+        assertEquals(600, day[moving.id]?.startTimeMinutes)
+    }
+
+    @Test fun alarmsLiveInDeviceProtectedStorageAndMigrate() {
+        val legacy = ClockAlarm(id = "legacy", minute = 390, days = 127, enabled = false)
+        context.getSharedPreferences("clock_alarms", Context.MODE_PRIVATE).edit()
+            .putString(legacy.id, Alarms.encode(legacy)).commit()
+        Alarms.migrated = false
+        assertEquals(listOf(legacy), Alarms.all(context))
+        val stored = context.createDeviceProtectedStorageContext().getSharedPreferences("clock_alarms", Context.MODE_PRIVATE)
+        assertTrue(stored.contains(legacy.id))
+        Alarms.remove(context, legacy)
     }
 }

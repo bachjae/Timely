@@ -76,10 +76,8 @@ fun ProfileSheet(planner: PlannerViewModel) {
         ProfilePage.SYNC -> "Calendars"
         ProfilePage.SETTINGS -> "Settings"
     }
-    TimelySheet(title, { if (page != null) planner.openProfilePage(null) else planner.openProfile(false) }) {
-        if (page != null) {
-            TextAction("‹ Back", { planner.openProfilePage(null) })
-        }
+    TimelySheet(title, { planner.openProfile(false) },
+        onBack = if (page == null) null else ({ planner.openProfilePage(null) })) {
         when (page) {
             null -> ProfileHome(planner)
             ProfilePage.HABITS -> HabitsPage(planner)

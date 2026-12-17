@@ -59,9 +59,18 @@
             </intent-filter>
         </activity>
 
+        <!-- Alarm components are direct-boot aware so an alarm rings after a reboot, before unlock. -->
         <activity android:name=".domain.alarm.RingActivity" android:exported="false"
             android:excludeFromRecents="true" android:launchMode="singleTop"
+            android:directBootAware="true"
             android:taskAffinity="${applicationId}.ring" />
+        <receiver android:name=".domain.alarm.AlarmBootReceiver" android:exported="false"
+            android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".domain.focus.FocusFenceReceiver" android:exported="false" />
         <service android:name=".domain.focus.FocusService"
             android:label="Timely Focus"
@@ -73,6 +82,7 @@
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/focus_service" />
         </service>
         <service android:name=".domain.alarm.AlarmService" android:exported="false"
+            android:directBootAware="true"
             android:foregroundServiceType="mediaPlayback" />
 
         <receiver android:name=".domain.notifications.ReminderAlarmReceiver" android:exported="false" />

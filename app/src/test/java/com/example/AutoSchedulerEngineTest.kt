@@ -129,5 +129,19 @@ class AutoSchedulerEngineTest {
         assertTrue(csv.contains("--- HABIT TRACKING & STREAKS ---"))
         assertTrue(csv.contains("Morning Meditation"))
     }
-}
 
+    @Test
+    fun splitPartsAreSeparateRowsThatKeepTheWholeDuration() {
+        val date = "2026-08-20"
+        val meeting = TaskBlockEntity(id = 1, title = "Meeting", dateString = date, startTimeMinutes = 600,
+            durationMinutes = 40, isPinned = true, isMeeting = true)
+        val long = TaskBlockEntity(id = 7, title = "Thesis", dateString = date, startTimeMinutes = 0, durationMinutes = 180, isBacklog = true)
+        val result = AutoSchedulerEngine.autoScheduleDay(date, listOf(meeting), listOf(long),
+            allowSplitting = true, dayStartMinutes = 480, dayEndMinutes = 780)
+        val parts = result.filter { it.title.startsWith("Thesis") }
+        assertEquals(2, parts.size)
+        assertEquals(parts.size, parts.map { it.id }.distinct().size)
+        assertTrue(parts.any { it.id == 7L })
+        assertEquals(180, parts.sumOf { it.durationMinutes })
+    }
+}

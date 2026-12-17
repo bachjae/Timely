@@ -44,24 +44,30 @@ object FocusRules {
 
     fun read(context: Context): List<FocusRule> = prefs(context).all.mapNotNull { (key, value) ->
         if (!key.startsWith("rule:")) return@mapNotNull null
-        runCatching {
-            val json = JSONObject(value as String)
-            val apps = json.getJSONArray("apps")
-            FocusRule(key.removePrefix("rule:"), (0 until apps.length()).map { apps.getString(it) }.toSet(),
-                json.getBoolean("enabled"), json.getInt("start"), json.getInt("end"), json.getInt("days"),
-                json.optJSONObject("place")?.let { FocusPlace(it.getString("name"), it.getDouble("lat"),
-                    it.getDouble("lon"), it.getInt("radius")) })
-        }.getOrNull()
+        decode(key.removePrefix("rule:"), value as? String)
     }.sortedBy { it.start }
 
-    fun save(context: Context, rule: FocusRule) {
+    fun encode(rule: FocusRule): String {
         val obj = JSONObject().put("apps", JSONArray(rule.packages)).put("enabled", rule.enabled)
             .put("start", rule.start).put("end", rule.end).put("days", rule.days)
         rule.place?.let { point ->
             obj.put("place", JSONObject().put("name", point.name).put("lat", point.lat)
                 .put("lon", point.lon).put("radius", point.radius))
         }
-        prefs(context).edit().putString("rule:${rule.id}", obj.toString()).apply()
+        return obj.toString()
+    }
+
+    fun decode(id: String, value: String?): FocusRule? = runCatching {
+        val json = JSONObject(value!!)
+        val apps = json.getJSONArray("apps")
+        FocusRule(id, (0 until apps.length()).map { apps.getString(it) }.toSet(),
+            json.getBoolean("enabled"), json.getInt("start"), json.getInt("end"), json.getInt("days"),
+            json.optJSONObject("place")?.let { FocusPlace(it.getString("name"), it.getDouble("lat"),
+                it.getDouble("lon"), it.getInt("radius")) })
+    }.getOrNull()
+
+    fun save(context: Context, rule: FocusRule) {
+        prefs(context).edit().putString("rule:${rule.id}", encode(rule)).apply()
         register(context, rule)
     }
 
@@ -75,6 +81,25 @@ object FocusRules {
 
     fun restore(context: Context) {
         read(context).filter { it.place != null }.forEach { register(context, it) }
+    }
+
+    /**
+     * Location access can be revoked and restored without an exit event. Drop membership while
+     * it is missing, and re-register failed fences once it is back, so only a fresh entry counts.
+     */
+    fun revalidate(context: Context) {
+        val prefs = prefs(context)
+        val placed = read(context).filter { it.place != null && it.enabled }
+        if (!canLocate(context)) {
+            placed.filter { prefs.contains("inside:${it.id}") }.forEach { forget(context, it.id) }
+        } else {
+            placed.filter { prefs.getBoolean("error:${it.id}", false) || !prefs.contains("fence:${it.id}") }
+                .forEach { register(context, it) }
+        }
+    }
+
+    internal fun forget(context: Context, id: String) {
+        prefs(context).edit().remove("inside:$id").putBoolean("error:$id", true).apply()
     }
 
     /** New ids on edit prevent delayed callbacks for a previous pin from activating a rule. */

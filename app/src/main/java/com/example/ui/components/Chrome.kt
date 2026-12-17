@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Map
@@ -140,13 +142,20 @@ fun ToastBar(toast: Toast?, onDismiss: (Long) -> Unit, modifier: Modifier = Modi
     }
 }
 
-/** Glass 3 bottom sheet: top radii 28, handle, 48dp title row with Close. */
+/**
+ * Glass 3 bottom sheet: top radii 28, handle, 48dp title row with Close.
+ *
+ * [onDismiss] must remove the sheet: a swipe, scrim tap or Close hides it, and a hidden sheet
+ * left in composition keeps an invisible window over the app. Sub-pages pass [onBack], shown as
+ * a back arrow and used for system Back, to return to the parent page without closing.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimelySheet(
     title: String?,
     onDismiss: () -> Unit,
     skipPartiallyExpanded: Boolean = true,
+    onBack: (() -> Unit)? = null,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -165,12 +174,15 @@ fun TimelySheet(
             }
         }
     ) {
+        BackHandler(enabled = onBack != null) { onBack?.invoke() }
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             if (title != null) {
                 Row(
-                    Modifier.fillMaxWidth().height(48.dp).padding(start = Space.xl, end = Space.s),
+                    Modifier.fillMaxWidth().height(48.dp)
+                        .padding(start = if (onBack != null) Space.s else Space.xl, end = Space.s),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (onBack != null) IconAction(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
                     Text(title, style = TimelyType.TitleM, color = TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
                     IconAction(Icons.Rounded.Close, "Close", onDismiss)
                 }

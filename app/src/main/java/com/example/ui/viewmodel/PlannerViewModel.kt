@@ -66,7 +66,9 @@ data class AutoSchedulePreview(
     val moves: List<Pair<TaskBlockEntity?, TaskBlockEntity>>,
     val unplaced: Int,
     /** Set when the on-device model proposed the plan, e.g. "AI placed 4 · 1 rejected by checks". */
-    val aiNote: String? = null
+    val aiNote: String? = null,
+    /** Ids of the blocks the planner was given; only these may be replaced on apply. */
+    val inputIds: Set<Long> = emptySet()
 )
 
 data class UiChrome(
@@ -297,14 +299,16 @@ class PlannerViewModel(
                 }
             }
             val unplaced = backlog.count { b -> result.none { it.id == b.id && !it.isBacklog } }
-            _chrome.update { it.copy(autoPreview = AutoSchedulePreview(date, result, moves, unplaced, aiNote)) }
+            _chrome.update {
+                it.copy(autoPreview = AutoSchedulePreview(date, result, moves, unplaced, aiNote, (current + backlog).mapTo(hashSetOf()) { t -> t.id }))
+            }
         }
     }
 
     fun applyAutoSchedule() {
         val preview = _chrome.value.autoPreview ?: return
         viewModelScope.launch {
-            repository.applySchedule(preview.date, preview.result)
+            repository.applySchedule(preview.result, preview.inputIds)
             _chrome.update { it.copy(autoPreview = null) }
             val placed = preview.moves.size
             toast(

@@ -60,6 +60,7 @@ import com.example.ui.screens.WrapupDialog
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyTheme
 import com.example.ui.viewmodel.FocusViewModel
+import com.example.ui.viewmodel.ProfilePage
 import com.example.ui.viewmodel.MapViewModel
 import com.example.ui.viewmodel.NavigateRequest
 import com.example.ui.viewmodel.PlannerViewModel
@@ -139,6 +140,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        com.example.domain.focus.FocusRules.revalidate(applicationContext)
         focus.onResume()
         planner.refreshDeparturesNow()
     }
@@ -226,7 +228,8 @@ fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewMode
                 }
             }
 
-            ToastBar(chrome.toast, planner::clearToast)
+            // The Calendars page shows its own sync messages above the modal sheet.
+            if (!(chrome.profileOpen && chrome.profilePage == ProfilePage.SYNC)) ToastBar(chrome.toast, planner::clearToast)
             if (!keyboardOpen && !navigating && mapUi.preview == null) {
                 BottomDock(chrome.tab, planner::setTab)
             }
