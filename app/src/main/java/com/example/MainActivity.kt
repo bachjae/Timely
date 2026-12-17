@@ -95,7 +95,10 @@ class MainActivity : ComponentActivity() {
     private val queued = ArrayDeque<Ask>()
     private var asking: Ask? = null
     private fun ask(request: Ask) {
-        if (asking != null) { if (request != asking && request !in queued) queued.addLast(request); return }
+        if (asking != null || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            if (request != asking && request !in queued) queued.addLast(request)
+            return
+        }
         asking = request
         val launched = runCatching {
             when (request) {
@@ -107,11 +110,18 @@ class MainActivity : ComponentActivity() {
         }.isSuccess
         if (!launched) answered(request)
     }
-    /** Only the answer to the prompt actually showing moves the queue on. */
+    /**
+     * Only the answer to the prompt actually showing moves the queue on. Answers normally arrive
+     * just before onResume; the next prompt then waits for onResume, so its own launch is never
+     * mistaken for the one that just answered.
+     */
     private fun answered(request: Ask) {
         if (asking != request) return
         asking = null
-        queued.removeFirstOrNull()?.let(::ask)
+        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) askNext()
+    }
+    private fun askNext() {
+        if (asking == null) queued.removeFirstOrNull()?.let(::ask)
     }
 
 
@@ -184,7 +194,8 @@ class MainActivity : ComponentActivity() {
         // Answers arrive before onResume (a re-created activity gets them at onStart). A prompt
         // still marked open here never answered, so drop it rather than block later prompts;
         // tapping the feature again asks afresh.
-        asking?.let { answered(it) }
+        asking = null
+        askNext()
         com.example.domain.focus.FocusRules.revalidate(applicationContext)
         focus.onResume()
         planner.refreshDeparturesNow()

@@ -140,7 +140,8 @@ private fun SpeakLane(summary: String, stepKey: String, muted: Boolean) {
         if (muted || summary.isEmpty()) return@LaunchedEffect
         val key = "$stepKey|$summary"
         // Waits for the engine if it isn't ready yet; the prompt is spoken once it is.
-        // Marked spoken only once the engine accepts it, so a refused prompt is tried again.
+        // Marked spoken only once the engine accepts it, so a refused prompt is tried again on
+        // the next update (new lanes, maneuver, or unmuting).
         if (ready && key != spoken && voice.speak(summary, TextToSpeech.QUEUE_FLUSH, null, "lane") == TextToSpeech.SUCCESS) {
             spoken = key
         }
