@@ -89,46 +89,28 @@ class MainActivity : ComponentActivity() {
 
     // Android shows one permission dialog at a time and drops a second request made while one is
     // up, so prompts asked together (location, then notifications on Save) run one after another.
-    // The queue is kept by name across rotation; the system re-delivers the open dialog's answer
-    // to the new activity, which then asks the next one.
+    // Prompts run one at a time; the queue is kept by name across rotation.
     private enum class Ask { NOTIFICATIONS, CALENDAR, LOCATION, BACKGROUND_LOCATION }
-    private val queued = ArrayDeque<Ask>()
-    private var asking: Ask? = null
-    private fun ask(request: Ask) {
-        if (asking != null || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
-            if (request != asking && request !in queued) queued.addLast(request)
-            return
+    private val prompts = com.example.domain.PromptQueue<Ask> { request ->
+        when (request) {
+            Ask.NOTIFICATIONS -> notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            Ask.CALENDAR -> calendarPermission.launch(Manifest.permission.READ_CALENDAR)
+            Ask.LOCATION -> locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            Ask.BACKGROUND_LOCATION -> backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         }
-        asking = request
-        val launched = runCatching {
-            when (request) {
-                Ask.NOTIFICATIONS -> notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                Ask.CALENDAR -> calendarPermission.launch(Manifest.permission.READ_CALENDAR)
-                Ask.LOCATION -> locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                Ask.BACKGROUND_LOCATION -> backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            }
-        }.isSuccess
-        if (!launched) answered(request)
     }
-    /**
-     * Only the answer to the prompt actually showing moves the queue on. Answers normally arrive
-     * just before onResume; the next prompt then waits for onResume, so its own launch is never
-     * mistaken for the one that just answered.
-     */
-    private fun answered(request: Ask) {
-        if (asking != request) return
-        asking = null
-        if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) askNext()
-    }
-    private fun askNext() {
-        if (asking == null) queued.removeFirstOrNull()?.let(::ask)
-    }
+    private fun ask(request: Ask) { prompts.ask(request) }
+    private fun answered(request: Ask) { prompts.answered(request) }
 
+    override fun onPause() {
+        prompts.onPause()
+        super.onPause()
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(KEY_ASKING, asking?.name)
-        outState.putStringArrayList(KEY_QUEUED, ArrayList(queued.map { it.name }))
+        outState.putString(KEY_ASKING, prompts.showing?.name)
+        outState.putStringArrayList(KEY_QUEUED, ArrayList(prompts.queued.map { it.name }))
     }
     private fun granted(permission: String) =
         androidx.core.content.ContextCompat.checkSelfPermission(this, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -152,8 +134,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         savedInstanceState?.let { saved ->
-            asking = saved.getString(KEY_ASKING)?.let { runCatching { Ask.valueOf(it) }.getOrNull() }
-            saved.getStringArrayList(KEY_QUEUED)?.mapNotNullTo(queued) { runCatching { Ask.valueOf(it) }.getOrNull() }
+            prompts.restore(
+                saved.getString(KEY_ASKING)?.let { runCatching { Ask.valueOf(it) }.getOrNull() },
+                saved.getStringArrayList(KEY_QUEUED).orEmpty().mapNotNull { runCatching { Ask.valueOf(it) }.getOrNull() }
+            )
         }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -191,11 +175,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Answers arrive before onResume (a re-created activity gets them at onStart). A prompt
-        // still marked open here never answered, so drop it rather than block later prompts;
-        // tapping the feature again asks afresh.
-        asking = null
-        askNext()
+        prompts.onResume()
         com.example.domain.focus.FocusRules.revalidate(applicationContext)
         focus.onResume()
         planner.refreshDeparturesNow()
