@@ -63,7 +63,11 @@ android {
       // Robolectric's native graphics runtime opens the font archive as a zip filesystem and
       // fails with FileSystemAlreadyExistsException if another test class already opened it in
       // the same JVM. Forking per class keeps the screenshot test off that shared state.
-      all { it.setForkEvery(1) }
+      all {
+        it.setForkEvery(1)
+        // Robolectric fetches its Android runtime jars itself; repo1 is the canonical mirror.
+        it.systemProperty("robolectric.dependency.repo.url", "https://repo1.maven.org/maven2")
+      }
     }
   }
   dependenciesInfo {
@@ -127,6 +131,7 @@ dependencies {
   implementation(libs.play.services.location)
   implementation(libs.ferrostar.core)
   implementation(libs.maplibre.android)
+  implementation(libs.kyant.backdrop)
   coreLibraryDesugaring(libs.desugar.jdk.libs)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

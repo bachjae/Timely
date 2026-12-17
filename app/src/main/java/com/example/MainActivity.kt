@@ -1,292 +1,234 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import com.example.data.local.AppDatabase
 import com.example.data.repository.PlannerRepository
+import com.example.domain.notifications.AppNotifications
 import com.example.domain.notifications.BackgroundWork
-import com.example.ui.components.AddEditTaskDialog
-import com.example.ui.components.AddHabitDialog
-import com.example.ui.components.CsvExportDialog
-import com.example.ui.components.CustomBottomNavDock
-import com.example.ui.components.EveningWrapupDialog
-import com.example.ui.components.MorningKickoffDialog
-import com.example.ui.components.SyncHubDialog
-import com.example.ui.screens.AnalyticsScreen
-import com.example.ui.screens.ExploreCategoriesScreen
+import com.example.domain.notifications.LeaveAlertWorker
+import com.example.ui.components.BottomDock
+import com.example.ui.components.LocalBackdrop
+import com.example.ui.components.ToastBar
+import com.example.ui.components.backdropSource
+import com.example.ui.components.rememberBackdrop
+import com.example.ui.screens.AutoSchedulePreviewSheet
+import com.example.ui.screens.CalendarScreen
+import com.example.ui.screens.FocusScreen
+import com.example.ui.screens.KickoffDialog
 import com.example.ui.screens.OnboardingScreen
-import com.example.ui.screens.FocusPomodoroScreen
-import com.example.ui.screens.SettingsScreen
-import com.example.ui.screens.TimeBlockedCalendarScreen
-import com.example.ui.screens.TimmyScreen
+import com.example.ui.screens.ProfileSheet
+import com.example.ui.screens.ReminderEditorSheet
+import com.example.ui.screens.TaskEditorSheet
 import com.example.ui.screens.TodayScreen
-import com.example.ui.theme.AutoPlanTheme
-import com.example.ui.viewmodel.NavigationTab
+import com.example.ui.screens.WrapupDialog
+import com.example.ui.map.MapScreen
+import com.example.ui.theme.TimelyColors
+import com.example.ui.theme.TimelyTheme
+import com.example.ui.viewmodel.FocusViewModel
+import com.example.ui.viewmodel.MapViewModel
+import com.example.ui.viewmodel.NavigateRequest
 import com.example.ui.viewmodel.PlannerViewModel
 import com.example.ui.viewmodel.PlannerViewModelFactory
-import kotlinx.coroutines.launch
+import com.example.ui.viewmodel.Tab
+
+/** Runtime permission prompts, asked in context when a feature first needs them. */
+class Permissions(
+    val notifications: () -> Unit,
+    val calendar: () -> Unit,
+    val location: () -> Unit,
+    val backgroundLocation: () -> Unit
+)
+
+val LocalPermissions = staticCompositionLocalOf { Permissions({}, {}, {}, {}) }
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: PlannerViewModel by viewModels {
-        val database = AppDatabase.getDatabase(applicationContext)
-        val repository = PlannerRepository(database, applicationContext)
+    private val factory by lazy {
+        val repository = PlannerRepository(AppDatabase.getDatabase(applicationContext), applicationContext)
         PlannerViewModelFactory(application, repository)
     }
+    private val planner: PlannerViewModel by viewModels { factory }
+    private val focus: FocusViewModel by viewModels { factory }
+    private val map: MapViewModel by viewModels { factory }
 
-    private val requestNotificationPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { /* No-op either way -- TimmyMoodWorker checks the permission itself before posting. */ }
-
-    /**
-     * Read access to the phone's own calendars. On the way back we rescan regardless of the
-     * answer: granted means we can list them, denied means the list is empty and the setup step
-     * keeps offering the paste-a-link path instead.
-     */
-    private val requestCalendarPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { viewModel.scanDeviceCalendars() }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        planner.scanDeviceCalendars()
+    }
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        map.locate()
+        planner.refreshDeparturesNow()
+        LeaveAlertWorker.enqueue(applicationContext, 0)
+    }
+    private val backgroundLocationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        planner.viewModelScopeRearm()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        // Mood nudges, schedule reminders and calendar refresh. All fully local -- WorkManager
-        // just wakes the app on a cadence; no server or push service is involved.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        AppNotifications.ensureChannels(applicationContext)
         BackgroundWork.schedule(applicationContext)
+        LeaveAlertWorker.enqueue(applicationContext, 0)
+        handleIntent(intent)
+
+        val permissions = Permissions(
+            notifications = {
+                if (Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            },
+            calendar = { calendarPermission.launch(Manifest.permission.READ_CALENDAR) },
+            location = {
+                locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            },
+            backgroundLocation = {
+                if (Build.VERSION.SDK_INT >= 29) backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }
+        )
 
         setContent {
-            AutoPlanTheme {
-                // The permission prompt is no longer fired on launch: onboarding asks in the
-                // app's own words first, and only then hands over to the OS dialog.
-                AutoPlanRoot(
-                    viewModel = viewModel,
-                    onRequestNotificationPermission = {
-                        if (Build.VERSION.SDK_INT >= 33) {
-                            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    },
-                    onRequestCalendarPermission = {
-                        requestCalendarPermission.launch(Manifest.permission.READ_CALENDAR)
-                    }
-                )
+            TimelyTheme {
+                CompositionLocalProvider(LocalPermissions provides permissions) {
+                    TimelyRoot(planner, focus, map)
+                }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        focus.onResume()
+        planner.refreshDeparturesNow()
+    }
+
+    /** "Navigate" from a leave alert opens the map on that destination. */
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.getStringExtra(AppNotifications.EXTRA_ACTION) == AppNotifications.ACTION_NAVIGATE) {
+            planner.requestNavigate(
+                NavigateRequest(
+                    latitude = intent.getDoubleExtra(AppNotifications.EXTRA_LAT, 0.0),
+                    longitude = intent.getDoubleExtra(AppNotifications.EXTRA_LON, 0.0),
+                    name = intent.getStringExtra(AppNotifications.EXTRA_NAME).orEmpty(),
+                    mode = intent.getStringExtra(AppNotifications.EXTRA_MODE) ?: "DRIVING",
+                    startNow = intent.getBooleanExtra(AppNotifications.EXTRA_START_NOW, false),
+                    targetKey = intent.getStringExtra(AppNotifications.EXTRA_TARGET_KEY)
+                )
+            )
+            intent.removeExtra(AppNotifications.EXTRA_ACTION)
         }
     }
 }
 
-/**
- * Chooses between first-run setup and the app proper.
- *
- * Nothing is shown until the settings row has actually been read: assuming defaults would flash
- * onboarding at someone who finished it months ago, because the default for the flag is false.
- */
 @Composable
-fun AutoPlanRoot(
-    viewModel: PlannerViewModel,
-    onRequestNotificationPermission: () -> Unit,
-    onRequestCalendarPermission: () -> Unit
-) {
-    val uiState by viewModel.uiState.collectAsState()
-
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
+fun TimelyRoot(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewModel) {
+    val settings by planner.settings.collectAsState()
+    Box(Modifier.fillMaxSize().background(TimelyColors.Canvas)) {
+        val s = settings
         when {
-            !uiState.settingsLoaded -> Box(modifier = Modifier.fillMaxSize())
-            !uiState.settings.onboardingCompleted -> OnboardingScreen(
-                uiState = uiState,
-                viewModel = viewModel,
-                onRequestNotificationPermission = onRequestNotificationPermission,
-                onRequestCalendarPermission = onRequestCalendarPermission
-            )
-            else -> AutoPlanApp(
-                viewModel = viewModel,
-                onRequestCalendarPermission = onRequestCalendarPermission
-            )
+            s == null -> Unit
+            !s.onboardingCompleted -> OnboardingScreen(planner)
+            else -> TimelyApp(planner, focus, map)
         }
     }
 }
 
 @Composable
-fun AutoPlanApp(
-    viewModel: PlannerViewModel,
-    onRequestCalendarPermission: () -> Unit
-) {
-    val uiState by viewModel.uiState.collectAsState()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val coroutineScope = rememberCoroutineScope()
+fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewModel) {
+    val chrome by planner.chrome.collectAsState()
+    val mapUi by map.ui.collectAsState()
+    val backdrop = rememberBackdrop()
+    val navigating = mapUi.guidance != null && !mapUi.minimized
 
-    // Observe snackbar messages
-    LaunchedEffect(uiState.userMessage) {
-        uiState.userMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearUserMessage()
+    // Keep the screen on while guiding.
+    val view = LocalView.current
+    DisposableEffect(navigating) {
+        view.keepScreenOn = navigating
+        onDispose { view.keepScreenOn = false }
+    }
+
+    LaunchedEffect(chrome.navigate?.id) {
+        chrome.navigate?.let { req ->
+            map.preview(
+                com.example.ui.viewmodel.Place(req.name, req.name, com.example.data.remote.LatLng(req.latitude, req.longitude)),
+                com.example.domain.travel.TravelMode.from(req.mode),
+                targetKey = req.targetKey,
+                startWhenReady = req.startNow
+            )
+            planner.consumeNavigate()
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                CustomBottomNavDock(
-                    currentTab = uiState.activeTab,
-                    onTabSelected = { viewModel.setActiveTab(it) }
-                )
-            }
-        ) { innerPadding ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = innerPadding.calculateBottomPadding())
-            ) {
-                Crossfade(targetState = uiState.activeTab, label = "tab_crossfade") { tab ->
+    BackHandler(enabled = chrome.tab != Tab.TODAY && !navigating && mapUi.preview == null) { planner.setTab(Tab.TODAY) }
+
+    CompositionLocalProvider(LocalBackdrop provides backdrop) {
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().backdropSource(backdrop)) {
+                AnimatedContent(
+                    targetState = chrome.tab,
+                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) },
+                    label = "tabs"
+                ) { tab ->
                     when (tab) {
-                        NavigationTab.TODAY -> TodayScreen(
-                            uiState = uiState,
-                            viewModel = viewModel
-                        )
-                        NavigationTab.CALENDAR -> TimeBlockedCalendarScreen(
-                            uiState = uiState,
-                            viewModel = viewModel
-                        )
-                        NavigationTab.TIMMY -> TimmyScreen(
-                            uiState = uiState,
-                            viewModel = viewModel
-                        )
-                        NavigationTab.EXPLORE -> ExploreCategoriesScreen(
-                            uiState = uiState,
-                            viewModel = viewModel
-                        )
-                        NavigationTab.ANALYTICS -> AnalyticsScreen(
-                            uiState = uiState,
-                            viewModel = viewModel
-                        )
-                        NavigationTab.SETTINGS -> SettingsScreen(
-                            uiState = uiState,
-                            viewModel = viewModel
-                        )
+                        Tab.TODAY -> TodayScreen(planner, focus)
+                        Tab.CALENDAR -> CalendarScreen(planner)
+                        Tab.MAP -> MapScreen(planner, map)
+                        Tab.FOCUS -> FocusScreen(planner, focus)
                     }
                 }
             }
-        }
 
-        // Focus session: contextual full-screen overlay, launched from a task's play button --
-        // not a bottom-nav destination (Focus/Pomodoro is a secondary feature, not core nav).
-        if (uiState.isFocusSessionVisible) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background
-            ) {
-                FocusPomodoroScreen(
-                    uiState = uiState,
-                    viewModel = viewModel,
-                    onClose = { viewModel.closeFocusSession() }
-                )
+            if (!navigating && mapUi.preview == null) {
+                Column(Modifier.align(Alignment.BottomCenter)) {
+                    ToastBar(chrome.toast, planner::clearToast)
+                    BottomDock(chrome.tab, planner::setTab)
+                }
+            } else if (chrome.tab != Tab.MAP) {
+                ToastBar(chrome.toast, planner::clearToast, Modifier.align(Alignment.BottomCenter))
             }
         }
 
-        // Modals & Dialogs
-        if (uiState.isAddTaskDialogOpen) {
-            AddEditTaskDialog(
-                taskToEdit = uiState.taskToEdit,
-                currentDateString = uiState.selectedDate,
-                onDismiss = { viewModel.closeAddTaskDialog() },
-                onSave = { task -> viewModel.saveTask(task) }
-            )
-        }
-
-        if (uiState.isAddHabitDialogOpen) {
-            AddHabitDialog(
-                onDismiss = { viewModel.setAddHabitVisible(false) },
-                onSaveHabit = { habit -> viewModel.saveHabit(habit) }
-            )
-        }
-
-        if (uiState.isMorningKickoffOpen) {
-            MorningKickoffDialog(
-                tasks = uiState.scheduledTasks,
-                onDismiss = { viewModel.setMorningKickoffVisible(false) },
-                onApproveSchedule = { intention ->
-                    viewModel.approveMorningKickoff(intention)
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar("Morning plan locked in! Let's conquer the day. ⚡")
-                    }
-                }
-            )
-        }
-
-        if (uiState.isEveningWrapupOpen) {
-            EveningWrapupDialog(
-                tasks = uiState.scheduledTasks,
-                onDismiss = { viewModel.setEveningWrapupVisible(false) },
-                onCompleteWrapup = { notes ->
-                    viewModel.completeEveningWrapup(notes)
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar("Evening wrap-up complete! Rest well. 🌙")
-                    }
-                }
-            )
-        }
-
-        if (uiState.isSyncHubOpen) {
-            SyncHubDialog(
-                subscriptions = uiState.calendarSubscriptions,
-                deviceCalendars = uiState.deviceCalendars,
-                hasCalendarPermission = viewModel.hasDeviceCalendarPermission(),
-                isSyncing = uiState.isSyncing,
-                privacyMaskingEnabled = uiState.settings.privacyMaskingEnabled,
-                autoSyncEnabled = uiState.settings.autoSyncCalendarsEnabled,
-                onRequestCalendarPermission = onRequestCalendarPermission,
-                onConnectDeviceCalendar = { viewModel.connectDeviceCalendar(it) },
-                onConnectCalendar = { url -> viewModel.connectCalendar(url) },
-                onSyncAll = { viewModel.syncAllCalendars() },
-                onDisconnect = { id -> viewModel.disconnectCalendar(id) },
-                onToggleCalendar = { sub, enabled -> viewModel.setCalendarEnabled(sub, enabled) },
-                onTogglePrivacyMasking = { viewModel.setPrivacyMaskingEnabled(it) },
-                onToggleAutoSync = { viewModel.setAutoSyncCalendarsEnabled(it) },
-                onDismiss = { viewModel.setSyncHubVisible(false) }
-            )
-        }
-
-        if (uiState.isCsvExportOpen) {
-            CsvExportDialog(
-                csvContent = uiState.generatedCsvContent,
-                onDismiss = { viewModel.setCsvExportVisible(false) },
-                onShowSnackbar = { msg ->
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(msg)
-                    }
-                }
-            )
-        }
+        if (chrome.profileOpen) ProfileSheet(planner)
+        chrome.editingTask?.let { TaskEditorSheet(planner, it) }
+        chrome.editingReminder?.let { ReminderEditorSheet(planner, it) }
+        chrome.autoPreview?.let { AutoSchedulePreviewSheet(planner, it) }
+        if (chrome.kickoffOpen) KickoffDialog(planner)
+        if (chrome.wrapupOpen) WrapupDialog(planner)
     }
 }
-
