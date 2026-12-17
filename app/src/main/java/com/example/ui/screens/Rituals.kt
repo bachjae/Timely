@@ -62,7 +62,8 @@ fun WrapupDialog(planner: PlannerViewModel) {
     val tasks by planner.tasks.collectAsState()
     val today = Dates.today()
     val todays = tasks.filter { it.dateString == today && !it.isBacklog }
-    val open = todays.filter { !it.isCompleted }
+    // Calendar events belong to their date; sending one to Backlog would hide it after the next sync.
+    val open = todays.filter { !it.isCompleted && it.calendarSource == "LOCAL" }
     val toBacklog = remember { mutableStateListOf<TaskBlockEntity>().apply { addAll(open) } }
     var reflection by remember { mutableStateOf("") }
     TimelyDialog(
@@ -104,8 +105,12 @@ fun AutoSchedulePreviewSheet(planner: PlannerViewModel, preview: AutoSchedulePre
     ) {
         Text(
             when {
+                preview.moves.isEmpty() && preview.unplaced > 0 ->
+                    "No room today. ${preview.unplaced} ${if (preview.unplaced == 1) "block stays" else "blocks stay"} in Backlog."
                 preview.moves.isEmpty() -> "Nothing to move. Your day already fits."
-                else -> "${preview.moves.size} changes" + if (preview.unplaced > 0) " · ${preview.unplaced} won't fit" else ""
+                else -> "${preview.moves.size} ${if (preview.moves.size == 1) "change" else "changes"}" +
+                    (if (preview.displaced > 0) " · ${preview.displaced} to Backlog" else "") +
+                    (if (preview.unplaced > 0) " · ${preview.unplaced} still won't fit" else "")
             },
             style = TimelyType.Body, color = TimelyColors.TextSecondary
         )
@@ -120,14 +125,22 @@ fun AutoSchedulePreviewSheet(planner: PlannerViewModel, preview: AutoSchedulePre
                     Text(after.title, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
                     Text(
                         when {
+                            before == null && after.isBacklog -> "New · ${Dates.formatDuration(after.durationMinutes)} · no room, stays in Backlog"
                             before == null -> "New · ${Dates.formatDuration(after.durationMinutes)}"
-                            before.isBacklog -> "From Backlog"
+                            after.isBacklog -> "Was ${Dates.formatTime(before.startTimeMinutes)} · no room left"
+                            before.isBacklog -> "From Backlog · ${Dates.formatDuration(after.durationMinutes)}"
+                            before.durationMinutes != after.durationMinutes ->
+                                "Was ${Dates.formatTime(before.startTimeMinutes)} · split, ${Dates.formatDuration(after.durationMinutes)} here"
                             else -> "Was ${Dates.formatTime(before.startTimeMinutes)}"
                         },
                         style = TimelyType.Caption, color = TimelyColors.TextMuted
                     )
                 }
-                Text(Dates.formatTime(after.startTimeMinutes), style = TimelyType.MonoS, color = TimelyColors.TextPrimary)
+                Text(
+                    if (after.isBacklog) "Backlog" else Dates.formatTime(after.startTimeMinutes),
+                    style = TimelyType.MonoS,
+                    color = if (after.isBacklog) TimelyColors.TextMuted else TimelyColors.TextPrimary
+                )
             }
         }
     }

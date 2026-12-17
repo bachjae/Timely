@@ -93,8 +93,10 @@ class LocalLlm(
     }
 
     override suspend fun generate(prompt: String): String? = withContext(Dispatchers.Default) {
-        val file = modelFile() ?: return@withContext null
+        if (modelFile() == null) return@withContext null
         mutex.withLock {
+            // Checked again under the lock: AI may have been switched off or the model removed.
+            val file = modelFile() ?: return@withLock null
             idleJob?.cancel()
             val llm = open(file) ?: return@withLock null
             val session = runCatching {
@@ -124,7 +126,16 @@ class LocalLlm(
         }
     }
 
-    fun close() {
+    /** Closes the engine once no request is using it. */
+    suspend fun release() = mutex.withLock { idleJob?.cancel(); close() }
+
+    /** Runs [block] with the engine closed and no request running, e.g. to swap the model file. */
+    suspend fun <T> whileClosed(block: () -> T): T = mutex.withLock { idleJob?.cancel(); close(); block() }
+
+    /** [release] without waiting, for callers on the main thread. */
+    fun releaseLater() { scope.launch { release() } }
+
+    private fun close() {
         runCatching { engine?.close() }
         engine = null
         loadedPath = null

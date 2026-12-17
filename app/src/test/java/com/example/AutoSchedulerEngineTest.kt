@@ -129,5 +129,38 @@ class AutoSchedulerEngineTest {
         assertTrue(csv.contains("--- HABIT TRACKING & STREAKS ---"))
         assertTrue(csv.contains("Morning Meditation"))
     }
-}
 
+    @Test
+    fun splitPartsAreSeparateRowsThatKeepTheWholeDuration() {
+        val date = "2026-08-20"
+        val meeting = TaskBlockEntity(id = 1, title = "Meeting", dateString = date, startTimeMinutes = 600,
+            durationMinutes = 40, isPinned = true, isMeeting = true)
+        val long = TaskBlockEntity(id = 7, title = "Thesis", dateString = date, startTimeMinutes = 0, durationMinutes = 180, isBacklog = true)
+        val result = AutoSchedulerEngine.autoScheduleDay(date, listOf(meeting), listOf(long),
+            allowSplitting = true, dayStartMinutes = 480, dayEndMinutes = 780)
+        val parts = result.filter { it.title.startsWith("Thesis") }
+        assertEquals(2, parts.size)
+        assertEquals(parts.size, parts.map { it.id }.distinct().size)
+        assertTrue(parts.any { it.id == 7L })
+        assertEquals(180, parts.sumOf { it.durationMinutes })
+    }
+
+    @Test
+    fun `a block after working hours leaves the day free`() {
+        val dinner = TaskBlockEntity(id = 1, title = "Dinner", dateString = "2026-01-08", startTimeMinutes = 1140, durationMinutes = 60, isPinned = true)
+        val slots = AutoSchedulerEngine.findAvailableSlots(listOf(dinner), 480, 1020)
+        assertEquals(listOf(480 to 1020), slots.map { it.start to it.end })
+        val work = TaskBlockEntity(id = 2, title = "Report", dateString = "2026-01-08", startTimeMinutes = 0, durationMinutes = 60, isBacklog = true)
+        val result = AutoSchedulerEngine.autoScheduleDay("2026-01-08", listOf(dinner), listOf(work), dayStartMinutes = 480, dayEndMinutes = 1020)
+        assertFalse(result.first { it.id == 2L }.isBacklog)
+    }
+
+    @Test
+    fun `an overnight window never plans into time already gone`() {
+        val work = TaskBlockEntity(id = 2, title = "Shift notes", dateString = "2026-01-08", startTimeMinutes = 0, durationMinutes = 180, isBacklog = true)
+        // At noon with 22:00-06:00 hours, only 22:00-24:00 is left today: three hours don't fit.
+        val result = AutoSchedulerEngine.autoScheduleDay("2026-01-08", emptyList(), listOf(work), dayStartMinutes = 1320, dayEndMinutes = 360, notBeforeMinutes = 720)
+        assertTrue(result.first { it.id == 2L }.isBacklog || result.none { !it.isBacklog && it.startTimeMinutes < 720 })
+        assertTrue(result.filter { !it.isBacklog }.all { it.startTimeMinutes >= 720 })
+    }
+}

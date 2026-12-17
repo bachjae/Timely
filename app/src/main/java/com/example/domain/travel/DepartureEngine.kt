@@ -104,7 +104,12 @@ class DepartureEngine(
     ): List<DepartureEstimateEntity> {
         val usableFix = fix?.takeIf { nowMillis - it.timeMillis <= MAX_FIX_AGE_MS }
         return targets.mapNotNull { target ->
-            val prior = previous[target.key]?.takeIf { it.arrivalMillis == target.arrival.toMillis() }
+            val prior = previous[target.key]?.takeIf {
+                it.arrivalMillis == target.arrival.toMillis() &&
+                    it.destinationLatitude == target.destination.latitude &&
+                    it.destinationLongitude == target.destination.longitude &&
+                    it.travelMode == target.mode.name
+            }
             val withinLiveWindow = !target.arrival.isAfter(now.plusHours(LIVE_WINDOW_HOURS))
             val measured = if (usableFix != null && (withinLiveWindow || prior == null)) {
                 route(usableFix.point, target.destination, target.mode)
@@ -115,7 +120,7 @@ class DepartureEngine(
                 prior != null -> prior.copy(
                     title = target.title,
                     bufferMinutes = target.bufferMinutes,
-                    departureMillis = target.arrival.minusMinutes((prior.travelMinutes + target.bufferMinutes).toLong()).toMillis(),
+                    departureMillis = prior.arrivalMillis - (prior.travelMinutes + target.bufferMinutes) * 60_000L,
                     isLive = false
                 )
                 target.knownTravelMinutes > 0 ->
@@ -132,7 +137,7 @@ class DepartureEngine(
         nowMillis: Long,
         trafficAdjusted: Boolean = false
     ): DepartureEstimateEntity {
-        val plan = LeaveTimeCalculator.plan(target.arrival, seconds, target.mode, target.bufferMinutes, trafficAdjusted)
+        val plan = LeaveTimeCalculator.plan(target.arrival, seconds, target.mode, target.bufferMinutes, trafficAdjusted, zone)
         return DepartureEstimateEntity(
             targetKey = target.key,
             title = target.title,
@@ -141,7 +146,7 @@ class DepartureEngine(
             destinationLongitude = target.destination.longitude,
             travelMode = target.mode.name,
             arrivalMillis = target.arrival.toMillis(),
-            departureMillis = plan.departure.toMillis(),
+            departureMillis = plan.departureInstant.toEpochMilli(),
             travelMinutes = plan.travelMinutes,
             bufferMinutes = plan.bufferMinutes,
             rushHourApplied = plan.rushHourApplied,

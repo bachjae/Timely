@@ -41,11 +41,13 @@ class AiAssistant(private val generator: TextGenerator, private val offline: Off
     ): DayPlan? {
         if (flexible.isEmpty()) return null
         val prompt = AiPrompts.planDay(date, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes)
-        val slots = generator.generate(prompt)?.let(AiParsers::parsePlan)
-            ?: offline?.suggest(fixed, flexible, maxOf(dayStartMinutes, earliestMinutes), dayEndMinutes)
+        fun check(slots: List<PlanSlot>?) = slots?.takeIf { it.isNotEmpty() }
+            ?.let { PlanVerifier.verify(it, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes) }
+            ?.takeIf { it.accepted.isNotEmpty() }
+        // The generative model first; if it gives nothing that passes the checks, the bundled one.
+        val outcome = check(generator.generate(prompt)?.let(AiParsers::parsePlan))
+            ?: check(offline?.suggest(fixed, flexible, maxOf(dayStartMinutes, earliestMinutes), dayEndMinutes))
             ?: return null
-        val outcome = PlanVerifier.verify(slots, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes)
-        if (outcome.accepted.isEmpty()) return null
 
         // Hold fixed and accepted blocks in place while the engine fills the rest, then restore flags.
         val anchors = (fixed + outcome.accepted).map { it.copy(isPinned = true) }
@@ -66,7 +68,8 @@ class AiAssistant(private val generator: TextGenerator, private val offline: Off
     suspend fun travelBrief(facts: List<TravelAdvisor.Fact>, useModel: Boolean): TravelAdvisor.Brief? {
         if (facts.isEmpty()) return null
         val template = TravelAdvisor.template(facts)
-        if (!useModel) return TravelAdvisor.Brief(facts, template, byAi = false)
+        // Only plain departures are reworded; warnings always use the engine's exact wording.
+        if (!useModel || facts.singleOrNull() !is TravelAdvisor.Fact.Leave) return TravelAdvisor.Brief(facts, template, byAi = false)
         val worded = generator.generate(AiPrompts.travelBrief(facts))
             ?.trim()?.removeSurrounding("\"")?.lines()?.joinToString(" ") { it.trim().removePrefix("- ") }?.trim()
         return if (worded != null && TravelAdvisor.acceptPhrasing(worded, facts)) {

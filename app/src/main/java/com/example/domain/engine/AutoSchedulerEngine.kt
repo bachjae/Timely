@@ -28,7 +28,8 @@ object AutoSchedulerEngine {
         existingTasks: List<TaskBlockEntity>,
         dayStartMinutes: Int = 480, // 8:00 AM
         dayEndMinutes: Int = 1290,  // 9:30 PM
-        bufferPaddingMinutes: Int = 10
+        bufferPaddingMinutes: Int = 10,
+        notBeforeMinutes: Int = 0
     ): List<TimeSlot> {
         val windows = if (dayEndMinutes > dayStartMinutes) {
             listOf(dayStartMinutes to dayEndMinutes)
@@ -36,7 +37,8 @@ object AutoSchedulerEngine {
             listOf(dayStartMinutes to 1440, 0 to dayEndMinutes)
         }
 
-        return windows
+        // Time already gone today is never free, including the early part of an overnight window.
+        return windows.map { (s, e) -> maxOf(s, notBeforeMinutes) to e }
             .flatMap { (windowStart, windowEnd) ->
                 slotsWithin(existingTasks, windowStart, windowEnd, bufferPaddingMinutes)
             }
@@ -53,18 +55,20 @@ object AutoSchedulerEngine {
 
         val fixedEvents = existingTasks
             .filter { !it.isBacklog }
-            .sortedBy { it.startTimeMinutes }
+            .sortedBy { it.startTimeMinutes - max(it.travelTimeMinutes, 0) }
 
         val openSlots = mutableListOf<TimeSlot>()
         var currentPointer = windowStart
 
         for (event in fixedEvents) {
             val travelLead = if (event.travelTimeMinutes > 0) event.travelTimeMinutes else 0
-            val eventStart = max(windowStart, event.startTimeMinutes - travelLead)
             val eventEnd = event.startTimeMinutes + event.durationMinutes +
                 (if (event.bufferMinutes > 0) event.bufferMinutes else bufferPaddingMinutes)
+            // Blocks outside this window (an evening dinner after working hours) don't occupy it.
+            if (event.startTimeMinutes - travelLead >= windowEnd || eventEnd <= windowStart) continue
+            val eventStart = max(windowStart, event.startTimeMinutes - travelLead)
 
-            if (eventStart > currentPointer + 5 && eventStart <= windowEnd) {
+            if (eventStart > currentPointer + 5) {
                 openSlots.add(TimeSlot(currentPointer, eventStart))
             }
             if (eventEnd > currentPointer) {
@@ -90,7 +94,8 @@ object AutoSchedulerEngine {
         habits: List<HabitEntity> = emptyList(),
         allowSplitting: Boolean = true,
         dayStartMinutes: Int = 480,
-        dayEndMinutes: Int = 1290
+        dayEndMinutes: Int = 1290,
+        notBeforeMinutes: Int = 0
     ): List<TaskBlockEntity> {
         // Keep pinned and hard-locked meetings as anchors
         val fixedTasks = currentScheduled.filter { it.isPinned || it.isMeeting }
@@ -104,7 +109,7 @@ object AutoSchedulerEngine {
         val scheduledResult = fixedTasks.toMutableList()
 
         for (task in flexibleTasks) {
-            val openSlots = findAvailableSlots(scheduledResult, dayStartMinutes, dayEndMinutes)
+            val openSlots = findAvailableSlots(scheduledResult, dayStartMinutes, dayEndMinutes, notBeforeMinutes = notBeforeMinutes)
             
             // Check if task needs splitting
             if (allowSplitting && task.durationMinutes > 120) {
@@ -120,27 +125,36 @@ object AutoSchedulerEngine {
                         isSplitSubtask = true,
                         isBacklog = false
                     )
+                    // A new row: sharing part 1's id would make Room's REPLACE keep only one part.
                     val part2 = task.copy(
+                        id = 0,
                         title = "${task.title} (Part 2)",
                         durationMinutes = part2Duration,
                         isSplitSubtask = true,
                         isBacklog = false
                     )
 
-                    scheduleSingleTask(part1, scheduledResult, dayStartMinutes, dayEndMinutes)
-                    scheduleSingleTask(part2, scheduledResult, dayStartMinutes, dayEndMinutes)
+                    scheduleSingleTask(part1, scheduledResult, dayStartMinutes, dayEndMinutes, notBeforeMinutes)
+                    if (scheduledResult.last().isBacklog) {
+                        // Not even the first half fits (its journey takes the room): keep the
+                        // block whole in Backlog rather than splitting it for nothing.
+                        scheduledResult.removeAt(scheduledResult.lastIndex)
+                        scheduledResult.add(task.copy(isBacklog = true))
+                        continue
+                    }
+                    scheduleSingleTask(part2, scheduledResult, dayStartMinutes, dayEndMinutes, notBeforeMinutes)
                     continue
                 }
             }
 
-            scheduleSingleTask(task.copy(isBacklog = false), scheduledResult, dayStartMinutes, dayEndMinutes)
+            scheduleSingleTask(task.copy(isBacklog = false), scheduledResult, dayStartMinutes, dayEndMinutes, notBeforeMinutes)
         }
 
         // Auto-schedule habits if not already placed
         for (habit in habits) {
             val alreadyScheduled = scheduledResult.any { it.title.contains(habit.title, ignoreCase = true) }
             if (!alreadyScheduled) {
-                val habitSlot = findSlotForHabit(habit, scheduledResult, dayStartMinutes, dayEndMinutes)
+                val habitSlot = findSlotForHabit(habit, scheduledResult, dayStartMinutes, dayEndMinutes, notBeforeMinutes)
                 if (habitSlot != null) {
                     scheduledResult.add(
                         TaskBlockEntity(
@@ -223,9 +237,10 @@ object AutoSchedulerEngine {
         task: TaskBlockEntity,
         scheduledList: MutableList<TaskBlockEntity>,
         dayStartMinutes: Int,
-        dayEndMinutes: Int
+        dayEndMinutes: Int,
+        notBeforeMinutes: Int
     ) {
-        val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes)
+        val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes, notBeforeMinutes = notBeforeMinutes)
         val circadianTarget = when (task.energyLevel) {
             "HIGH_DEEP" -> 540 // 9:00 AM (Morning deep focus window)
             "MEDIUM_COLLAB" -> 780 // 1:00 PM (Mid-day collaborative)
@@ -267,9 +282,10 @@ object AutoSchedulerEngine {
         habit: HabitEntity,
         scheduledList: List<TaskBlockEntity>,
         dayStartMinutes: Int,
-        dayEndMinutes: Int
+        dayEndMinutes: Int,
+        notBeforeMinutes: Int
     ): TimeSlot? {
-        val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes)
+        val openSlots = findAvailableSlots(scheduledList, dayStartMinutes, dayEndMinutes, notBeforeMinutes = notBeforeMinutes)
         for (slot in openSlots) {
             val overlapStart = max(slot.start, habit.preferredWindowStart)
             val overlapEnd = kotlin.math.min(slot.end, habit.preferredWindowEnd)

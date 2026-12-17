@@ -98,8 +98,20 @@ class OnDeviceAiTest {
     @Test fun `verifier respects travel and now`() {
         val fixed = listOf(task(1, 600, 60, pinned = true))
         val flexible = listOf(task(4, 0, 30, travel = 20, backlog = true), task(6, 0, 30, backlog = true))
-        val out = PlanVerifier.verify(listOf(PlanSlot(4, 680), PlanSlot(6, 500)), fixed, flexible, 480, 1290, earliestMinutes = 545)
+        // 11:00 end + 10 min buffer + 20 min travel: 11:30 is the first valid start, as in the engine.
+        val early = PlanVerifier.verify(listOf(PlanSlot(4, 680)), fixed, flexible, 480, 1290, earliestMinutes = 545)
+        assertEquals(emptyList<Long>(), early.accepted.map { it.id })
+        val out = PlanVerifier.verify(listOf(PlanSlot(4, 690), PlanSlot(6, 500)), fixed, flexible, 480, 1290, earliestMinutes = 545)
         assertEquals(listOf(4L), out.accepted.map { it.id })
+    }
+
+    @Test fun `verifier keeps the journey to a fixed block free`() {
+        val fixed = listOf(task(1, 600, 60, pinned = true, travel = 30))   // leave 9:30 for 10:00
+        val flexible = listOf(task(2, 0, 30, backlog = true))
+        assertEquals(emptyList<Long>(), PlanVerifier.verify(listOf(PlanSlot(2, 560)), fixed, flexible, 480, 1290).accepted.map { it.id })
+        // 9:00-9:30 plus its 10 min buffer runs into the 9:30 departure; 8:50 leaves room.
+        assertEquals(emptyList<Long>(), PlanVerifier.verify(listOf(PlanSlot(2, 540)), fixed, flexible, 480, 1290).accepted.map { it.id })
+        assertEquals(listOf(2L), PlanVerifier.verify(listOf(PlanSlot(2, 530)), fixed, flexible, 480, 1290).accepted.map { it.id })
     }
 
     @Test fun `plan day falls back to the engine for leftovers`() = runTest {
@@ -147,5 +159,53 @@ class OnDeviceAiTest {
         assertEquals(TravelAdvisor.template(facts), bad.text)
         val off = AiAssistant { error("must not run") }.travelBrief(facts, useModel = false)!!
         assertFalse(off.byAi)
+    }
+
+    @Test fun `a model title that swaps a word is not used`() {
+        val out = """{"kind":"reminder","title":"Call Bob"}"""
+        assertEquals("Call Alice", AiParsers.parseSmartAdd(out, "Call Alice tomorrow at 9am", now)!!.title)
+    }
+
+    @Test fun `an answer without a kind falls through to the bundled model`() {
+        assertNull(AiParsers.parseSmartAdd("{}", "Dentist tomorrow at 9am", now))
+        assertNull(AiParsers.parseSmartAdd("""{"kind":"banana","title":"Dentist"}""", "Dentist tomorrow at 9am", now))
+    }
+
+    @Test fun `a repeating line stays a reminder so the repeat is kept`() {
+        val out = """{"kind":"event","title":"Gym","time":"09:00","repeat":"daily"}"""
+        val p = AiParsers.parseSmartAdd(out, "Gym every day at 9am", now)!!
+        assertFalse(p.isEvent)
+        assertEquals(Repeat.DAILY, p.repeatRule)
+    }
+
+    @Test fun `warnings are never reworded by the model`() = runTest {
+        val facts = listOf(TravelAdvisor.Fact.Late("Lunch", 5))
+        val brief = AiAssistant { "You're on time. No need to leave yet." }.travelBrief(facts, useModel = true)!!
+        assertFalse(brief.byAi)
+        assertEquals(TravelAdvisor.template(facts), brief.text)
+    }
+
+    @Test fun `rewording must keep the trip and its time and can't negate it`() {
+        val lunch = TravelAdvisor.Fact.Leave("Lunch", 695, 15, "DRIVING", false)
+        val gym = TravelAdvisor.Fact.Leave("Gym", 1000, 10, "WALKING", false)
+        val t = com.example.domain.time.Dates.formatTime(695)
+        val g = com.example.domain.time.Dates.formatTime(1000)
+        assertTrue(TravelAdvisor.acceptPhrasing("Head out at $t for lunch.", listOf(lunch)))
+        assertFalse(TravelAdvisor.acceptPhrasing("Head out soon for lunch.", listOf(lunch)))
+        assertFalse(TravelAdvisor.acceptPhrasing("No need to leave at $t for lunch.", listOf(lunch)))
+        // Two trips: the model could swap their times, so the engine's wording is kept.
+        assertFalse(TravelAdvisor.acceptPhrasing("Leave at $g for lunch and at $t for the gym.", listOf(lunch, gym)))
+    }
+
+    @Test fun `short and numeric words must be typed in order`() {
+        assertEquals("Call A", AiParsers.parseSmartAdd("""{"kind":"reminder","title":"Call B"}""", "Call A", now)!!.title)
+        assertEquals("Buy 2 apples", AiParsers.parseSmartAdd("""{"kind":"reminder","title":"Buy 9 apples"}""", "Buy 2 apples", now)!!.title)
+        assertEquals("Dentist", AiParsers.parseSmartAdd("""{"kind":"reminder","title":"Dentist"}""", "Dentist tomorrow at 9am", now)!!.title)
+    }
+
+    @Test fun `a plan that fails every check gives null without a fallback`() = runTest {
+        val fixed = listOf(task(1, 600, 60, pinned = true))
+        val gen = TextGenerator { """{"plan":[{"id":2,"start":"10:15"}]}""" }
+        assertNull(AiAssistant(gen).planDay("2026-01-08", fixed, listOf(task(2, 0, 30, backlog = true)), emptyList(), 480, 1290, 480))
     }
 }

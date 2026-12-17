@@ -118,7 +118,8 @@ class RescheduleReceiver : BroadcastReceiver() {
                 Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED,
                 android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
             )) return
-        com.example.domain.alarm.Alarms.restore(context)
+        // AlarmBootReceiver re-arms clock alarms at boot, including before the first unlock.
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) com.example.domain.alarm.Alarms.restore(context)
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             com.example.domain.focus.FocusRules.restore(context)
         }

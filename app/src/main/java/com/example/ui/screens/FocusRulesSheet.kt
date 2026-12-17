@@ -13,6 +13,8 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -39,7 +41,11 @@ fun FocusRulesSheet(planner: PlannerViewModel, close: () -> Unit) {
     var rules by remember { mutableStateOf(FocusRules.read(context)) }
     var failed by remember { mutableStateOf(emptySet<String>()) }
     var canLocate by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<FocusRule?>(null) }
+    // Saved as JSON so a rotation keeps an unsaved rule.
+    var editing by rememberSaveable(stateSaver = Saver<FocusRule?, String>(
+        save = { it?.let { r -> r.id + "\n" + FocusRules.encode(r) } },
+        restore = { FocusRules.decode(it.substringBefore('\n'), it.substringAfter('\n')) }
+    )) { mutableStateOf(null) }
     val apps by produceState<Map<String, String>?>(null) {
         value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
@@ -62,8 +68,8 @@ fun FocusRulesSheet(planner: PlannerViewModel, close: () -> Unit) {
         onPauseOrDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val draft = editing
-    fun back() { if (draft == null) close() else editing = null }
-    TimelySheet(if (draft == null) "App limits" else "Focus rule", ::back, footer = {
+    TimelySheet(if (draft == null) "App limits" else "Focus rule", close,
+        onBack = if (draft == null) null else ({ editing = null }), footer = {
         if (draft == null) PrimaryButton("Add rule", { editing = FocusRule() }, Modifier.fillMaxWidth(), Icons.Rounded.Shield)
         else {
             val valid = if (draft.place != null) canLocate && draft.place.name.isNotBlank()

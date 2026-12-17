@@ -32,7 +32,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,28 +88,30 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, sho
     val permissions = LocalPermissions.current
     val places by planner.places.collectAsState()
 
-    var title by remember { mutableStateOf(original.title) }
-    var notes by remember { mutableStateOf(original.notes) }
+    var title by rememberSaveable(original) { mutableStateOf(original.title) }
+    var notes by rememberSaveable(original) { mutableStateOf(original.notes) }
     val initialDue = original.dueAtMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime() }
-    var hasDate by remember { mutableStateOf(initialDue != null || shortcut == ReminderShortcut.REPEAT) }
-    var date by remember { mutableStateOf(initialDue?.toLocalDate() ?: LocalDate.now()) }
-    var allDay by remember { mutableStateOf(original.isAllDay) }
-    var time by remember {
+    var hasDate by rememberSaveable(original) { mutableStateOf(initialDue != null || shortcut == ReminderShortcut.REPEAT) }
+    var date by rememberSaveable(original) { mutableStateOf(initialDue?.toLocalDate() ?: LocalDate.now()) }
+    var allDay by rememberSaveable(original) { mutableStateOf(original.isAllDay) }
+    var time by rememberSaveable(original) {
         mutableStateOf(initialDue?.toLocalTime() ?: LocalTime.now().plusHours(1).withMinute(0).withSecond(0).withNano(0))
     }
-    var repeat by remember { mutableStateOf(original.repeatRule) }
-    var repeatDetail by remember { mutableStateOf(original.repeatDetail) }
-    var placeName by remember { mutableStateOf(original.placeName) }
-    var placeAddress by remember { mutableStateOf(original.placeAddress) }
-    var placePoint by remember {
+    var repeat by rememberSaveable(original) { mutableStateOf(original.repeatRule) }
+    var repeatDetail by rememberSaveable(original) { mutableStateOf(original.repeatDetail) }
+    var placeName by rememberSaveable(original) { mutableStateOf(original.placeName) }
+    var placeAddress by rememberSaveable(original) { mutableStateOf(original.placeAddress) }
+    var placePoint by rememberSaveable(original, stateSaver = LatLngSaver) {
         mutableStateOf(if (original.placeLatitude != null && original.placeLongitude != null) LatLng(original.placeLatitude, original.placeLongitude) else null)
     }
-    var trigger by remember { mutableStateOf(original.placeTrigger) }
-    var imageUri by remember { mutableStateOf(original.imageUri) }
-    val checklist = remember { mutableStateListOf<String>().apply { addAll(original.checklist.lines().filter { it.isNotBlank() }) } }
-    var newItem by remember { mutableStateOf("") }
-    var pickDate by remember { mutableStateOf(false) }
-    var pickTime by remember { mutableStateOf(false) }
+    var trigger by rememberSaveable(original) { mutableStateOf(original.placeTrigger) }
+    var imageUri by rememberSaveable(original) { mutableStateOf(original.imageUri) }
+    val checklist = rememberSaveable(original, saver = ChecklistSaver) {
+        mutableStateListOf<String>().apply { addAll(original.checklist.lines().filter { it.isNotBlank() }) }
+    }
+    var newItem by rememberSaveable(original) { mutableStateOf("") }
+    var pickDate by rememberSaveable(original) { mutableStateOf(false) }
+    var pickTime by rememberSaveable(original) { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) {
@@ -294,20 +299,22 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     val context = LocalContext.current
     val permissions = LocalPermissions.current
     val places by planner.places.collectAsState()
-    var title by remember { mutableStateOf(original.title) }
-    var notes by remember { mutableStateOf(original.notes) }
-    var category by remember { mutableStateOf(original.category) }
-    var date by remember { mutableStateOf(Dates.parseOrNull(original.dateString) ?: LocalDate.now()) }
-    var start by remember { mutableStateOf(original.startTimeMinutes) }
-    var duration by remember { mutableStateOf(original.durationMinutes) }
-    var pinned by remember { mutableStateOf(original.isPinned) }
-    var location by remember { mutableStateOf(original.location) }
-    var point by remember { mutableStateOf(if (original.latitude != null && original.longitude != null) LatLng(original.latitude, original.longitude) else null) }
-    var address by remember { mutableStateOf(original.formattedAddress.orEmpty()) }
-    var mode by remember { mutableStateOf(TravelMode.from(original.travelMode)) }
-    var buffer by remember { mutableStateOf(original.leaveAlertMinutes) }
-    var pickDate by remember { mutableStateOf(false) }
-    var pickTime by remember { mutableStateOf(false) }
+    var title by rememberSaveable(original) { mutableStateOf(original.title) }
+    var notes by rememberSaveable(original) { mutableStateOf(original.notes) }
+    var category by rememberSaveable(original) { mutableStateOf(original.category) }
+    var date by rememberSaveable(original) {
+        mutableStateOf(Dates.parseOrNull(original.dateString)?.takeIf { !original.isBacklog } ?: LocalDate.now())
+    }
+    var start by rememberSaveable(original) { mutableStateOf(original.startTimeMinutes) }
+    var duration by rememberSaveable(original) { mutableStateOf(original.durationMinutes) }
+    var pinned by rememberSaveable(original) { mutableStateOf(original.isPinned) }
+    var location by rememberSaveable(original) { mutableStateOf(original.location) }
+    var point by rememberSaveable(original, stateSaver = LatLngSaver) { mutableStateOf(if (original.latitude != null && original.longitude != null) LatLng(original.latitude, original.longitude) else null) }
+    var address by rememberSaveable(original) { mutableStateOf(original.formattedAddress.orEmpty()) }
+    var mode by rememberSaveable(original) { mutableStateOf(TravelMode.from(original.travelMode)) }
+    var buffer by rememberSaveable(original) { mutableStateOf(original.leaveAlertMinutes) }
+    var pickDate by rememberSaveable(original) { mutableStateOf(false) }
+    var pickTime by rememberSaveable(original) { mutableStateOf(false) }
     val isCalendar = original.calendarSource != "LOCAL"
 
     fun build() = original.copy(
@@ -325,7 +332,10 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                 if (original.id != 0L) {
                     IconAction(Icons.Rounded.Delete, "Delete block", { planner.deleteTask(original) })
-                    IconAction(Icons.Rounded.Inbox, "Move to backlog", { planner.moveToBacklog(original); planner.editTask(null) })
+                    // A finished block stays in its day's history; one already in Backlog has nowhere to go.
+                    if (!original.isBacklog && !original.isCompleted && !isCalendar) {
+                        IconAction(Icons.Rounded.Inbox, "Move to backlog", { planner.moveToBacklog(original); planner.editTask(null) })
+                    }
                 }
                 PrimaryButton("Save", {
                     planner.saveTask(build())
@@ -337,6 +347,9 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     ) {
         if (isCalendar) {
             Text("From your calendar. Edits stay on this device.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
+        }
+        if (original.isBacklog) {
+            Text("In Backlog. Pick a date and time, then Save to place it.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
         }
         TimelyField(title, { title = it }, "Title", placeholder = "What are you doing?")
         PickerRow("Date", formatDate(date), { pickDate = true })
@@ -379,3 +392,16 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     if (pickDate) DatePickerSheet(date, { pickDate = false }) { date = it }
     if (pickTime) TimePickerSheet(LocalTime.of(start / 60 % 24, start % 60), { pickTime = false }) { start = it.hour * 60 + it.minute }
 }
+
+/** Unsaved edits survive rotation: a picked point and a checklist aren't Bundle types on their own. */
+private val LatLngSaver = Saver<LatLng?, DoubleArray>(
+    save = { p -> p?.let { doubleArrayOf(it.latitude, it.longitude) } ?: DoubleArray(0) },
+    restore = { a -> if (a.size == 2) LatLng(a[0], a[1]) else null }
+)
+
+// A leading marker keeps the saved list non-empty: an empty one isn't saved at all, so deleting
+// every item and rotating would bring the original items back.
+private val ChecklistSaver = Saver<SnapshotStateList<String>, ArrayList<String>>(
+    save = { ArrayList<String>(it.size + 1).apply { add("#"); addAll(it) } },
+    restore = { saved -> mutableStateListOf<String>().apply { addAll(saved.drop(1)) } }
+)

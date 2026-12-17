@@ -149,8 +149,11 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
     val permissions = LocalPermissions.current
     var target by rememberSaveable { mutableStateOf<String?>(null) }
     var moving by rememberSaveable { mutableStateOf<String?>(null) }
-    fun startBookmark(label: String? = null) {
+    // The bookmark being moved, so Move updates that row and never another with the same name.
+    var movingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    fun startBookmark(label: String? = null, id: Long? = null) {
         moving = label
+        movingId = id
         target = label ?: "bookmark"
         focus.clearFocus()
         map.select(null)
@@ -161,7 +164,7 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
         map.select(place)
     }
     BackHandler(ui.query.isNotEmpty() || ui.selected != null || target != null) {
-        if (ui.query.isEmpty() && ui.selected == null) target = null
+        if (ui.query.isEmpty() && ui.selected == null) { target = null; movingId = null }
         choose(null)
     }
     Column(Modifier.fillMaxSize().padding(horizontal = Space.l, vertical = Space.s)) {
@@ -246,7 +249,7 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
                                         planner.deletePlace(existing)
                                         choose(null)
                                     })
-                                    SecondaryButton("Move", { startBookmark(existing.name) }, Modifier.weight(1f))
+                                    SecondaryButton("Move", { startBookmark(existing.name, existing.id) }, Modifier.weight(1f))
                                 } else {
                                     SecondaryButton(if (target == "Home" || target == "Work") "Set $target" else "Save",
                                         { saving = true }, Modifier.weight(1f))
@@ -257,13 +260,16 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
                             if (target != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("Set $target", Modifier.weight(1f), style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-                                    TextAction("Cancel", { target = null })
+                                    TextAction("Cancel", { target = null; movingId = null })
                                 }
                             } else {
                                 val names = listOf("Home", "Work")
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                                    for (name in names + places.map { it.name }.filter { label -> names.none { it.equals(label, true) } }) {
-                                        val place = places.firstOrNull { it.name.equals(name, true) }
+                                    // Each saved place gets its own chip, even if two share a name.
+                                    val chips = names.flatMap { n ->
+                                        places.filter { it.name.equals(n, true) }.map { n to it }.ifEmpty { listOf(n to null) }
+                                    } + places.filter { p -> names.none { it.equals(p.name, true) } }.map { it.name to it }
+                                    for ((name, place) in chips) {
                                         val icon = when (name) {
                                             "Home" -> Icons.Rounded.Home
                                             "Work" -> Icons.Rounded.Work
@@ -288,17 +294,26 @@ internal fun BrowseOverlay(planner: PlannerViewModel, map: MapViewModel) {
         var name by rememberSaveable(place.point.latitude, place.point.longitude) {
             mutableStateOf(if (target != null) moving ?: place.name else place.name)
         }
-        val replacing = places.any { it.name.equals(name.trim(), true) }
+        val isMove = movingId != null && target != null
+        val replacing = !isMove && places.count { it.name.equals(name.trim(), true) } == 1
+        // Two bookmarks with one name can't be told apart in directions or reminders.
+        val clash = places.any { it.name.equals(name.trim(), true) && (if (isMove) it.id != movingId else !replacing) }
         TimelySheet("Save place", { saving = false }, footer = {
-            PrimaryButton(if (replacing) "Replace saved location" else "Save place", {
+            PrimaryButton(when { isMove -> "Move bookmark here"; replacing -> "Replace saved location"; else -> "Save place" }, {
                 val label = name.trim()
-                planner.savePlace(label, place.address, place.point.latitude, place.point.longitude)
+                planner.savePlace(label, place.address, place.point.latitude, place.point.longitude,
+                    id = if (isMove) movingId ?: 0L else 0L)
                 saving = false
                 target = null
+                movingId = null
                 choose(null)
-            }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
+            }, Modifier.fillMaxWidth(), enabled = name.isNotBlank() && !clash)
         }) {
             Text(place.address, style = TimelyType.Label, color = TimelyColors.TextSecondary)
+            if (clash) {
+                Text("You already have a place called ${name.trim()}. Pick another name.",
+                    style = TimelyType.Caption, color = TimelyColors.TextSecondary)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 for (label in listOf("Home", "Work")) {
                     TimelyChip(label, selected = label.equals(name.trim(), true)) { name = label }

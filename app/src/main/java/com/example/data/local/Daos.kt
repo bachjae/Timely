@@ -22,11 +22,15 @@ interface TaskBlockDao {
     @Query("SELECT * FROM task_blocks WHERE id = :id LIMIT 1")
     suspend fun getTaskById(id: Long): TaskBlockEntity?
 
+    /** What a day plan works from: the date's scheduled blocks and the open local backlog. */
+    @Query("SELECT * FROM task_blocks WHERE (dateString = :dateString AND isBacklog = 0) OR (isBacklog = 1 AND isCompleted = 0 AND calendarSource = 'LOCAL')")
+    suspend fun planInputs(dateString: String): List<TaskBlockEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: TaskBlockEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertTasks(tasks: List<TaskBlockEntity>)
+    suspend fun insertTasks(tasks: List<TaskBlockEntity>): List<Long>
 
     @Update
     suspend fun updateTask(task: TaskBlockEntity)
@@ -49,6 +53,23 @@ interface TaskBlockDao {
 
 @Dao
 interface CalendarSubscriptionDao {
+    // Task and subscription DAOs share this Room database and coroutine transaction.
+    @androidx.room.Transaction
+    suspend fun calendarWrite(block: suspend () -> Unit) {
+        block()
+    }
+
+    @Query("SELECT * FROM calendar_subscriptions WHERE id = :id")
+    suspend fun subscriptionById(id: Long): CalendarSubscriptionEntity?
+
+    @Query("UPDATE calendar_subscriptions SET isEnabled = :enabled WHERE id = :id")
+    suspend fun updateEnabled(id: Long, enabled: Boolean)
+
+    @Query("UPDATE calendar_subscriptions SET lastSyncedAtMillis = :atMillis, " +
+        "lastErrorMessage = :error, lastEventCount = COALESCE(:eventCount, lastEventCount) WHERE id = :id")
+    suspend fun updateSyncStatus(id: Long, atMillis: Long, error: String, eventCount: Int?)
+
+
     @Query("SELECT * FROM calendar_subscriptions ORDER BY id ASC")
     fun observeAll(): Flow<List<CalendarSubscriptionEntity>>
 
@@ -135,6 +156,9 @@ interface ReminderDao {
 interface SavedPlaceDao {
     @Query("SELECT * FROM saved_places ORDER BY savedAtMillis DESC")
     fun observeAll(): Flow<List<SavedPlaceEntity>>
+
+    @Query("SELECT * FROM saved_places ORDER BY savedAtMillis DESC")
+    suspend fun getAll(): List<SavedPlaceEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(place: SavedPlaceEntity): Long

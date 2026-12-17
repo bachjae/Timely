@@ -36,6 +36,7 @@ class FocusService : AccessibilityService() {
 
     override fun onServiceConnected() {
         connected.value = true
+        FocusRules.reverify(this)
         rules = FocusRules.read(this)
         prefs.registerOnSharedPreferenceChangeListener(changed)
     }
@@ -53,9 +54,12 @@ class FocusService : AccessibilityService() {
         val matching = rules.filter { it.enabled && pkg in it.packages }
         if (matching.isEmpty()) { candidate = null; return }
         val now = LocalDateTime.now()
+        val canLocate = FocusRules.canLocate(this)
         val active = matching.any { rule ->
-            val inside = rule.place != null && prefs.getBoolean("inside:${rule.id}", false) && FocusRules.canLocate(this)
-            rule.active(now, inside)
+            val entered = rule.place != null && prefs.getBoolean("inside:${rule.id}", false)
+            // Without location an old entry can't be trusted, and no exit event will arrive.
+            if (rule.place != null && !canLocate && prefs.contains("fence:${rule.id}")) FocusRules.forget(this, rule.id)
+            rule.active(now, entered && canLocate)
         }
         if (active && pkg !in protectedPackages(this)) {
             candidate = null

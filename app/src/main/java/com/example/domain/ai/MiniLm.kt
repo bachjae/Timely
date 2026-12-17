@@ -79,10 +79,14 @@ class MiniLm(private val asset: (String) -> InputStream) {
 
     // Compare against examples, never construct dates, names or coordinates from vectors.
     enum class Intent(val examples: List<String>, val preferredMinute: Int) {
-        EVENT(listOf("team meeting and project review", "doctor or dentist appointment", "class, interview or conference", "lunch or dinner with friends"), 780),
-        ERRAND(listOf("pay rent or a bill", "buy groceries and pick up milk", "call mum, send email or reply to messages"), 960),
-        DEEP(listOf("write a report or design a project", "study for an exam or work on code"), 540),
-        ROUTINE(listOf("evening run, workout at the gym", "cook dinner and wash dishes"), 1080)
+        EVENT(listOf("team meeting and project review", "doctor or dentist appointment", "class, interview or conference", "lunch or dinner with friends",
+            "standup, sync or one-on-one call with my manager", "haircut, massage or vet appointment", "flight, train or bus to another city", "party, wedding, concert or game"), 780),
+        ERRAND(listOf("pay rent or a bill", "buy groceries and pick up milk", "call mum, send email or reply to messages",
+            "pick up dry cleaning or a parcel at the post office", "fix the bike, renew passport or book a repair"), 960),
+        DEEP(listOf("write a report or design a project", "study for an exam or work on code",
+            "finish the slides, plan the budget or read a book", "practice piano or learn a language"), 540),
+        ROUTINE(listOf("evening run, workout at the gym", "cook dinner and wash dishes",
+            "walk the dog, meditate or do yoga", "laundry, take out the trash and clean the house"), 1080)
     }
 
     private val references by lazy { Intent.entries.associateWith { it.examples.map(::embed) } }

@@ -16,6 +16,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,15 +50,22 @@ fun AlarmSheet(close: () -> Unit) {
     val permissions = LocalPermissions.current
     val notifications = remember { context.getSystemService(NotificationManager::class.java) }
     var alarms by remember { mutableStateOf(Alarms.all(context)) }
-    var edit by remember { mutableStateOf<ClockAlarm?>(null) }
+    // Saved as JSON so a rotation keeps an unsaved edit.
+    var edit by rememberSaveable(stateSaver = Saver<ClockAlarm?, String>(
+        save = { it?.let { a -> a.id + "\n" + Alarms.encode(a) } },
+        restore = { Alarms.decode(it.substringBefore('\n'), it.substringAfter('\n')) }
+    )) { mutableStateOf(null) }
     var canSchedule by remember { mutableStateOf(false) }
     var canNotify by remember { mutableStateOf(false) }
     var canWake by remember { mutableStateOf(true) }
     var asked by remember { mutableStateOf(false) }
     val active by AlarmService.ringing.collectAsState()
+    var channelOff by remember { mutableStateOf(false) }
     LifecycleResumeEffect(context) {
+        AlarmService.ensureChannel(context)
+        channelOff = AlarmService.channelBlocked(context)
         canSchedule = Alarms.allowed(context)
-        canNotify = AppNotifications.canPost(context) && notifications.areNotificationsEnabled()
+        canNotify = AppNotifications.canPost(context) && notifications.areNotificationsEnabled() && !channelOff
         canWake = Build.VERSION.SDK_INT < 34 || notifications.canUseFullScreenIntent()
         alarms = Alarms.all(context)
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> alarms = Alarms.all(context) }
@@ -74,8 +83,8 @@ fun AlarmSheet(close: () -> Unit) {
     fun save(value: ClockAlarm) {
         if (Alarms.save(context, value)) edit = null else canSchedule = false
     }
-    fun back() { if (alarm == null) close() else edit = null }
-    TimelySheet(if (alarm == null) "Alarms" else "Set alarm", ::back, footer = {
+    TimelySheet(if (alarm == null) "Alarms" else "Set alarm", close,
+        onBack = if (alarm == null) null else ({ edit = null }), footer = {
         if (alarm == null) {
             PrimaryButton("Add alarm", { edit = ClockAlarm() }, Modifier.fillMaxWidth(), Icons.Rounded.Alarm)
         } else {
@@ -86,13 +95,20 @@ fun AlarmSheet(close: () -> Unit) {
         if (!canNotify) {
             Text("Allow notifications so you can dismiss or snooze a ringing alarm.", style = TimelyType.Label)
             TextAction("Allow notifications", {
-                if (asked || Build.VERSION.SDK_INT < 33) settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                else { asked = true; permissions.notifications() }
+                when {
+                    channelOff && AppNotifications.canPost(context) && notifications.areNotificationsEnabled() -> runCatching {
+                        context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, AlarmService.CHANNEL_ID))
+                    }.onFailure { settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS) }
+                    asked || Build.VERSION.SDK_INT < 33 -> settings(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    else -> { asked = true; permissions.notifications() }
+                }
             })
         }
         if (!canSchedule) TextAction("Allow alarms and reminders", { settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM) })
         if (!canWake && Build.VERSION.SDK_INT >= 34) TextAction("Allow full-screen alarms", { settings(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT) })
-        if (active.isNotEmpty()) PrimaryButton("Dismiss ringing alarm", { context.startService(AlarmService.action(context, AlarmService.DISMISS)) })
+        if (active.isNotEmpty()) PrimaryButton(if (active.size > 1) "Dismiss ringing alarms" else "Dismiss ringing alarm", { context.startService(AlarmService.action(context, AlarmService.DISMISS)) })
         if (alarm == null) {
             if (alarms.isEmpty()) EmptyState(Icons.Rounded.Alarm, "No alarms yet", "Set a wake-up time for one day or a weekly routine.")
             alarms.forEach { item ->
@@ -106,7 +122,10 @@ fun AlarmSheet(close: () -> Unit) {
                             "Snoozed until ${Dates.formatTime(Dates.toLocalDateTime(item.snoozeUntil).toLocalTime())}" else repeatLabel(item.days)
                         Text(summary, style = TimelyType.Caption, color = TimelyColors.TextMuted)
                     }
-                    Switch(item.enabled, { save(item.copy(enabled = it, snoozeUntil = 0)) }, enabled = allowed || item.enabled)
+                    Switch(item.enabled, {
+                        if (!it) Alarms.silence(context, item.id)
+                        save(item.copy(enabled = it, snoozeUntil = 0))
+                    }, enabled = allowed || item.enabled)
                     IconAction(Icons.Rounded.Delete, "Delete alarm", { Alarms.remove(context, item) })
                 }
             }
