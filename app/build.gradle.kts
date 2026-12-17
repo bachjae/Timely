@@ -71,8 +71,8 @@ android {
       // the same JVM. Forking per class keeps the screenshot test off that shared state.
       all {
         it.setForkEvery(1)
-        // Robolectric fetches its Android runtime jars itself; repo1 is the canonical mirror.
-        it.systemProperty("robolectric.dependency.repo.url", "https://repo1.maven.org/maven2")
+        // Robolectric fetches its Android runtime jars itself; Google's Central mirror avoids 429s.
+        it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
       }
     }
   }
