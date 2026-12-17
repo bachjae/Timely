@@ -23,8 +23,19 @@ interface OpenStreetMapNominatimApi {
         @Query("q") query: String,
         @Query("format") format: String = "json",
         @Query("addressdetails") addressDetails: Int = 1,
-        @Query("limit") limit: Int = 1
+        @Query("limit") limit: Int = 1,
+        @Query("viewbox") viewBox: String? = null,
+        @Query("bounded") bounded: Int? = null
     ): List<NominatimPlace>
+
+    @Headers("User-Agent: Timely-Android-App/1.0 (offline-first planner; OpenStreetMap Nominatim)")
+    @GET("reverse")
+    suspend fun reverse(
+        @Query("lat") lat: Double,
+        @Query("lon") lon: Double,
+        @Query("format") format: String = "json",
+        @Query("zoom") zoom: Int = 18
+    ): NominatimPlace
 }
 
 interface OsrmRoutingApi {
@@ -118,6 +129,39 @@ object OpenStreetMapGeocodingService {
             resolved
         } catch (e: Exception) {
             Log.w(TAG, "Nominatim lookup failed for '$trimmed': ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Up to [limit] matches for a search box, nearest-first when a position is known (Nominatim
+     * biases to the viewbox without excluding results outside it).
+     */
+    suspend fun search(query: String, near: LatLng? = null, limit: Int = 6): List<ResolvedLocation> =
+        withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return@withContext emptyList()
+            val viewBox = near?.let {
+                "${it.longitude - 0.5},${it.latitude + 0.5},${it.longitude + 0.5},${it.latitude - 0.5}"
+            }
+            try {
+                geocodingApi.searchPlace(query = trimmed, limit = limit, viewBox = viewBox).mapNotNull { p ->
+                    val lat = p.lat.toDoubleOrNull() ?: return@mapNotNull null
+                    val lon = p.lon.toDoubleOrNull() ?: return@mapNotNull null
+                    ResolvedLocation(trimmed, p.displayName.ifBlank { trimmed }, lat, lon)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Nominatim search failed for '$trimmed': ${e.message}")
+                emptyList()
+            }
+        }
+
+    /** The address at a point, for a long-press on the map. */
+    suspend fun reverse(point: LatLng): ResolvedLocation? = withContext(Dispatchers.IO) {
+        try {
+            val p = geocodingApi.reverse(point.latitude, point.longitude)
+            ResolvedLocation(p.displayName, p.displayName, point.latitude, point.longitude)
+        } catch (e: Exception) {
             null
         }
     }

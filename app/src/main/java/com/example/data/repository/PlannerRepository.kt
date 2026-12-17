@@ -4,11 +4,21 @@ import android.content.Context
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.CalendarSubscriptionEntity
-import com.example.data.local.DailyContractEntity
 import com.example.data.local.DailyRitualEntity
 import com.example.data.local.HabitEntity
-import com.example.data.local.MascotProfileEntity
+import com.example.data.local.DepartureEstimateEntity
+import com.example.data.local.ReminderEntity
+import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.data.remote.ValhallaClient
+import com.example.domain.location.Locations
+import com.example.domain.notifications.LeaveAlertWorker
+import com.example.domain.notifications.ReminderScheduler
+import com.example.domain.reminders.Repeat
+import com.example.domain.time.Dates
+import com.example.domain.travel.DepartureEngine
+import com.example.domain.travel.TravelTargets
+import java.time.LocalDateTime
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.DeviceCalendarReader
@@ -31,8 +41,9 @@ class PlannerRepository(
     private val taskDao = database.taskBlockDao()
     private val habitDao = database.habitDao()
     private val ritualDao = database.dailyRitualDao()
-    private val mascotDao = database.mascotProfileDao()
-    private val contractDao = database.dailyContractDao()
+    private val reminderDao = database.reminderDao()
+    private val placeDao = database.savedPlaceDao()
+    private val departureDao = database.departureEstimateDao()
     private val subscriptionDao = database.calendarSubscriptionDao()
     private val settingsDao = database.appSettingsDao()
 
@@ -49,9 +60,6 @@ class PlannerRepository(
         // provide the first content, so nothing on the schedule is ever something they
         // didn't put there. Only the two singleton rows the app needs to run are created.
         CoroutineScope(Dispatchers.IO).launch {
-            if (mascotDao.getProfile() == null) {
-                mascotDao.upsert(MascotProfileEntity(id = 0))
-            }
             if (settingsDao.getSettings() == null) {
                 settingsDao.upsert(AppSettingsEntity(id = 0))
             }
@@ -124,6 +132,12 @@ class PlannerRepository(
         taskDao.insertTasks(autoScheduled)
     }
 
+    /** Replaces a day's schedule with an accepted auto-schedule preview. */
+    suspend fun applySchedule(dateString: String, result: List<TaskBlockEntity>) {
+        taskDao.deleteTasksForDate(dateString)
+        taskDao.insertTasks(result)
+    }
+
     suspend fun recalculateTravelBuffersForDate(dateString: String) {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
         val adjusted = AutoSchedulerEngine.insertTravelBuffers(currentTasks)
@@ -136,18 +150,6 @@ class PlannerRepository(
         val withBuffers = AutoSchedulerEngine.insertTravelBuffers(shifted)
         taskDao.insertTasks(withBuffers)
     }
-
-    // --- Gamification: Timmy ---
-
-    fun observeMascotProfile(): Flow<MascotProfileEntity?> = mascotDao.observeProfile()
-
-    suspend fun saveMascotProfile(profile: MascotProfileEntity) = mascotDao.upsert(profile)
-
-    fun observeContract(dateString: String): Flow<DailyContractEntity?> = contractDao.observeContract(dateString)
-
-    suspend fun getContractOnce(dateString: String): DailyContractEntity? = contractDao.getContract(dateString)
-
-    suspend fun saveContract(contract: DailyContractEntity) = contractDao.upsert(contract)
 
     // --- Connected calendars ---
 
@@ -192,4 +194,113 @@ class PlannerRepository(
         val current = settingsDao.getSettings() ?: AppSettingsEntity()
         settingsDao.upsert(transform(current))
     }
+
+    // --- Reminders ---
+
+    fun observeReminders(): Flow<List<ReminderEntity>> = reminderDao.observeAll()
+
+    suspend fun getReminder(id: Long): ReminderEntity? = reminderDao.getById(id)
+
+    /** Saves and arms the reminder's alarm and geofence. Returns its id. */
+    suspend fun saveReminder(reminder: ReminderEntity): Long {
+        val id = reminderDao.upsert(reminder)
+        val saved = reminder.copy(id = if (reminder.id == 0L) id else reminder.id)
+        ReminderScheduler.sync(appContext, saved)
+        if (saved.placeLatitude != null) LeaveAlertWorker.enqueue(appContext, 0)
+        return saved.id
+    }
+
+    /**
+     * Completing a repeating reminder moves it to its next occurrence instead of closing it, the
+     * way a recurring reminder should behave.
+     */
+    suspend fun completeReminder(id: Long) {
+        val r = reminderDao.getById(id) ?: return
+        val due = r.dueAtMillis
+        val next = if (due != null && r.repeatRule != Repeat.NONE) {
+            Repeat.next(
+                Dates.toLocalDateTime(due), r.repeatRule, r.repeatDetail,
+                r.repeatUntilMillis?.let { Dates.toLocalDateTime(it) }
+            )
+        } else null
+        val updated = if (next != null) {
+            r.copy(
+                dueAtMillis = next.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                checklist = r.checklist.lines().joinToString("\n") { it.removePrefix("[x] ") }
+            )
+        } else {
+            r.copy(isCompleted = true, completedAtMillis = System.currentTimeMillis())
+        }
+        reminderDao.upsert(updated)
+        ReminderScheduler.sync(appContext, updated)
+        departureDao.delete(TravelTargets.reminderKey(id))
+        LeaveAlertWorker.dismiss(appContext, TravelTargets.reminderKey(id))
+    }
+
+    suspend fun reopenReminder(id: Long) {
+        val r = reminderDao.getById(id) ?: return
+        val updated = r.copy(isCompleted = false, completedAtMillis = null)
+        reminderDao.upsert(updated)
+        ReminderScheduler.sync(appContext, updated)
+    }
+
+    suspend fun snoozeReminder(id: Long, minutes: Int) {
+        val r = reminderDao.getById(id) ?: return
+        val updated = r.copy(
+            dueAtMillis = System.currentTimeMillis() + minutes * 60_000L,
+            isAllDay = false,
+            isCompleted = false
+        )
+        reminderDao.upsert(updated)
+        ReminderScheduler.sync(appContext, updated)
+    }
+
+    suspend fun deleteReminder(id: Long) {
+        ReminderScheduler.cancel(appContext, id)
+        reminderDao.deleteById(id)
+        departureDao.delete(TravelTargets.reminderKey(id))
+    }
+
+    suspend fun rearmAllReminders() {
+        reminderDao.getOpen().forEach { ReminderScheduler.sync(appContext, it) }
+    }
+
+    // --- Saved places ---
+
+    fun observePlaces(): Flow<List<SavedPlaceEntity>> = placeDao.observeAll()
+
+    suspend fun savePlace(place: SavedPlaceEntity): Long = placeDao.upsert(place)
+
+    suspend fun deletePlace(id: Long) = placeDao.deleteById(id)
+
+    // --- Departures ---
+
+    fun observeDepartures(): Flow<List<DepartureEstimateEntity>> = departureDao.observeAll()
+
+    /**
+     * Re-measures every upcoming journey and stores the departure times. Shared by the
+     * background leave-alert loop and the open app, so both show the same time.
+     */
+    suspend fun refreshDepartures(allowNetwork: Boolean = true): List<DepartureEstimateEntity> {
+        val settings = getSettingsOnce()
+        val now = LocalDateTime.now()
+        val nowMillis = System.currentTimeMillis()
+        val tasks = taskDao.getAllTasks().firstOrNull().orEmpty()
+        val reminders = reminderDao.getOpen()
+        val targets = TravelTargets.from(tasks, reminders, settings.leaveBufferMinutes, now)
+
+        val previous = departureDao.getAll().associateBy { it.targetKey }
+        val fix = if (allowNetwork) Locations.current(appContext) else null
+        val engine = DepartureEngine(route = { from, to, mode ->
+            if (allowNetwork) ValhallaClient.route(settings.routingServerUrl, from, to, mode) else null
+        })
+        val fresh = engine.refresh(targets, previous, fix, now, nowMillis)
+
+        val keep = fresh.map { it.targetKey }.toSet()
+        previous.keys.filter { it !in keep }.forEach { departureDao.delete(it) }
+        fresh.forEach { departureDao.upsert(it) }
+        return fresh
+    }
+
+    suspend fun clearDeparture(targetKey: String) = departureDao.delete(targetKey)
 }

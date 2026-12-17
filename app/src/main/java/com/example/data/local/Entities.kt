@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -73,26 +74,6 @@ data class DailyRitualEntity(
 )
 
 /**
- * Singleton row (id is always 0) holding Timmy's persistent gamification state:
- * economy (seeds/xp/level), Autopilot Energy, and wardrobe unlock/equip sets.
- */
-@Entity(tableName = "mascot_profile")
-data class MascotProfileEntity(
-    @PrimaryKey
-    val id: Int = 0,
-    val name: String = "Timmy",
-    val level: Int = 1,
-    val currentXp: Int = 0,
-    val xpToNextLevel: Int = 100,
-    val seedsAvailable: Int = 0,
-    val totalSeedsHarvested: Int = 0,
-    val autopilotEnergy: Float = 0.5f, // 0f..1f, value as-of lastFedTimestamp (decays with time -- see GamificationEngine)
-    val lastFedTimestamp: Long = 0L,
-    val equippedAccessoriesCsv: String = "acc_glasses_default",
-    val unlockedAccessoriesCsv: String = "acc_glasses_default"
-)
-
-/**
  * A subscribed calendar feed. Timely connects to any calendar app through the one format they
  * all publish -- a plain iCalendar (.ics) subscription URL -- so there is no per-provider
  * integration, no OAuth, and no account to sign into.
@@ -140,8 +121,6 @@ data class AppSettingsEntity(
     val defaultFocusMinutes: Int = 25,
     /** Master switch for every local notification Timely posts. */
     val notificationsEnabled: Boolean = true,
-    /** Timmy's overdue / collision / hunger nudges. */
-    val moodNudgesEnabled: Boolean = true,
     /** "Starting in N minutes" and "leave now" alerts for upcoming blocks. */
     val taskRemindersEnabled: Boolean = true,
     val reminderLeadMinutes: Int = 10,
@@ -149,16 +128,101 @@ data class AppSettingsEntity(
     val autoSyncCalendarsEnabled: Boolean = true,
     /** Replace imported event titles with "Busy" so private details stay off the schedule view. */
     val privacyMaskingEnabled: Boolean = false,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    /** Minutes of slack added before every departure, on top of the measured travel time. */
+    @ColumnInfo(defaultValue = "10")
+    val leaveBufferMinutes: Int = 10,
+    /** Base URL of the Valhalla routing server used for travel times and navigation. */
+    @ColumnInfo(defaultValue = DEFAULT_ROUTING_URL)
+    val routingServerUrl: String = DEFAULT_ROUTING_URL,
+    @ColumnInfo(defaultValue = "")
+    val displayName: String = "",
+    /** Date ("YYYY-MM-DD") the kickoff / wrap-up prompts were last shown, so each shows once. */
+    @ColumnInfo(defaultValue = "")
+    val lastKickoffPromptDate: String = "",
+    @ColumnInfo(defaultValue = "")
+    val lastWrapupPromptDate: String = ""
+) {
+    companion object {
+        const val DEFAULT_ROUTING_URL = "https://valhalla1.openstreetmap.de"
+    }
+}
+
+/**
+ * A reminder, modelled on Samsung Reminder: a title is enough, and everything else -- a time, a
+ * place to arrive at or leave, a repeat rule, an image, a checklist -- is optional.
+ */
+@Entity(tableName = "reminders")
+data class ReminderEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val title: String,
+    val notes: String = "",
+    /** Epoch millis the reminder is due, or null for an undated reminder. */
+    val dueAtMillis: Long? = null,
+    /** True when only the date matters (no time of day). */
+    val isAllDay: Boolean = false,
+    /** NONE, DAILY, WEEKLY, MONTHLY, YEARLY, or EVERY_N_DAYS. */
+    val repeatRule: String = REPEAT_NONE,
+    /** For WEEKLY: comma-separated ISO weekdays (1 = Monday). For EVERY_N_DAYS: N. */
+    val repeatDetail: String = "",
+    val repeatUntilMillis: Long? = null,
+    val placeName: String = "",
+    val placeAddress: String = "",
+    val placeLatitude: Double? = null,
+    val placeLongitude: Double? = null,
+    /** NONE, ARRIVE or LEAVE -- when the place geofence should fire. */
+    val placeTrigger: String = TRIGGER_NONE,
+    val placeRadiusMeters: Int = 200,
+    /** Content URI of an attached image, or empty. */
+    val imageUri: String = "",
+    /** Checklist items, one per line; a leading "[x] " marks an item done. */
+    val checklist: String = "",
+    val isCompleted: Boolean = false,
+    val completedAtMillis: Long? = null,
+    val createdAtMillis: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val REPEAT_NONE = "NONE"
+        const val TRIGGER_NONE = "NONE"
+        const val TRIGGER_ARRIVE = "ARRIVE"
+        const val TRIGGER_LEAVE = "LEAVE"
+    }
+}
+
+/** A place the user saved from the map: Home, Work, the gym. */
+@Entity(tableName = "saved_places")
+data class SavedPlaceEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val name: String,
+    val address: String,
+    val latitude: Double,
+    val longitude: Double,
+    val savedAtMillis: Long = System.currentTimeMillis()
 )
 
-/** Today's 3-objective "Daily Schedule Contract" ("The Heist"), one row per date. */
-@Entity(tableName = "daily_contract")
-data class DailyContractEntity(
+/**
+ * The latest departure time worked out for something the user has to travel to: a schedule block
+ * or a timed place reminder. One row per target, shared by the timeline, reminders, map and the
+ * notifications, so they never disagree.
+ */
+@Entity(tableName = "departure_estimates")
+data class DepartureEstimateEntity(
+    /** "task:<id>" or "reminder:<id>". */
     @PrimaryKey
-    val dateString: String,
-    val morningAnchorDone: Boolean = false,
-    val zeroOverlapsDone: Boolean = false,
-    val afternoonTriageDone: Boolean = false,
-    val rewardClaimed: Boolean = false
+    val targetKey: String,
+    val title: String,
+    val destinationName: String,
+    val destinationLatitude: Double,
+    val destinationLongitude: Double,
+    val travelMode: String,
+    val arrivalMillis: Long,
+    val departureMillis: Long,
+    val travelMinutes: Int,
+    val bufferMinutes: Int,
+    val rushHourApplied: Boolean,
+    /** True when measured from a live GPS fix; false for an estimate from a planned origin. */
+    val isLive: Boolean,
+    val computedAtMillis: Long
 )

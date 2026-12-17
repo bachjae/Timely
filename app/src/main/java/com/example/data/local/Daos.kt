@@ -114,25 +114,49 @@ interface DailyRitualDao {
 }
 
 @Dao
-interface MascotProfileDao {
-    @Query("SELECT * FROM mascot_profile WHERE id = 0 LIMIT 1")
-    fun observeProfile(): Flow<MascotProfileEntity?>
+interface ReminderDao {
+    @Query("SELECT * FROM reminders ORDER BY isCompleted ASC, dueAtMillis IS NULL, dueAtMillis ASC, createdAtMillis DESC")
+    fun observeAll(): Flow<List<ReminderEntity>>
 
-    @Query("SELECT * FROM mascot_profile WHERE id = 0 LIMIT 1")
-    suspend fun getProfile(): MascotProfileEntity?
+    @Query("SELECT * FROM reminders WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ReminderEntity?
+
+    @Query("SELECT * FROM reminders WHERE isCompleted = 0")
+    suspend fun getOpen(): List<ReminderEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(profile: MascotProfileEntity)
+    suspend fun upsert(reminder: ReminderEntity): Long
+
+    @Query("DELETE FROM reminders WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
 
 @Dao
-interface DailyContractDao {
-    @Query("SELECT * FROM daily_contract WHERE dateString = :dateString LIMIT 1")
-    fun observeContract(dateString: String): Flow<DailyContractEntity?>
-
-    @Query("SELECT * FROM daily_contract WHERE dateString = :dateString LIMIT 1")
-    suspend fun getContract(dateString: String): DailyContractEntity?
+interface SavedPlaceDao {
+    @Query("SELECT * FROM saved_places ORDER BY savedAtMillis DESC")
+    fun observeAll(): Flow<List<SavedPlaceEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(contract: DailyContractEntity)
+    suspend fun upsert(place: SavedPlaceEntity): Long
+
+    @Query("DELETE FROM saved_places WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}
+
+@Dao
+interface DepartureEstimateDao {
+    @Query("SELECT * FROM departure_estimates ORDER BY departureMillis ASC")
+    fun observeAll(): Flow<List<DepartureEstimateEntity>>
+
+    @Query("SELECT * FROM departure_estimates")
+    suspend fun getAll(): List<DepartureEstimateEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(estimate: DepartureEstimateEntity)
+
+    @Query("DELETE FROM departure_estimates WHERE targetKey = :key")
+    suspend fun delete(key: String)
+
+    @Query("DELETE FROM departure_estimates WHERE arrivalMillis < :beforeMillis")
+    suspend fun deleteOlderThan(beforeMillis: Long)
 }

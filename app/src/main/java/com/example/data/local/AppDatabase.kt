@@ -10,36 +10,44 @@ import androidx.room.RoomDatabase
         TaskBlockEntity::class,
         HabitEntity::class,
         DailyRitualEntity::class,
-        MascotProfileEntity::class,
-        DailyContractEntity::class,
         CalendarSubscriptionEntity::class,
-        AppSettingsEntity::class
+        AppSettingsEntity::class,
+        ReminderEntity::class,
+        SavedPlaceEntity::class,
+        DepartureEstimateEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskBlockDao(): TaskBlockDao
     abstract fun habitDao(): HabitDao
     abstract fun dailyRitualDao(): DailyRitualDao
-    abstract fun mascotProfileDao(): MascotProfileDao
-    abstract fun dailyContractDao(): DailyContractDao
     abstract fun calendarSubscriptionDao(): CalendarSubscriptionDao
     abstract fun appSettingsDao(): AppSettingsDao
+    abstract fun reminderDao(): ReminderDao
+    abstract fun savedPlaceDao(): SavedPlaceDao
+    abstract fun departureEstimateDao(): DepartureEstimateDao
 
     companion object {
+        const val NAME = "autoplan_database.db"
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
+                INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "autoplan_database.db"
-                ).fallbackToDestructiveMigration().build()
-                INSTANCE = instance
-                instance
+                    NAME
+                )
+                    // v5 -> v6 keeps every task, habit, ritual and calendar; only the old mascot
+                    // tables go. Anything older than v5 was never shipped outside demos.
+                    .addMigrations(Migrations.MIGRATION_5_6)
+                    .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
