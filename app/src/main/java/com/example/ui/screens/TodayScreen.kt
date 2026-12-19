@@ -93,6 +93,17 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** Imported all-day events are stored as a 24 h block from midnight. */
+internal fun TaskBlockEntity.isAllDayBlock() = startTimeMinutes == 0 && durationMinutes >= 1440
+
+/**
+ * What the hero shows: the next timed block still ahead or under way. An all-day banner only
+ * leads when nothing timed is left, otherwise it would sit on top of every real appointment.
+ */
+internal fun heroBlock(todays: List<TaskBlockEntity>, minute: Int): TaskBlockEntity? =
+    todays.firstOrNull { !it.isCompleted && !it.isAllDayBlock() && it.startTimeMinutes + it.durationMinutes > minute }
+        ?: todays.firstOrNull { !it.isCompleted && it.isAllDayBlock() }
+
 private enum class TodaySegment(val label: String) { TIMELINE("Timeline"), REMINDERS("Reminders") }
 
 @Composable
@@ -167,7 +178,8 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
 @Composable
 private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, departures: Map<String, DepartureEstimateEntity>, now: Long) {
     val minute = Dates.nowMinutesOfDay()
-    val next = todays.firstOrNull { !it.isCompleted && it.startTimeMinutes + it.durationMinutes > minute }
+    val next = heroBlock(todays, minute)
+    val nextAllDay = next?.isAllDayBlock() == true
     // Once it has started you are there: no "Leave now" from a stale estimate.
     val dep = next?.let { departures[TravelTargets.taskKey(it.id)] }?.takeIf { it.arrivalMillis > now }
     Box(
@@ -186,6 +198,7 @@ private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, dep
             Text(
                 when {
                     next == null -> "Today"
+                    nextAllDay -> "All day"
                     next.startTimeMinutes <= minute -> "In progress"
                     else -> "Up next"
                 }, style = TimelyType.Label, color = TimelyColors.TextSecondary
@@ -196,7 +209,8 @@ private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, dep
                 color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (next != null) {
                 Text(
-                    "${Dates.formatTime(next.startTimeMinutes)} – ${Dates.formatTime(next.startTimeMinutes + next.durationMinutes)}",
+                    if (nextAllDay) "All day"
+                    else "${Dates.formatTime(next.startTimeMinutes)} – ${Dates.formatTime(next.startTimeMinutes + next.durationMinutes)}",
                     Modifier.fillMaxWidth(.55f), style = TimelyType.Label, color = Color.White
                 )
                 if (next.location.isNotBlank()) {
@@ -237,7 +251,10 @@ private fun WeekStrip(planner: PlannerViewModel, tasks: List<TaskBlockEntity>) {
                         planner.selectDate(Dates.format(day))
                         planner.setTab(Tab.CALENDAR)
                     }
-                    .semantics { contentDescription = day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")) }
+                    .semantics {
+                        contentDescription = day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")) +
+                            (if (selected) ", today" else "") + (if (Dates.format(day) in busy) ", has plans" else "")
+                    }
                     .padding(vertical = Space.s),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -318,7 +335,7 @@ fun LeaveChip(dep: DepartureEstimateEntity, nowMillis: Long, large: Boolean = fa
             .then(if (urgent) Modifier.dropShadow(CircleShape, Shadow(radius = 16.dp, color = TimelyColors.AccentGlow)) else Modifier)
             .clip(CircleShape)
             .background(if (urgent) TimelyColors.Accent else TimelyColors.Raised)
-            .clickable(onClick = onNavigate)
+            .clickable(role = Role.Button, onClick = onNavigate)
             .heightIn(min = if (large) 40.dp else 32.dp)
             .padding(horizontal = Space.m),
         verticalAlignment = Alignment.CenterVertically
@@ -366,10 +383,13 @@ private fun Timeline(
         }
     }
     if (todays.isNotEmpty()) {
-        var cursor = settings?.dayStartMinutes ?: todays.first().startTimeMinutes
-        var nowDrawn = false
+        val allDay = todays.filter { it.isAllDayBlock() }
+        val timed = todays.filterNot { it.isAllDayBlock() }
+        var cursor = settings?.dayStartMinutes ?: timed.firstOrNull()?.startTimeMinutes ?: 0
+        var nowDrawn = timed.isEmpty()
         Column(Modifier.padding(top = Space.s)) {
-            for (task in todays) {
+            for (task in allDay) TimelineBlock(planner, focus, task, null, now, minute)
+            for (task in timed) {
                 if (!nowDrawn && minute < task.startTimeMinutes) {
                     if (minute >= cursor) NowLine(minute)
                     nowDrawn = true
@@ -522,11 +542,16 @@ private fun TimelineBlock(
     now: Long,
     minute: Int
 ) {
-    val active = minute in task.startTimeMinutes until task.startTimeMinutes + task.durationMinutes && !task.isCompleted
+    val allDay = task.isAllDayBlock()
+    val active = !allDay && minute in task.startTimeMinutes until task.startTimeMinutes + task.durationMinutes && !task.isCompleted
     Row(Modifier.fillMaxWidth().padding(vertical = Space.xs)) {
         Column(Modifier.width(72.dp).padding(top = Space.m)) {
-            Text(Dates.formatTime(task.startTimeMinutes), style = TimelyType.MonoS, color = if (active) TimelyColors.TextPrimary else TimelyColors.TextMuted)
-            Text(Dates.formatDuration(task.durationMinutes), style = TimelyType.Caption, color = TimelyColors.TextDisabled)
+            if (allDay) {
+                Text("All day", style = TimelyType.MonoS, color = TimelyColors.TextMuted)
+            } else {
+                Text(Dates.formatTime(task.startTimeMinutes), style = TimelyType.MonoS, color = if (active) TimelyColors.TextPrimary else TimelyColors.TextMuted)
+                Text(Dates.formatDuration(task.durationMinutes), style = TimelyType.Caption, color = TimelyColors.TextDisabled)
+            }
         }
         Column(
             Modifier
