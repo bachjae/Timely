@@ -84,7 +84,9 @@ fun TimelyField(
     leading: (@Composable () -> Unit)? = null,
     requestFocus: Boolean = false,
     /** When set, the keyboard shows a search key that calls this. */
-    onSearch: (() -> Unit)? = null
+    onSearch: (() -> Unit)? = null,
+    /** When set, the keyboard shows a done key that calls this (otherwise it just closes the keyboard). */
+    onDone: (() -> Unit)? = null
 ) {
     val requester = remember { FocusRequester() }
     if (requestFocus) LaunchedEffect(Unit) { requester.requestFocus() }
@@ -109,8 +111,8 @@ fun TimelyField(
                     textStyle = TimelyType.Body.copy(color = TimelyColors.TextPrimary),
                     cursorBrush = SolidColor(TimelyColors.Accent),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = keyboardType,
-                        imeAction = if (onSearch != null) ImeAction.Search else ImeAction.Default),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
+                        imeAction = if (onSearch != null) ImeAction.Search else if (singleLine) ImeAction.Done else ImeAction.Default),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }, onDone = { onDone?.invoke() ?: defaultKeyboardAction(ImeAction.Done) }),
                     // The label above is drawn separately; screen readers need it on the field.
                     modifier = Modifier.fillMaxWidth().focusRequester(requester)
                         .semantics { label.ifEmpty { placeholder }.takeIf { it.isNotEmpty() }?.let { contentDescription = it } }

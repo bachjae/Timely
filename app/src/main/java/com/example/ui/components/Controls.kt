@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -175,7 +176,7 @@ fun TimelyChip(
                 indication = null,
                 role = Role.Button,
                 onClick = onClick
-            ) else Modifier),
+            ).semantics { this.selected = selected } else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -366,10 +367,11 @@ fun ListRow(
 
 @Composable
 fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, supporting: String? = null) {
-    ListRow(title, supporting = supporting, onClick = { onChange(!checked) }) {
+    // The row is the one switch target, so screen readers announce a single labelled switch.
+    ListRow(title, Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onChange), supporting = supporting) {
         Switch(
             checked = checked,
-            onCheckedChange = onChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = TimelyColors.Inverse,
                 checkedTrackColor = TimelyColors.Accent,
@@ -399,11 +401,16 @@ fun GlassCard(
 
 /** -/+ stepper for minutes. */
 @Composable
-fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange, step: Int, format: (Int) -> String) {
+fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange, step: Int, format: (Int) -> String) =
+    Stepper(value, onChange, range, step, "", format)
+
+/** Same, with [label] ("duration") appended to the Decrease/Increase descriptions so each pair is distinct. */
+@Composable
+fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange, step: Int, label: String, format: (Int) -> String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconAction(Icons.Rounded.Remove, "Decrease", { onChange((value - step).coerceIn(range)) }, enabled = value > range.first)
+        IconAction(Icons.Rounded.Remove, "Decrease${if (label.isEmpty()) "" else " $label"}", { onChange((value - step).coerceIn(range)) }, enabled = value > range.first)
         Text(format(value), style = TimelyType.MonoS, color = TimelyColors.TextPrimary, modifier = Modifier.widthIn(min = 64.dp), textAlign = TextAlign.Center)
-        IconAction(Icons.Rounded.Add, "Increase", { onChange((value + step).coerceIn(range)) }, enabled = value < range.last)
+        IconAction(Icons.Rounded.Add, "Increase${if (label.isEmpty()) "" else " $label"}", { onChange((value + step).coerceIn(range)) }, enabled = value < range.last)
     }
 }
 
