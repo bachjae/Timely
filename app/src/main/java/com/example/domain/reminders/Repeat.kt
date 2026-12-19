@@ -12,6 +12,20 @@ object Repeat {
     const val MONTHLY = "MONTHLY"
     const val YEARLY = "YEARLY"
     const val EVERY_N_DAYS = "EVERY_N_DAYS"
+    /** Detail "N", or "N:1,3" for every N weeks on Monday and Wednesday. */
+    const val EVERY_N_WEEKS = "EVERY_N_WEEKS"
+    /** Detail "N". */
+    const val EVERY_N_MONTHS = "EVERY_N_MONTHS"
+
+    /** Interval and ISO weekdays of an [EVERY_N_WEEKS] detail. */
+    fun weeksDetail(detail: String): Pair<Long, List<DayOfWeek>> {
+        val n = detail.substringBefore(':').toLongOrNull()?.coerceAtLeast(1L) ?: 2L
+        val days = detail.substringAfter(':', "").split(',').mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..7 }.distinct().sorted().map { DayOfWeek.of(it) }
+        return n to days
+    }
+
+    private fun every(n: Long, one: String, many: String) = when (n) { 1L -> "Every $one"; 2L -> "Every other $one"; else -> "Every $n $many" }
 
     /**
      * The occurrence after [current], or null when the rule doesn't repeat or has ended.
@@ -34,6 +48,15 @@ object Repeat {
             MONTHLY -> current.plusMonths(1)
             YEARLY -> current.plusYears(1)
             EVERY_N_DAYS -> current.plusDays((detail.toLongOrNull() ?: 1L).coerceAtLeast(1L))
+            EVERY_N_WEEKS -> {
+                val (n, days) = weeksDetail(detail)
+                // A later chosen day this week, else the first chosen day N weeks on.
+                days.firstOrNull { it > current.dayOfWeek }?.let { current.with(TemporalAdjusters.next(it)) }
+                    ?: current.plusWeeks(n).let { later ->
+                        if (days.isEmpty()) later else later.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).with(TemporalAdjusters.nextOrSame(days.first()))
+                    }
+            }
+            EVERY_N_MONTHS -> current.plusMonths((detail.toLongOrNull() ?: 1L).coerceAtLeast(1L))
             else -> return null
         }
         return if (until != null && next.isAfter(until)) null else next
@@ -53,7 +76,13 @@ object Repeat {
         }
         MONTHLY -> "Monthly"
         YEARLY -> "Yearly"
-        EVERY_N_DAYS -> "Every ${detail.toIntOrNull() ?: 1} days"
+        EVERY_N_DAYS -> every(detail.toLongOrNull() ?: 1L, "day", "days")
+        EVERY_N_WEEKS -> {
+            val (n, days) = weeksDetail(detail)
+            if (days.isEmpty()) every(n, "week", "weeks")
+            else every(n, "week", "weeks") + " on " + days.joinToString(", ") { it.name.lowercase().replaceFirstChar(Char::titlecase).take(3) }
+        }
+        EVERY_N_MONTHS -> every(detail.toLongOrNull() ?: 1L, "month", "months")
         else -> "Never"
     }
 }

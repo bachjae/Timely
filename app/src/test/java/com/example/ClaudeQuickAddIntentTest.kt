@@ -28,11 +28,14 @@ class ClaudeQuickAddIntentTest {
         "take meds every day 9pm" to Want("take meds", "2026-12-16T21:00", false, repeat = Repeat.DAILY),
         "birthday party sat 2pm" to Want("birthday party", "2026-12-19T14:00", true),
         "sat exam prep" to Want("sat exam prep", null, false),
-        "class 9-10:15am mon wed" to Want("class", "2026-12-17T09:00", true, repeat = Repeat.WEEKLY, days = "1,3", minutes = 75),
+        "class 9-10:15am mon wed" to Want("class", "2026-12-21T09:00", true, repeat = Repeat.WEEKLY, days = "1,3", minutes = 75),
         "drop car at mechanic tomorrow 8am" to Want("drop car", "2026-12-17T08:00", true, place = "mechanic"),
         "remind me to go to the gym at 6pm" to Want("go to the gym", "2026-12-16T18:00", false),
         "team sync tomorrow 2pm for 30 min" to Want("team sync", "2026-12-17T14:00", true, minutes = 30),
-        "Standup 9:00" to Want("Standup", "2026-12-17T09:00", true)
+        "Standup 9:00" to Want("Standup", "2026-12-17T09:00", true),
+        "yoga every tue thu 7am" to Want("yoga", "2026-12-17T07:00", true, repeat = Repeat.WEEKLY, days = "2,4"),
+        "standup every wednesday 9am" to Want("standup", "2026-12-23T09:00", true, repeat = Repeat.WEEKLY, days = "3"),
+        "pay rent on the 31st" to Want("pay rent", "2026-12-31T00:00", false)
     )
 
     @Test fun `everyday lines read the way they were meant`() {

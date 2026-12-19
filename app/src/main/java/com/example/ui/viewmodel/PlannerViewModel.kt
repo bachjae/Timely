@@ -279,7 +279,8 @@ class PlannerViewModel(
         val existing = tasks.value.filter { it.isReturnLegOf(event.id) }
         val home = homePlace()
         val atHome = home != null && event.latitude == home.latitude && event.longitude == home.longitude
-        if (!wanted || home == null || atHome || event.latitude == null || event.longitude == null || event.isBacklog) {
+        if (!wanted || home == null || atHome || event.latitude == null || event.longitude == null || event.isBacklog ||
+            event.calendarSource != "LOCAL") {
             dropReturnLegs(event.id)
             return
         }
@@ -479,8 +480,12 @@ class PlannerViewModel(
                 (rules ?: if (ai.isActive) runCatching { assistant.smartAdd(text) ?: ai.offline.smartAdd(text, names) }.getOrNull() else null)
                     ?.let { p ->
                     val savedPlace = p.place?.let { name -> places.value.firstOrNull { it.name.equals(name, ignoreCase = true) } }
-                    val found = p.place?.takeIf { savedPlace == null }
-                        ?.let { runCatching { OpenStreetMapGeocodingService.resolveLocation(it) }.getOrNull() }
+                    val found = p.place?.takeIf { savedPlace == null }?.let { name ->
+                        // Searched near you (or Home), so "Nopa" is the one in town, not abroad.
+                        val near = runCatching { com.example.domain.location.Locations.current(getApplication(), 2_500)?.point }.getOrNull()
+                            ?: homePlace()?.let { LatLng(it.latitude, it.longitude) }
+                        runCatching { OpenStreetMapGeocodingService.resolveNear(name, near) }.getOrNull()
+                    }
                     Triple(p, savedPlace, found)
                 }
             } finally {

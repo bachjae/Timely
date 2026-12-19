@@ -79,6 +79,14 @@ object QuickAddParser {
     )
 
     private val WEEKDAY_ALT = WEEKDAYS.keys.sortedByDescending { it.length }.joinToString("|")
+    /** "other" (and its usual typos), "2nd", "3", "three"... as a repeat interval. */
+    private const val COUNT = "other|9ther|0ther|othr|otehr|oter|\\d{1,3}(?:st|nd|rd|th)?|second|third|fourth|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    private val COUNT_WORDS = mapOf("second" to 2, "third" to 3, "fourth" to 4, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+        "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10, "eleven" to 11, "twelve" to 12)
+    private fun countOf(word: String): Int =
+        COUNT_WORDS[word.lowercase()] ?: word.takeIf { Regex("\\d+(?:st|nd|rd|th)?").matches(it) }
+            ?.takeWhile { it.isDigit() }?.toIntOrNull()?.coerceAtLeast(1) ?: 2 // "other", "9ther"…
+
     private val SHORT_DAYS = mapOf("mon" to DayOfWeek.MONDAY, "sat" to DayOfWeek.SATURDAY, "sun" to DayOfWeek.SUNDAY)
     private val ANY_DAY = (WEEKDAYS.keys + SHORT_DAYS.keys).sortedByDescending { it.length }.joinToString("|")
     private fun dayOf(word: String) = WEEKDAYS[word] ?: SHORT_DAYS.getValue(word)
@@ -90,32 +98,64 @@ object QuickAddParser {
             """(?i:gym|office|school|airport|park|library|home|work|church|mall|store|hospital|clinic|cafe|café|restaurant|""" +
             """mechanic|salon|barber|studio|pool|beach|station|stadium|cinema|theater|theatre|bank|campus|court|field))\b"""
     )
+    /** "at starbucks" before a time or at the end: a place typed in lower case. */
+    private val looseVenue = Regex("""(?i)(?:\bat\s+|@\s*)(?:the\s+)?([\p{L}][\p{L}\d'’&.-]*(?:\s+[\p{L}][\p{L}\d'’&.-]*){0,2})(?=\s*(?:#|$))""")
+    /** "look at notes", "good at chess": "at" that isn't about a place. */
+    private val notPlaceVerb = Regex("""(?i)\b(?:look(?:ing|ed)?|stare|staring|glance|laugh(?:ing)?|smil(?:e|ing)|point(?:ing)?|aim(?:ing)?|yell|shout|good|bad|great|better|best|worse)\s+$""")
+    private val notPlace = setOf("least", "most", "once", "all", "first", "last", "night", "noon", "midnight", "it", "this", "that",
+        "me", "him", "her", "them", "you", "us", "random", "times", "some point", "any time", "anytime")
+
+    private fun lowercaseVenue(remaining: String): Pair<IntRange, String>? {
+        val m = looseVenue.findAll(remaining).lastOrNull() ?: return null
+        val name = m.groupValues[1].trim()
+        if (name.lowercase() in notPlace || name.lowercase().split(" ").first() in notPlace) return null
+        if (notPlaceVerb.containsMatchIn(remaining.substring(0, m.range.first))) return null
+        if (m.range.first == 0) return null // the whole line is the place: nothing to do there
+        val pretty = name.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.titlecase() } }
+        return m.range to pretty
+    }
+
     private const val B = "(?<![\\p{L}\\d])"   // word start
     private const val E = "(?![\\p{L}\\d])"    // word end
     private const val LEAD = "(?:(?:at|on|by|due|this|until)\\s+)?"
 
     private val RULES: List<Pair<Regex, (MatchResult, Builder) -> Unit>> = listOf(
         // Repeats first, so "every monday" is not also read as "monday".
+        // Intervals: "every other week", "every 2 weeks", "every 3rd day", "every other monday".
+        Regex("${B}every\\s+($COUNT)\\s+(days?|weeks?|months?|years?)$E") to { m, b ->
+            val n = countOf(m.groupValues[1])
+            when (m.groupValues[2].first()) {
+                'd' -> { b.repeat = Repeat.EVERY_N_DAYS; b.repeatDetail = n.toString() }
+                'w' -> { b.repeat = Repeat.EVERY_N_WEEKS; b.repeatDetail = n.toString() }
+                'm' -> { b.repeat = Repeat.EVERY_N_MONTHS; b.repeatDetail = n.toString() }
+                else -> { b.repeat = Repeat.EVERY_N_MONTHS; b.repeatDetail = (12 * n).toString() }
+            }
+        },
+        Regex("${B}every\\s+($COUNT)\\s+($ANY_DAY)(?:(?:\\s*(?:,|and|&)\\s*|\\s+)($ANY_DAY))*$E") to { m, b ->
+            val days = Regex("$B($ANY_DAY)$E").findAll(m.value.substringAfter(m.groupValues[1]))
+                .map { dayOf(it.value).value }.distinct().sorted()
+            b.repeat = Repeat.EVERY_N_WEEKS
+            b.repeatDetail = "${countOf(m.groupValues[1])}:" + days.joinToString(",")
+        },
+        Regex("${B}(?:bi-?weekly|fortnightly|every\\s+(?:fortnight|two\\s+weeks))$E") to { _, b ->
+            b.repeat = Repeat.EVERY_N_WEEKS; b.repeatDetail = "2"
+        },
+        Regex("${B}(?:quarterly|every\\s+quarter)$E") to { _, b -> b.repeat = Repeat.EVERY_N_MONTHS; b.repeatDetail = "3" },
+        Regex("${B}bi-?monthly$E") to { _, b -> b.repeat = Repeat.EVERY_N_MONTHS; b.repeatDetail = "2" },
         Regex("${B}(?:every\\s*day|daily)$E") to { _, b -> b.repeat = Repeat.DAILY },
         Regex("${B}(?:every\\s+weekday|weekdays)$E") to { _, b ->
             b.repeat = Repeat.WEEKLY; b.repeatDetail = "1,2,3,4,5"
         },
-        Regex("${B}every\\s+($WEEKDAY_ALT)(?:\\s*(?:,|and|&)\\s*($WEEKDAY_ALT))*$E") to { m, b ->
-            val days = Regex(WEEKDAY_ALT).findAll(m.value.removePrefix("every"))
-                .mapNotNull { WEEKDAYS[it.value] }.map { it.value }.distinct().sorted()
+        // "every tue thu", "every mon, wed and fri". The first date is picked once the time is known.
+        Regex("${B}every\\s+($ANY_DAY)(?:(?:\\s*(?:,|and|&)\\s*|\\s+)($ANY_DAY))*$E") to { m, b ->
+            val days = Regex(ANY_DAY).findAll(m.value.removePrefix("every"))
+                .map { dayOf(it.value).value }.distinct().sorted()
             b.repeat = Repeat.WEEKLY
             b.repeatDetail = days.joinToString(",")
-            if (b.date == null) {
-                val today = b.now.toLocalDate()
-                b.date = days.map { today.with(TemporalAdjusters.nextOrSame(DayOfWeek.of(it))) }.minOrNull()
-            }
         },
         Regex("${B}(?:every\\s+week|weekly)$E") to { _, b -> b.repeat = Repeat.WEEKLY },
         Regex("${B}(?:every\\s+month|monthly)$E") to { _, b -> b.repeat = Repeat.MONTHLY },
         Regex("${B}(?:every\\s+year|yearly|annually)$E") to { _, b -> b.repeat = Repeat.YEARLY },
-        Regex("${B}every\\s+(\\d{1,3})\\s+days?$E") to { m, b ->
-            b.repeat = Repeat.EVERY_N_DAYS; b.repeatDetail = m.groupValues[1]
-        },
 
         // Relative offsets: "in 20 min", "in 2 hours", "in 3 days", "in a week".
         Regex("${B}in\\s+(an?|\\d{1,3})\\s*(minutes?|mins?|hours?|hrs?|h|days?|weeks?)$E") to { m, b ->
@@ -232,13 +272,15 @@ object QuickAddParser {
 
     private fun futureDate(today: LocalDate, month: Int, day: Int, rollByMonth: Boolean = false): LocalDate? {
         if (month !in 1..12 || day !in 1..31) return null
+        if (rollByMonth) {
+            // "on the 31st" in April means 31 May: the next month, from this one, that has that day.
+            return (0L..12L).asSequence().map { today.withDayOfMonth(1).plusMonths(it) }
+                .filter { day <= it.lengthOfMonth() }.map { it.withDayOfMonth(day) }
+                .firstOrNull { !it.isBefore(today) }
+        }
         val candidate = runCatching { LocalDate.of(today.year, month, day) }.getOrNull() ?: return null
         if (!candidate.isBefore(today)) return candidate
-        return if (rollByMonth) {
-            runCatching { candidate.plusMonths(1).withDayOfMonth(day) }.getOrNull()
-        } else {
-            runCatching { LocalDate.of(today.year + 1, month, day) }.getOrNull()
-        }
+        return runCatching { LocalDate.of(today.year + 1, month, day) }.getOrNull()
     }
 
     /** Extracts scheduling details while keeping highlight offsets in the original input. */
@@ -309,7 +351,7 @@ object QuickAddParser {
                 "work" -> "Work"
                 else -> it.groupValues[1]
             }
-        }
+        } ?: lowercaseVenue(remaining)?.let { (range, name) -> accept(range); name }
 
         val title = buildString {
             input.forEachIndexed { i, c -> append(if (taken[i]) ' ' else c) }
@@ -317,6 +359,20 @@ object QuickAddParser {
             .replace(Regex("(?i)\\s+(at|on|by|due|this|until|in)$"), "")
             .trim(' ', ',', '-', '–', '.', '!', '?', ':', ';')
             .ifBlank { input.trim() }
+
+        // A weekly repeat on set days starts on the first of those days still ahead.
+        val repeatDays = when (builder.repeat) {
+            Repeat.WEEKLY -> builder.repeatDetail.split(",").mapNotNull { it.toIntOrNull() }.toSet()
+            Repeat.EVERY_N_WEEKS -> Repeat.weeksDetail(builder.repeatDetail).second.map { it.value }.toSet()
+            else -> emptySet()
+        }
+        if (builder.date == null && builder.relative == null && repeatDays.isNotEmpty()) {
+            val days = repeatDays
+            val today = now.toLocalDate()
+            builder.date = (0L..7L).map { today.plusDays(it) }.first { d ->
+                d.dayOfWeek.value in days && (d != today || builder.time?.let { it.isAfter(now.toLocalTime()) } ?: true)
+            }
+        }
 
         val dueAt: LocalDateTime?
         val allDay: Boolean
