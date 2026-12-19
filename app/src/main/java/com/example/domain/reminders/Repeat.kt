@@ -71,7 +71,7 @@ object Repeat {
     fun label(rule: String, detail: String): String = when (rule) {
         DAILY -> "Daily"
         WEEKLY -> {
-            val days = detail.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }
+            val days = detail.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.distinct().sorted()
             when {
                 days.isEmpty() -> "Weekly"
                 days == listOf(1, 2, 3, 4, 5) -> "Weekdays"
@@ -82,7 +82,7 @@ object Repeat {
         }
         MONTHLY -> "Monthly"
         YEARLY -> "Yearly"
-        EVERY_N_DAYS -> every(detail.toLongOrNull() ?: 1L, "day", "days")
+        EVERY_N_DAYS -> every((detail.toLongOrNull() ?: 1L).coerceAtLeast(1L), "day", "days")
         EVERY_N_WEEKS -> {
             val (n, days) = weeksDetail(detail)
             if (days.isEmpty()) every(n, "week", "weeks")
