@@ -17,7 +17,7 @@ object CategoryClassifier {
             "cook(?:ing)?", "plumber"
         ),
         "Relationship" to listOf(
-            "mom", "mum", "dad", "(?<!due )date", "(?:lunch|coffee|dinner) with [\\p{L}’-]+", "birthday",
+            "mom", "mum", "dad", "(?<!due )date", "(?:breakfast|brunch|lunch|coffee|drinks|dinner) (?:with|w/) [\\p{L}’-]+", "birthday",
             "wedding", "part(?:y|ies)", "friend", "call (?!(?:the|a|an|back|about)\\b)[\\p{L}’-]+"
         ),
         "Work" to listOf(

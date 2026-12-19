@@ -96,7 +96,8 @@ fun dueLabel(r: ReminderEntity, zone: ZoneId = ZoneId.systemDefault()): String? 
 fun parsedLabel(result: QuickAddParser.Result): String? {
     if (!result.hasInterpretation) return null
     val parts = mutableListOf<String>()
-    if (result.isEvent) parts += "Event"
+    // Blocks can't repeat yet, so a repeating line is saved as a reminder: say so.
+    if (result.isEvent && result.repeatRule == Repeat.NONE) parts += "Event"
     result.dueAt?.let { dt ->
         val day = Dates.relativeDay(dt.toLocalDate())
         val end = result.endAt?.takeIf { !result.isAllDay }?.let { "–${Dates.formatTime(it.toLocalTime())}" }.orEmpty()
