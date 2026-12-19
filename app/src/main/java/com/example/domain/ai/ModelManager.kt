@@ -3,6 +3,7 @@ package com.example.domain.ai
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -81,6 +82,7 @@ class ModelManager private constructor(private val context: Context) {
 
     /** Downloads the default model in the background, resuming after drops. Wi-Fi only. */
     fun download() {
+        if (_state.value is State.Importing || _state.value is State.Downloading) return
         modelFile.parentFile?.mkdirs()
         val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresStorageNotLow(true).build())
@@ -127,6 +129,7 @@ class ModelManager private constructor(private val context: Context) {
 
     /** Copies a .task file the user picked (e.g. downloaded in a browser) into app storage. */
     suspend fun import(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        if (_state.value is State.Downloading || _state.value is State.Importing) return@withContext false
         _state.value = State.Importing(0)
         val dir = modelFile.parentFile!!.apply { mkdirs() }
         val tmp = File(dir, "$FILE_NAME.import")
@@ -149,7 +152,7 @@ class ModelManager private constructor(private val context: Context) {
         }.getOrDefault(false)
         // Swapped while no request runs, so nothing keeps using or reloads the old file.
         val installed = ok && llm.whileClosed {
-            tmp.renameTo(modelFile).also { if (it) prefs.edit().putString(KEY_FAMILY, Family.GEMMA.name).apply() }
+            tmp.renameTo(modelFile).also { if (it) prefs.edit().putString(KEY_FAMILY, familyOf(displayName(uri)).name).apply() }
         }
         if (installed) {
             _state.value = currentFileState()
@@ -160,7 +163,17 @@ class ModelManager private constructor(private val context: Context) {
         installed
     }
 
+    private fun displayName(uri: Uri): String = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull().orEmpty()
+
     companion object {
+        /** Prompt format from the bundle's file name: Qwen and other ChatML models, else Gemma. */
+        internal fun familyOf(fileName: String): Family =
+            if (Regex("(?i)qwen|smollm|phi-?[34]|chatml").containsMatchIn(fileName)) Family.CHATML else Family.GEMMA
+
         const val FILE_NAME = "gemma3-1b-it-int4.task"
         /** Qwen 2.5 1.5B Instruct, int8, from Google's LiteRT community. Public: no sign-in. */
         const val DOWNLOAD_URL = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv1280.task"

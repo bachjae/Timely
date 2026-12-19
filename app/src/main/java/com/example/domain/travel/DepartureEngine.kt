@@ -5,6 +5,7 @@ import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.LatLng
 import com.example.data.remote.RouteSummary
+import com.example.domain.RETURN_TITLE
 import com.example.domain.location.Fix
 import com.example.domain.time.Dates
 import java.time.LocalDateTime
@@ -20,7 +21,12 @@ data class TravelTarget(
     val arrival: LocalDateTime,
     val bufferMinutes: Int,
     /** A travel time the user set or that was measured earlier; 0 when unknown. */
-    val knownTravelMinutes: Int
+    val knownTravelMinutes: Int,
+    /**
+     * The trip starts somewhere other than where the phone is now (the "Back home" leg starts at
+     * the event), so [knownTravelMinutes] is used instead of routing from the current fix.
+     */
+    val fixedOrigin: Boolean = false
 )
 
 object TravelTargets {
@@ -49,7 +55,8 @@ object TravelTargets {
                     mode = TravelMode.from(t.travelMode),
                     arrival = date.atStartOfDay().plusMinutes(t.startTimeMinutes.toLong()),
                     bufferMinutes = t.leaveAlertMinutes.takeIf { it >= 0 } ?: defaultBufferMinutes,
-                    knownTravelMinutes = t.travelTimeMinutes
+                    knownTravelMinutes = t.travelTimeMinutes,
+                    fixedOrigin = t.parentTaskId != null && t.title == RETURN_TITLE && t.travelTimeMinutes > 0
                 )
             }
         val fromReminders = reminders.asSequence()
@@ -93,6 +100,8 @@ class DepartureEngine(
         const val MAX_FIX_AGE_MS = 5 * 60_000L
         /** Targets further away than this are measured, but not re-measured every few minutes. */
         const val LIVE_WINDOW_HOURS = 3L
+        /** New trips beyond the live window measured per refresh. */
+        const val MAX_ADVANCE_ROUTES = 4
     }
 
     suspend fun refresh(
@@ -105,7 +114,13 @@ class DepartureEngine(
         home: LatLng? = null
     ): List<DepartureEstimateEntity> {
         val usableFix = fix?.takeIf { nowMillis - it.timeMillis <= MAX_FIX_AGE_MS }
+        // Targets arrive soonest first. Trips beyond the live window are measured a few per pass,
+        // so a week of new events can't hold up an alert that is due now.
+        var advanceBudget = MAX_ADVANCE_ROUTES
         return targets.mapNotNull { target ->
+            if (target.fixedOrigin) {
+                return@mapNotNull estimate(target, target.knownTravelMinutes * 60.0, isLive = false, nowMillis, trafficAdjusted = true)
+            }
             val prior = previous[target.key]?.takeIf {
                 it.arrivalMillis == target.arrival.toMillis() &&
                     it.destinationLatitude == target.destination.latitude &&
@@ -113,10 +128,15 @@ class DepartureEngine(
                     it.travelMode == target.mode.name
             }
             val withinLiveWindow = !target.arrival.isAfter(now.plusHours(LIVE_WINDOW_HOURS))
-            val measured = if (usableFix != null && (withinLiveWindow || prior == null)) {
+            val mayRoute = withinLiveWindow || (prior == null && advanceBudget > 0)
+            if (!withinLiveWindow && prior == null) advanceBudget--
+            val measured = if (usableFix != null && mayRoute) {
                 route(usableFix.point, target.destination, target.mode)
             } else null
-            val fromHome = if (measured == null && prior == null && home != null && home != target.destination) {
+            // Without a fix, the start is Home. Live-window trips are re-measured from Home too
+            // until a fix arrives; later ones once.
+            val fromHome = if (measured == null && usableFix == null && mayRoute && (prior == null || !prior.isLive) &&
+                home != null && home != target.destination) {
                 route(home, target.destination, target.mode)
             } else null
 

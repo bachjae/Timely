@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MyLocation
@@ -31,6 +32,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +45,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +78,9 @@ fun TimelyField(
     singleLine: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
     leading: (@Composable () -> Unit)? = null,
-    requestFocus: Boolean = false
+    requestFocus: Boolean = false,
+    /** When set, the keyboard shows a search key that calls this. */
+    onSearch: (() -> Unit)? = null
 ) {
     val requester = remember { FocusRequester() }
     if (requestFocus) LaunchedEffect(Unit) { requester.requestFocus() }
@@ -99,7 +104,9 @@ fun TimelyField(
                     singleLine = singleLine,
                     textStyle = TimelyType.Body.copy(color = TimelyColors.TextPrimary),
                     cursorBrush = SolidColor(TimelyColors.Accent),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = keyboardType),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = keyboardType,
+                        imeAction = if (onSearch != null) ImeAction.Search else ImeAction.Default),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
                     modifier = Modifier.fillMaxWidth().focusRequester(requester)
                 )
             }
@@ -198,6 +205,9 @@ fun PlaceSearchField(
     var searchHint by remember { mutableStateOf("") }
     var near by remember { mutableStateOf<LatLng?>(null) }
     var locating by remember { mutableStateOf(false) }
+    // Bumped by every edit or pick; a location lookup that finishes after one is dropped.
+    var generation by remember { mutableIntStateOf(0) }
+    var offerFullSearch by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { near = Locations.current(context, timeoutMs = 3_000)?.point }
     LaunchedEffect(query, editing) {
         searchHint = ""
@@ -205,15 +215,29 @@ fun PlaceSearchField(
         val text = query.trim()
         if (!editing || text.length < 2 || saved.any { it.name.equals(text, true) }) return@LaunchedEffect
         delay(400)
-        var found = OpenStreetMapGeocodingService.search(text, near)
-        // Photon can miss full street addresses; ask Nominatim before giving up.
-        if (found.matches.isEmpty() && text.length >= 5) { searchHint = "Searching addresses…"; found = OpenStreetMapGeocodingService.search(text, near, submit = true) }
-        searchHint = if (found.matches.isNotEmpty()) "" else if (found.unavailable) "Search unavailable. Check your connection." else "No match. Try adding a town or postcode."
+        val found = OpenStreetMapGeocodingService.search(text, near)
+        // Photon can miss full street addresses. The full search is a submitted query, so it
+        // runs only when asked (row below or the keyboard's search key), never per keystroke.
+        offerFullSearch = found.matches.isEmpty() && !found.unavailable && text.length >= 4
+        searchHint = if (found.matches.isNotEmpty() || offerFullSearch) "" else if (found.unavailable) "Search unavailable. Check your connection." else "No match. Try adding a town or postcode."
         results = found.matches.map { PickedPlace(placeName(it.formattedAddress, text), it.formattedAddress, LatLng(it.latitude, it.longitude)) }
     }
+    fun fullSearch() {
+        val text = query.trim()
+        if (text.length < 2) return
+        offerFullSearch = false
+        searchHint = "Searching addresses…"
+        val asked = generation
+        scope.launch {
+            val found = OpenStreetMapGeocodingService.search(text, near, submit = true)
+            if (asked != generation) return@launch
+            searchHint = if (found.matches.isNotEmpty()) "" else if (found.unavailable) "Search unavailable. Check your connection." else "No match. Try adding a town or postcode."
+            results = found.matches.map { PickedPlace(placeName(it.formattedAddress, text), it.formattedAddress, LatLng(it.latitude, it.longitude)) }
+        }
+    }
     TimelyField(
-        query, { query = it; editing = true; onClear() }, label,
-        placeholder = "Search address or place", requestFocus = requestFocus,
+        query, { query = it; editing = true; generation++; offerFullSearch = false; onClear() }, label,
+        placeholder = "Search address or place", requestFocus = requestFocus, onSearch = ::fullSearch,
         leading = { Icon(Icons.Rounded.Search, null, tint = TimelyColors.TextMuted, modifier = Modifier.size(20.dp)) }
     )
     @Composable
@@ -228,17 +252,20 @@ fun PlaceSearchField(
             if (subtitle.isNotBlank()) Text(subtitle, style = TimelyType.Caption, color = TimelyColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
-    fun pick(p: PickedPlace) { query = p.name; editing = false; results = emptyList(); searchHint = ""; onPick(p) }
+    fun pick(p: PickedPlace) { generation++; query = p.name; editing = false; results = emptyList(); searchHint = ""; offerFullSearch = false; onPick(p) }
     if (editing || initial.isBlank()) {
         Option(Icons.Rounded.MyLocation, if (locating) "Finding you…" else "Use current location", if (Locations.hasAny(context)) "" else "Allow location to use this") {
             if (locating) return@Option
             locating = true
+            val asked = ++generation
             scope.launch {
-                val fix = Locations.current(context)
+                val fix = Locations.current(context)?.takeIf { System.currentTimeMillis() - it.timeMillis < 5 * 60_000 }
+                if (asked != generation) { locating = false; return@launch }
                 if (fix == null) {
                     searchHint = if (!Locations.hasAny(context)) "Location permission is off for Timely." else if (!Locations.isEnabled(context)) "Turn on Location in quick settings, then try again." else "Couldn't get a fix. Step outside or try again."
                 } else {
                     val address = OpenStreetMapGeocodingService.reverse(fix.point)?.formattedAddress.orEmpty()
+                    if (asked != generation) { locating = false; return@launch }
                     pick(PickedPlace(if (address.isBlank()) "Current location" else placeName(address, ""), address.ifBlank { "%.5f, %.5f".format(fix.point.latitude, fix.point.longitude) }, fix.point))
                 }
                 locating = false
@@ -249,6 +276,7 @@ fun PlaceSearchField(
     val options = if (editing) local + results else if (initial.isBlank()) saved else emptyList()
     if (searchHint.isNotBlank()) Text(searchHint, style = TimelyType.Caption, color = TimelyColors.TextMuted)
     options.take(8).forEach { p -> Option(Icons.Rounded.Place, p.name, p.address) { pick(p) } }
+    if (editing && offerFullSearch && results.isEmpty()) Option(Icons.Rounded.Search, "Search full addresses for “${query.trim()}”", "Finds house numbers and streets") { fullSearch() }
 }
 
 /**

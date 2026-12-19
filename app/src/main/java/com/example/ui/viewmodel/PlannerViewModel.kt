@@ -229,15 +229,25 @@ class PlannerViewModel(
         }
     }
 
+    private var savingTask = false
+
     fun saveTask(task: TaskBlockEntity, returnHome: Boolean? = null) {
+        if (savingTask) return
+        savingTask = true
         viewModelScope.launch {
+          try {
+            // Measured before anything is written, so a slow route can't leave a half-saved pair.
+            val homeTrip = if (returnHome == true) measureTripHome(task) else null
             val id = if (task.id == 0L) repository.insertTask(task) else task.id.also { repository.updateTask(task) }
-            if (returnHome != null) syncReturnLeg(task.copy(id = id), returnHome)
+            if (returnHome != null) syncReturnLeg(task.copy(id = id), returnHome, homeTrip)
             if (!task.isBacklog) repository.recalculateTravelBuffersForDate(task.dateString)
             _chrome.update { it.copy(editingTask = null) }
             toast(if (task.id == 0L) "Block added" else "Block updated")
             LeaveAlertWorker.enqueue(getApplication(), 0)
             refreshDeparturesNow()
+          } finally {
+            savingTask = false
+          }
         }
     }
 
@@ -245,19 +255,36 @@ class PlannerViewModel(
      * The trip home after [event]: a short "Back home" block timed for arrival, so the leave
      * alert lands as the event ends. Re-timed whenever the event moves; removed when turned off.
      */
-    private suspend fun syncReturnLeg(event: TaskBlockEntity, wanted: Boolean) {
+    private fun homePlace() = places.value.firstOrNull { it.name.equals("Home", true) }
+
+    /** Minutes from [event]'s place to Home, or null when it can't be measured right now. */
+    private suspend fun measureTripHome(event: TaskBlockEntity): Int? {
+        val home = homePlace() ?: return null
+        val lat = event.latitude ?: return null
+        val lon = event.longitude ?: return null
+        val server = settings.value?.routingServerUrl ?: AppSettingsEntity.DEFAULT_ROUTING_URL
+        return runCatching {
+            ValhallaClient.route(server, LatLng(lat, lon), LatLng(home.latitude, home.longitude), TravelMode.from(event.travelMode))
+        }.getOrNull()?.let { (it.seconds / 60).roundToInt().coerceAtLeast(1) }
+    }
+
+    private suspend fun dropReturnLegs(eventId: Long): List<TaskBlockEntity> =
+        tasks.value.filter { it.isReturnLegOf(eventId) }.onEach {
+            repository.deleteTask(it)
+            repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(it.id))
+            LeaveAlertWorker.dismiss(getApplication(), com.example.domain.travel.TravelTargets.taskKey(it.id))
+        }
+
+    private suspend fun syncReturnLeg(event: TaskBlockEntity, wanted: Boolean, measuredMinutes: Int? = null) {
         val existing = tasks.value.filter { it.isReturnLegOf(event.id) }
-        val home = places.value.firstOrNull { it.name.equals("Home", true) }
-        if (!wanted || home == null || event.latitude == null || event.longitude == null || event.isBacklog) {
-            existing.forEach { repository.deleteTask(it); repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(it.id)) }
+        val home = homePlace()
+        val atHome = home != null && event.latitude == home.latitude && event.longitude == home.longitude
+        if (!wanted || home == null || atHome || event.latitude == null || event.longitude == null || event.isBacklog) {
+            dropReturnLegs(event.id)
             return
         }
         val mode = TravelMode.from(event.travelMode)
-        val server = settings.value?.routingServerUrl ?: AppSettingsEntity.DEFAULT_ROUTING_URL
-        val measured = runCatching {
-            ValhallaClient.route(server, LatLng(event.latitude, event.longitude), LatLng(home.latitude, home.longitude), mode)
-        }.getOrNull()
-        val travel = measured?.let { (it.seconds / 60).roundToInt().coerceAtLeast(1) } ?: existing.firstOrNull()?.travelTimeMinutes ?: 20
+        val travel = measuredMinutes ?: existing.firstOrNull()?.travelTimeMinutes ?: 20
         val leaveAt = event.startTimeMinutes + event.durationMinutes
         val date = Dates.parseOrNull(event.dateString)!!.atStartOfDay().plusMinutes((leaveAt + travel).toLong())
         val leg = (existing.firstOrNull() ?: TaskBlockEntity(title = RETURN_TITLE, dateString = event.dateString, startTimeMinutes = 0, durationMinutes = 15)).copy(
@@ -284,11 +311,11 @@ class PlannerViewModel(
 
     fun deleteTask(task: TaskBlockEntity) {
         viewModelScope.launch {
-            tasks.value.filter { it.isReturnLegOf(task.id) }.forEach { repository.deleteTask(it) }
+            val legs = dropReturnLegs(task.id)
             repository.deleteTask(task)
             repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(task.id))
             _chrome.update { it.copy(editingTask = null) }
-            toast("Block deleted", undo = { viewModelScope.launch { repository.insertTask(task) } })
+            toast("Block deleted", undo = { viewModelScope.launch { repository.insertTask(task); legs.forEach { repository.insertTask(it) }; refreshDeparturesNow() } })
         }
     }
 
@@ -301,7 +328,8 @@ class PlannerViewModel(
     fun moveToBacklog(task: TaskBlockEntity) {
         viewModelScope.launch {
             repository.updateTask(task.copy(isBacklog = true))
-            toast("Moved to Backlog", undo = { viewModelScope.launch { repository.updateTask(task) } })
+            val legs = dropReturnLegs(task.id)
+            toast("Moved to Backlog", undo = { viewModelScope.launch { repository.updateTask(task); legs.forEach { repository.insertTask(it) } } })
         }
     }
 
@@ -556,6 +584,12 @@ class PlannerViewModel(
     fun savePlace(name: String, address: String, lat: Double, lon: Double, id: Long = 0L) {
         viewModelScope.launch {
             repository.savePlace(SavedPlaceEntity(id = id, name = name, address = address, latitude = lat, longitude = lon))
+            if (name.equals("Home", true)) {
+                tasks.value.filter { it.title == RETURN_TITLE && it.parentTaskId != null && !it.isCompleted }
+                    .forEach { repository.updateTask(it.copy(latitude = lat, longitude = lon, formattedAddress = address)) }
+                repository.clearEstimatedDepartures()
+                refreshDeparturesNow()
+            }
             toast("Saved $name")
         }
     }
@@ -659,7 +693,7 @@ class PlannerViewModel(
                     productivityScore = if (todays.isEmpty()) 0 else todays.count { it.isCompleted } * 100 / todays.size
                 )
             )
-            returnToBacklog.forEach { repository.updateTask(it.copy(isBacklog = true)) }
+            returnToBacklog.forEach { repository.updateTask(it.copy(isBacklog = true)); dropReturnLegs(it.id) }
             _chrome.update { it.copy(wrapupOpen = false) }
         }
     }

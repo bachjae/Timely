@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -387,12 +388,18 @@ private fun PlacesPage(planner: PlannerViewModel) {
     }
     var name by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf<PickedPlace?>(null) }
+    var saves by remember { mutableIntStateOf(0) }
+    val reserved = name.trim().let { it.equals("Home", true) || it.equals("Work", true) }
     TimelyField(name, { name = it }, "Name", placeholder = "e.g. Gym, Mum's, School")
-    PlaceSearchField("Address", "", emptyList(), onPick = { picked = it; if (name.isBlank()) name = it.name }, onClear = { picked = null })
+    if (reserved) Text("Set ${name.trim()} in its slot above.", style = TimelyType.Caption, color = TimelyColors.Accent)
+    // Keyed so the search box empties after each save.
+    androidx.compose.runtime.key(saves) {
+        PlaceSearchField("Address", "", emptyList(), onPick = { picked = it; if (name.isBlank()) name = it.name }, onClear = { picked = null })
+    }
     PrimaryButton("Save place", {
         picked?.let { planner.savePlace(name.trim().ifBlank { it.name }, it.address, it.point.latitude, it.point.longitude) }
-        name = ""; picked = null
-    }, Modifier.fillMaxWidth(), enabled = picked != null)
+        name = ""; picked = null; saves++
+    }, Modifier.fillMaxWidth(), enabled = picked != null && !reserved)
 }
 
 /**

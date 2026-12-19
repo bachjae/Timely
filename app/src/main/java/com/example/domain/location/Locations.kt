@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
-import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import com.example.data.remote.LatLng
@@ -78,20 +77,25 @@ object Locations {
         if (providers.isEmpty()) return null
         val last = providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
             .maxByOrNull { it.time }
-        if (last != null && System.currentTimeMillis() - last.time < 10 * 60_000) return last
-        if (Build.VERSION.SDK_INT < 30) return last
-        val provider = listOf(LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .firstOrNull { it in providers } ?: return last
+        if (last != null && System.currentTimeMillis() - last.time < PLATFORM_MAX_AGE_MS) return last
+        val provider = listOfNotNull(
+            LocationManager.FUSED_PROVIDER.takeIf { Build.VERSION.SDK_INT >= 31 },
+            LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER
+        ).firstOrNull { it in providers } ?: return null
+        // A fresh fix or nothing: an old position would be presented as where you are now.
         return runCatching {
             withTimeoutOrNull(timeoutMs) {
-                suspendCancellableCoroutine { cont ->
-                    val signal = CancellationSignal()
+                suspendCancellableCoroutine<Location?> { cont ->
+                    val signal = androidx.core.os.CancellationSignal()
                     cont.invokeOnCancellation { signal.cancel() }
-                    manager.getCurrentLocation(provider, signal, context.mainExecutor) { cont.resume(it) }
+                    LocationManagerCompat.getCurrentLocation(manager, provider, signal, ContextCompat.getMainExecutor(context)) { cont.resume(it) }
                 }
             }
-        }.getOrNull() ?: last
+        }.getOrNull()
     }
+
+    /** How old a platform "last known" position may be before it no longer counts as current. */
+    private const val PLATFORM_MAX_AGE_MS = 2 * 60_000L
 
     /** True when the phone's location setting is on at all. */
     fun isEnabled(context: Context): Boolean =

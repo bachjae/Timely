@@ -379,7 +379,7 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
         PlaceSearchField(
             "Location", location,
             places.map { PickedPlace(it.name, it.address, LatLng(it.latitude, it.longitude)) },
-            onPick = { location = it.name; address = it.address; point = it.point },
+            onPick = { location = it.name; address = it.address; point = it.point; if (it.name.equals("Home", true)) returnHome = false },
             onClear = { point = null; location = ""; address = "" }
         )
         if (point != null) {

@@ -24,7 +24,8 @@ class OfflinePlanner(private val model: MiniLm) {
         val place = saved ?: rule.place
         if (title.isBlank()) title = rule.title
         val timed = rule.dueAt != null && !rule.isAllDay
-        val event = timed && (rule.isEvent || (useModel && rule.repeatRule == Repeat.NONE &&
+        // Blocks can't repeat yet, so anything with a repeat stays a reminder and keeps it.
+        val event = timed && rule.repeatRule == Repeat.NONE && (rule.isEvent || (useModel &&
             runCatching { model.classify(title) }.getOrNull() == MiniLm.Intent.EVENT))
         if (!event && place == null) return@withContext null
         SmartAddProposal(event, title, rule.dueAt, rule.isAllDay, rule.durationMinutes ?: 60, place,

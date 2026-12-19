@@ -169,6 +169,10 @@ interface SavedPlaceDao {
 
 @Dao
 interface DepartureEstimateDao {
+    /** Estimates not measured from a live fix, e.g. from an old Home. */
+    @Query("DELETE FROM departure_estimates WHERE isLive = 0")
+    suspend fun deleteEstimated()
+
     @Query("SELECT * FROM departure_estimates ORDER BY departureMillis ASC")
     fun observeAll(): Flow<List<DepartureEstimateEntity>>
 

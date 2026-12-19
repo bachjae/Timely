@@ -31,6 +31,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         val url = inputData.getString(KEY_URL) ?: return@withContext Result.failure(error("No download address"))
         val part = manager.partFile().apply { parentFile?.mkdirs() }
         val existing = part.length()
+        var expected = 0L
         val request = Request.Builder().url(url).apply {
             if (existing > 0) header("Range", "bytes=$existing-")
         }.build()
@@ -43,9 +44,14 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 }
                 if (!response.isSuccessful) return@withContext retryOrFail("Server error ${response.code}")
                 val body = response.body
-                val resumed = response.code == 206
+                // A 206 must continue exactly where the file stops; anything else starts over.
+                val range = response.header("Content-Range")?.let { CONTENT_RANGE.find(it) }
+                val resumed = response.code == 206 && range?.groupValues?.get(1)?.toLongOrNull() == existing
+                if (response.code == 206 && !resumed) { part.delete(); return@withContext Result.retry() }
                 val start = if (resumed) existing else 0L
-                val total = start + body.contentLength().coerceAtLeast(0)
+                val total = range?.groupValues?.get(3)?.toLongOrNull()
+                    ?: (start + body.contentLength()).takeIf { body.contentLength() > 0 } ?: 0L
+                expected = total
                 FileOutputStream(part, resumed).use { out ->
                     body.byteStream().use { input ->
                         val buf = ByteArray(1 shl 16)
@@ -68,6 +74,9 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         } catch (e: IOException) {
             return@withContext retryOrFail(e.message ?: "Connection lost")
         }
+        // Stopped short (server closed early): keep the bytes and resume on the next attempt.
+        if (expected > 0 && part.length() < expected) return@withContext retryOrFail("Download interrupted")
+        if (expected > 0 && part.length() > expected) { part.delete(); return@withContext Result.retry() }
 
         if (part.length() < ModelManager.MIN_BYTES || !ModelManager.looksLikeTaskBundle(part)) {
             part.delete()
@@ -88,5 +97,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         const val KEY_TOTAL = "total"
         const val KEY_ERROR = "error"
         private const val MAX_ATTEMPTS = 20
+        /** "bytes 100-199/1000": start, end, total. */
+        private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
     }
 }

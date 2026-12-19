@@ -385,4 +385,6 @@ class PlannerRepository(
     }
 
     suspend fun clearDeparture(targetKey: String) = departureDao.delete(targetKey)
+
+    suspend fun clearEstimatedDepartures() = departureDao.deleteEstimated()
 }

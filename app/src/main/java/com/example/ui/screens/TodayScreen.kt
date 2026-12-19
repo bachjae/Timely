@@ -445,8 +445,10 @@ private fun Timeline(
 @Composable
 private fun AiOffer(planner: PlannerViewModel) {
     val state by planner.aiState.collectAsState()
+    val enabled by planner.aiEnabled.collectAsState()
     var dismissed by remember { mutableStateOf(planner.ai.offerDismissed) }
-    if (dismissed || state is ModelManager.State.Ready) return
+    // Someone who switched AI off has said no; an import in progress is already the answer.
+    if (dismissed || !enabled || state is ModelManager.State.Ready || state is ModelManager.State.Importing) return
     Spacer(Modifier.height(Space.s))
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Card)).background(TimelyColors.Solid)
