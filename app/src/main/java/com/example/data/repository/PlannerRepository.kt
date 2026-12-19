@@ -284,7 +284,12 @@ class PlannerRepository(
     suspend fun getReminder(id: Long): ReminderEntity? = reminderDao.getById(id)
 
     /** Saves and arms the reminder's alarm and geofence. Returns its id. */
-    suspend fun saveReminder(reminder: ReminderEntity): Long {
+    suspend fun saveReminder(input: ReminderEntity): Long {
+        // A new due time or rule set in the editor replaces any snooze anchor.
+        val stored = if (input.id == 0L) null else reminderDao.getById(input.id)
+        val reminder = if (input.repeatAnchorMillis != null &&
+            (stored == null || stored.dueAtMillis != input.dueAtMillis || stored.repeatRule != input.repeatRule)
+        ) input.copy(repeatAnchorMillis = null) else input
         val id = reminderDao.upsert(reminder)
         val saved = reminder.copy(id = if (reminder.id == 0L) id else reminder.id)
         ReminderScheduler.sync(appContext, saved)
@@ -304,7 +309,8 @@ class PlannerRepository(
             val next = if (due != null && r.repeatRule != Repeat.NONE) {
                 val until = r.repeatUntilMillis?.let { Dates.toLocalDateTime(it) }
                 val now = java.time.LocalDateTime.now()
-                var n = Repeat.next(Dates.toLocalDateTime(due), r.repeatRule, r.repeatDetail, until)
+                // Repeats continue from the scheduled time, not from a snoozed one.
+                var n = Repeat.next(Dates.toLocalDateTime(r.repeatAnchorMillis ?: due), r.repeatRule, r.repeatDetail, until)
                 var guard = 0
                 while (n != null && !n.isAfter(now) && guard++ < 10_000) n = Repeat.next(n, r.repeatRule, r.repeatDetail, until)
                 n
@@ -312,10 +318,11 @@ class PlannerRepository(
             val updated = if (next != null) {
                 r.copy(
                     dueAtMillis = next.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    repeatAnchorMillis = null,
                     checklist = r.checklist.lines().joinToString("\n") { it.removePrefix("[x] ") }
                 )
             } else {
-                r.copy(isCompleted = true, completedAtMillis = System.currentTimeMillis())
+                r.copy(isCompleted = true, completedAtMillis = System.currentTimeMillis(), repeatAnchorMillis = null)
             }
             reminderDao.upsert(updated)
             departureDao.delete(TravelTargets.reminderKey(id))
@@ -338,6 +345,7 @@ class PlannerRepository(
             val r = reminderDao.getById(id) ?: return@withTransaction null
             r.copy(
                 dueAtMillis = System.currentTimeMillis() + minutes * 60_000L,
+                repeatAnchorMillis = if (r.repeatRule != Repeat.NONE) r.repeatAnchorMillis ?: r.dueAtMillis else null,
                 isAllDay = false,
                 isCompleted = false,
                 completedAtMillis = null

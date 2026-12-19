@@ -162,11 +162,13 @@ data class ReminderEntity(
     val dueAtMillis: Long? = null,
     /** True when only the date matters (no time of day). */
     val isAllDay: Boolean = false,
-    /** NONE, DAILY, WEEKLY, MONTHLY, YEARLY, or EVERY_N_DAYS. */
+    /** NONE, DAILY, WEEKLY, MONTHLY, YEARLY, EVERY_N_DAYS, EVERY_N_WEEKS or EVERY_N_MONTHS (see Repeat). */
     val repeatRule: String = REPEAT_NONE,
     /** For WEEKLY: comma-separated ISO weekdays (1 = Monday). For EVERY_N_DAYS: N. */
     val repeatDetail: String = "",
     val repeatUntilMillis: Long? = null,
+    /** While a repeating reminder is snoozed: the due time it was snoozed from, so repeats stay on schedule. */
+    val repeatAnchorMillis: Long? = null,
     val placeName: String = "",
     val placeAddress: String = "",
     val placeLatitude: Double? = null,
