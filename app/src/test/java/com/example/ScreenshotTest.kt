@@ -86,6 +86,8 @@ abstract class ScreenshotTest {
     fun seed() = runBlocking {
         com.example.ui.components.LiquidGlassConfig.shaders = false
         app = ApplicationProvider.getApplicationContext()
+        // The database is app-wide: start every test from an empty one.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppDatabase.getDatabase(app).clearAllTables() }
         repo = PlannerRepository(AppDatabase.getDatabase(app), app)
         // As on the first day after setup, the optional journal dialogs have already been seen.
         repo.saveSettings(AppSettingsEntity(

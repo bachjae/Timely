@@ -69,9 +69,19 @@ abstract class UiFlow : ScreenshotTest() {
 }
 
 class CalendarLeaveByFlow : UiFlow() {
+    override val populate = false
     @Test fun calendarShowsWhenToLeave() {
+        // Tomorrow at 14:00 with a known 25 min trip and a 10 min buffer: leave by 13:25.
+        val day = Dates.format(java.time.LocalDate.now().plusDays(1))
+        runBlocking {
+            repo.insertTask(TaskBlockEntity(title = "Dentist", dateString = day, startTimeMinutes = 14 * 60, durationMinutes = 30,
+                location = "Clinic", latitude = 51.5, longitude = -0.1, travelTimeMinutes = 25, leaveAlertMinutes = 10))
+            repo.refreshDepartures(allowNetwork = false)
+        }
         launch(Tab.CALENDAR)
-        compose.onNode(hasText("Leave by", substring = true)).assertExists()
+        planner.selectDate(day)
+        settle()
+        compose.onNodeWithText("Leave by ${Dates.formatTime(13 * 60 + 25)}").assertExists()
     }
 }
 
