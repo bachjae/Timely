@@ -188,7 +188,10 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, sho
                 modifier = Modifier.bringIntoViewRequester(repeatRequest),
                 horizontalArrangement = Arrangement.spacedBy(Space.xs)
             ) {
-                listOf(Repeat.NONE to "Never", Repeat.DAILY to "Daily", Repeat.WEEKLY to "Weekly", Repeat.MONTHLY to "Monthly", Repeat.YEARLY to "Yearly").forEach { (rule, label) ->
+                val basic = listOf(Repeat.NONE to "Never", Repeat.DAILY to "Daily", Repeat.WEEKLY to "Weekly", Repeat.MONTHLY to "Monthly", Repeat.YEARLY to "Yearly")
+                // A repeat typed in quick add ("every other week") keeps its own chip, so it isn't lost.
+                if (basic.none { it.first == repeat }) TimelyChip(Repeat.label(repeat, repeatDetail), selected = true, onClick = {})
+                basic.forEach { (rule, label) ->
                     TimelyChip(label, selected = repeat == rule, onClick = {
                         repeat = rule
                         repeatDetail = if (rule == Repeat.WEEKLY) date.dayOfWeek.value.toString() else ""
@@ -393,7 +396,11 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
                 Stepper(buffer, { buffer = it }, 0..60, 5) { "$it min" }
             }
             val home = places.firstOrNull { it.name.equals("Home", true) }
-            if (!location.equals("Home", true)) {
+            // Not for Home itself (by name or by point), nor for calendar imports, which are
+            // replaced on every sync.
+            val atHome = location.equals("Home", true) ||
+                (home != null && point?.latitude == home.latitude && point?.longitude == home.longitude)
+            if (!atHome && original.calendarSource == "LOCAL") {
                 ToggleRow(
                     "Head home after", returnHome, { on ->
                         if (on && home == null) {

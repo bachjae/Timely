@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import com.example.domain.reminders.CategoryClassifier
+
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -59,7 +61,8 @@ enum class Mood(@DrawableRes val photo: Int) {
             }
             mustTravel -> COMMUTE
             meal.containsMatchIn(next.title) -> MEAL
-            next.category == "Exercise" -> WORKOUT
+            // By category, or by title when a workout was filed elsewhere ("Gym" under Health).
+            next.category == "Exercise" || CategoryClassifier.classify(next.title) == "Exercise" -> WORKOUT
             next.category == "Deep Work" || next.category == "Work" -> FOCUS
             minuteOfDay < 660 -> MORNING
             minuteOfDay >= 1080 -> EVENING
