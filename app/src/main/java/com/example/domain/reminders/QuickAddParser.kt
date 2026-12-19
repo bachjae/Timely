@@ -16,6 +16,7 @@ import java.time.temporal.TemporalAdjusters
  */
 object QuickAddParser {
 
+    /** Parsed reminder or event, with optional scheduling and location details. */
     data class Result(
         /** The text with every accepted phrase removed. Never blank if the input wasn't. */
         val title: String,
@@ -25,12 +26,28 @@ object QuickAddParser {
         /** WEEKLY: ISO weekday numbers "1,3"; EVERY_N_DAYS: N. */
         val repeatDetail: String,
         /** Character ranges of the input that were interpreted, for highlighting. */
-        val matched: List<IntRange>
+        val matched: List<IntRange>,
+        val place: String? = null,
+        val endAt: LocalDateTime? = null,
+        val durationMinutes: Int? = null,
+        val isEvent: Boolean = false,
+        val category: String = CategoryClassifier.classify(title, place.orEmpty())
     ) {
-        val hasInterpretation: Boolean get() = dueAt != null || repeatRule != Repeat.NONE
+        val hasInterpretation: Boolean get() = dueAt != null || repeatRule != Repeat.NONE || place != null || durationMinutes != null
     }
 
-    private data class Hit(val range: IntRange, val apply: (Builder) -> Unit)
+    private val intro = Regex("""^\s*(?:remind me(?: to)?\b|don['’]t forget to\b|(?:i )?need to\b|todo\s*:)\s*""")
+    private const val CLOCK = """(1[0-2]|0?[1-9])(?::([0-5]\d))?"""
+    private val interval = Regex(
+        """\b(?:from\s+|at\s+)?$CLOCK(?:\s*([ap]m))?\s*(?:[-–]|to)\s*$CLOCK\s*([ap]m)\b"""
+    )
+    private val duration = Regex(
+        """\b(?:for\s+)?(?:(half\s+an\s+hour|an\s+hour\s+and\s+a\s+half)|""" +
+            """(\d{1,3})h([0-5]\d)|(an?(?=\s)|\d{1,3}(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?))\b"""
+    )
+    private val eventWords = Regex(
+        """(?i)\b(?:meet|meeting|appointment|class|lunch|dinner|party|game|flight|interview|practice|session|workout|gym|dentist|doctor|standup|sync)s?\b"""
+    )
 
     private class Builder(val now: LocalDateTime) {
         var date: LocalDate? = null
@@ -59,6 +76,12 @@ object QuickAddParser {
 
     private val WEEKDAY_ALT = WEEKDAYS.keys.sortedByDescending { it.length }.joinToString("|")
     private val MONTH_ALT = MONTHS.keys.sortedByDescending { it.length }.joinToString("|")
+    private val venueWord = """(?!(?i:$MONTH_ALT|$WEEKDAY_ALT|today|tomorrow|tonight|noon|midnight)\b)\p{Lu}[\p{L}\d'’.-]*"""
+    private val venue = Regex(
+        """(?i:\b(?:at|in)\s+|@\s*)(?i:the\s+)?""" +
+            """($venueWord(?:\s+$venueWord)*|""" +
+            """(?i:gym|office|school|airport|park|library|home|work|church|mall|store|hospital|clinic))\b"""
+    )
     private const val B = "(?<![\\p{L}\\d])"   // word start
     private const val E = "(?![\\p{L}\\d])"    // word end
     private const val LEAD = "(?:(?:at|on|by|due|this|until)\\s+)?"
@@ -87,7 +110,7 @@ object QuickAddParser {
         },
 
         // Relative offsets: "in 20 min", "in 2 hours", "in 3 days", "in a week".
-        Regex("${B}in\\s+(an?|\\d{1,3})\\s*(minutes?|mins?|m|hours?|hrs?|h|days?|weeks?)$E") to { m, b ->
+        Regex("${B}in\\s+(an?|\\d{1,3})\\s*(minutes?|mins?|hours?|hrs?|h|days?|weeks?)$E") to { m, b ->
             val n = m.groupValues[1].let { if (it.startsWith("a")) 1L else it.toLong() }
             val unit = m.groupValues[2]
             b.relative = when {
@@ -134,7 +157,7 @@ object QuickAddParser {
         },
 
         // Times. "5pm", "5:30 pm", "17:30", "at 9", "noon", "midnight".
-        Regex("${B}(?:at\\s+|by\\s+|@\\s*)?(\\d{1,2})(?::(\\d{2}))?\\s*(a\\.?m\\.?|p\\.?m\\.?)(?![\\p{L}])") to { m, b ->
+        Regex("${B}(?:at\\s+|by\\s+|@\\s*)?(\\d{1,2})(?::(\\d{2}))?\\s*([ap](?:m|\\.m\\.))(?![\\p{L}])") to { m, b ->
             var h = m.groupValues[1].toInt()
             val min = m.groupValues[2].ifEmpty { "0" }.toInt()
             val pm = m.groupValues[3].startsWith("p")
@@ -178,11 +201,33 @@ object QuickAddParser {
         }
     }
 
+    /** Extracts scheduling details while keeping highlight offsets in the original input. */
     fun parse(input: String, now: LocalDateTime = LocalDateTime.now()): Result {
-        val lower = input.lowercase()
+        val lower = buildString { input.forEach { append(it.lowercaseChar()) } }
         val builder = Builder(now)
         val taken = BooleanArray(input.length)
         val matched = mutableListOf<IntRange>()
+
+        fun accept(range: IntRange) {
+            range.forEach { taken[it] = true }
+            matched += range
+        }
+
+        intro.find(lower)?.let { accept(it.range) }
+        var minutes: Int? = null
+        interval.find(lower)?.let { match ->
+            val (h1, m1, suffix, h2, m2, endSuffix) = match.destructured
+            fun clockMinutes(hour: String, minute: String, period: String): Int =
+                (hour.toInt() % 12 + if (period == "pm") 12 else 0) * 60 + (minute.toIntOrNull() ?: 0)
+
+            val end = clockMinutes(h2, m2, endSuffix)
+            // Infer the nearest preceding half-day for ranges like "11-1pm".
+            var start = clockMinutes(h1, m1, suffix.ifEmpty { endSuffix })
+            if (suffix.isEmpty() && start >= end) start = (start + 720) % 1440
+            builder.time = LocalTime.of(start / 60, start % 60)
+            minutes = if (end > start) end - start else end + 1440 - start
+            accept(match.range)
+        }
 
         for ((regex, apply) in RULES) {
             for (m in regex.findAll(lower)) {
@@ -193,8 +238,36 @@ object QuickAddParser {
                 val changed = before != Triple(builder.date, builder.time, builder.relative) ||
                     repeatBefore != builder.repeat
                 if (!changed) continue
-                m.range.forEach { taken[it] = true }
-                matched += m.range
+                accept(m.range)
+            }
+        }
+
+        if (minutes == null) {
+            duration.findAll(lower).firstOrNull { m -> m.range.none { taken[it] } }?.let { m ->
+                val (phrase, hours, extra, amount, unit) = m.destructured
+                val length = when {
+                    phrase.startsWith("half") -> 30
+                    phrase.isNotEmpty() -> 90
+                    hours.isNotEmpty() -> hours.toInt() * 60 + extra.toInt()
+                    else -> ((amount.toDoubleOrNull() ?: 1.0) * if (unit.startsWith("h")) 60 else 1).toInt()
+                }
+                if (length > 0) {
+                    minutes = length
+                    accept(m.range)
+                }
+            }
+        }
+
+        // Mask consumed phrases so a capitalized date cannot extend a place name.
+        val remaining = buildString {
+            input.forEachIndexed { i, c -> append(if (taken[i]) '#' else c) }
+        }
+        val place = venue.find(remaining)?.let {
+            accept(it.range)
+            when (it.groupValues[1].lowercase()) {
+                "home" -> "Home"
+                "work" -> "Work"
+                else -> it.groupValues[1]
             }
         }
 
@@ -202,7 +275,7 @@ object QuickAddParser {
             input.forEachIndexed { i, c -> append(if (taken[i]) ' ' else c) }
         }.replace(Regex("\\s+"), " ").trim()
             .replace(Regex("(?i)\\s+(at|on|by|due|this|until|in)$"), "")
-            .trim(' ', ',', '-', '–')
+            .trim(' ', ',', '-', '–', '.', '!', '?', ':', ';')
             .ifBlank { input.trim() }
 
         val dueAt: LocalDateTime?
@@ -220,13 +293,18 @@ object QuickAddParser {
             else -> { dueAt = null; allDay = false }
         }
 
+        val timed = dueAt != null && !allDay
         return Result(
             title = title,
             dueAt = dueAt,
             isAllDay = allDay,
             repeatRule = builder.repeat,
             repeatDetail = builder.repeatDetail,
-            matched = matched.sortedBy { it.first }
+            matched = matched.sortedBy { it.first },
+            place = place,
+            durationMinutes = minutes,
+            endAt = minutes?.let { if (timed) dueAt?.plusMinutes(it.toLong()) else null },
+            isEvent = timed && (minutes != null || place != null || eventWords.containsMatchIn(title))
         )
     }
 }
