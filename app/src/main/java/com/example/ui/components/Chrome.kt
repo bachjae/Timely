@@ -179,7 +179,7 @@ fun TimelySheet(
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             if (title != null) {
                 Row(
-                    Modifier.fillMaxWidth().height(48.dp)
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .padding(start = if (onBack != null) Space.s else Space.xl, end = Space.s),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

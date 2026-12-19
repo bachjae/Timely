@@ -117,6 +117,7 @@ private fun HabitsPage(planner: PlannerViewModel) {
     val habits by planner.habits.collectAsState()
     val today = Dates.today()
     var newTitle by remember { mutableStateOf("") }
+    if (habits.isEmpty()) Text("No habits yet. Add one below to build a streak.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
     habits.forEach { h ->
         val done = today in h.completedDatesCsv.split(",")
         ListRow(
@@ -292,7 +293,8 @@ private fun SettingsPage(planner: PlannerViewModel) {
     val places by planner.places.collectAsState()
     val s = settings ?: AppSettingsEntity()
     val scope = rememberCoroutineScope()
-    var name by remember(s.displayName) { mutableStateOf(s.displayName) }
+    // Keyed on load only: saving the trimmed name must not rewrite the field mid-typing (it ate spaces).
+    var name by remember(settings != null) { mutableStateOf(s.displayName) }
     var server by remember(s.routingServerUrl) { mutableStateOf(s.routingServerUrl) }
     var testResult by remember { mutableStateOf<String?>(null) }
 
@@ -304,7 +306,7 @@ private fun SettingsPage(planner: PlannerViewModel) {
             Text("Arrive early by", style = TimelyType.Body, color = TimelyColors.TextSecondary)
             Text("Default buffer for place reminders", style = TimelyType.Caption, color = TimelyColors.TextMuted)
         }
-        Stepper(s.leaveBufferMinutes, { v -> planner.updateSettings { it.copy(leaveBufferMinutes = v) } }, 0..60, 5) { "$it min" }
+        Stepper(s.leaveBufferMinutes, { v -> planner.updateSettings { it.copy(leaveBufferMinutes = v) } }, 0..60, 5, "arrive early") { "$it min" }
     }
     ToggleRow("Notifications", s.notificationsEnabled, { v -> planner.updateSettings { it.copy(notificationsEnabled = v) } })
     ToggleRow("Block reminders", s.taskRemindersEnabled, { v -> planner.updateSettings { it.copy(taskRemindersEnabled = v) } }, supporting = "${s.reminderLeadMinutes} min before a block starts")
@@ -312,15 +314,15 @@ private fun SettingsPage(planner: PlannerViewModel) {
     Text("Working hours", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Day starts", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-        Stepper(s.dayStartMinutes, { v -> planner.updateSettings { it.copy(dayStartMinutes = v) } }, 0..(s.dayEndMinutes - 60), 30, Dates::formatTime)
+        Stepper(s.dayStartMinutes, { v -> planner.updateSettings { it.copy(dayStartMinutes = v) } }, 0..(s.dayEndMinutes - 60), 30, "day start") { Dates.formatTime(it) }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Day ends", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-        Stepper(s.dayEndMinutes, { v -> planner.updateSettings { it.copy(dayEndMinutes = v) } }, (s.dayStartMinutes + 60)..1439, 30, Dates::formatTime)
+        Stepper(s.dayEndMinutes, { v -> planner.updateSettings { it.copy(dayEndMinutes = v) } }, (s.dayStartMinutes + 60)..1439, 30, "day end") { Dates.formatTime(it) }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Default focus", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-        Stepper(s.defaultFocusMinutes, { v -> planner.updateSettings { it.copy(defaultFocusMinutes = v) } }, 5..120, 5) { "$it min" }
+        Stepper(s.defaultFocusMinutes, { v -> planner.updateSettings { it.copy(defaultFocusMinutes = v) } }, 5..120, 5, "default focus") { "$it min" }
     }
 
     Text("Routing", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
@@ -336,11 +338,14 @@ private fun SettingsPage(planner: PlannerViewModel) {
         TextAction("Save", {
             planner.updateSettings { it.copy(routingServerUrl = server.trim().trimEnd('/')) }
             planner.toast("Routing server saved")
-        }, enabled = server.startsWith("https://"))
+        }, enabled = server.trim().startsWith("https://"))
         TextAction("Reset", {
             server = AppSettingsEntity.DEFAULT_ROUTING_URL
             planner.updateSettings { it.copy(routingServerUrl = AppSettingsEntity.DEFAULT_ROUTING_URL) }
         })
+    }
+    if (server.isNotBlank() && !server.trim().startsWith("https://")) {
+        Text("The address needs to start with https://", style = TimelyType.Caption, color = TimelyColors.Accent)
     }
     testResult?.let { Text(it, style = TimelyType.Caption, color = TimelyColors.TextMuted) }
     Text("Map data © OpenStreetMap contributors · Tiles: OpenFreeMap", style = TimelyType.Caption, color = TimelyColors.TextDisabled, modifier = Modifier.padding(top = Space.s))
@@ -381,6 +386,7 @@ private fun PlacesPage(planner: PlannerViewModel) {
     }
     val others = places.filterNot { it.name.equals("Home", true) || it.name.equals("Work", true) }
     Text("Saved places", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
+    if (others.isEmpty()) Text("Nothing saved yet. Add places like Gym or School below.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
     others.forEach { p ->
         ListRow(p.name, supporting = p.address, icon = Icons.Rounded.Place, trailing = {
             IconAction(Icons.Rounded.Delete, "Delete ${p.name}", { planner.deletePlace(p) }, tint = TimelyColors.TextMuted)

@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.LocalPermissions
 import com.example.domain.alarm.AlarmService
@@ -43,6 +45,10 @@ internal fun repeatLabel(days: Int) = when (days) {
     else -> DayOfWeek.entries.filter { days and (1 shl it.ordinal) != 0 }
         .joinToString(" · ") { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
 }
+
+/** Screen-reader name for an alarm's on/off switch, so rows are distinguishable. */
+internal fun alarmSwitchDescription(time: String, label: String) =
+    if (label.isBlank()) "Alarm $time" else "Alarm $time, $label"
 
 @Composable
 fun AlarmSheet(close: () -> Unit) {
@@ -125,6 +131,8 @@ fun AlarmSheet(close: () -> Unit) {
                     Switch(item.enabled, {
                         if (!it) Alarms.silence(context, item.id)
                         save(item.copy(enabled = it, snoozeUntil = 0))
+                    }, Modifier.semantics {
+                        contentDescription = alarmSwitchDescription(Dates.formatTime(item.minute), item.label)
                     }, enabled = allowed || item.enabled)
                     IconAction(Icons.Rounded.Delete, "Delete alarm", { Alarms.remove(context, item) })
                 }

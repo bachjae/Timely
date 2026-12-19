@@ -18,6 +18,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.example.LocalPermissions
 import com.example.domain.focus.*
@@ -96,7 +98,9 @@ fun FocusRulesSheet(planner: PlannerViewModel, close: () -> Unit) {
                             if (place == null) Text(repeatLabel(rule.days), style = TimelyType.Caption, color = TimelyColors.Accent)
                             Text(rule.packages.joinToString { apps?.get(it) ?: it }, style = TimelyType.Label, color = TimelyColors.TextSecondary)
                         }
-                        Switch(rule.enabled, { FocusRules.save(context, rule.copy(enabled = it)) })
+                        Switch(rule.enabled, { FocusRules.save(context, rule.copy(enabled = it)) }, Modifier.semantics {
+                            contentDescription = "Rule " + (place?.name ?: "${Dates.formatTime(rule.start)} to ${Dates.formatTime(rule.end)}")
+                        })
                         IconAction(Icons.Rounded.Delete, "Remove rule", { FocusRules.remove(context, rule) })
                     }
                     if (place != null && rule.enabled && (!canLocate || rule.id in failed)) {

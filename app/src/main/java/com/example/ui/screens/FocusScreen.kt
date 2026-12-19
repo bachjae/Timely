@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,7 +100,7 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
                 .padding(top = Space.l)
                 .fillMaxWidth()
                 .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
-                .clickable { taskSheet = true }
+                .clickable(role = Role.Button) { taskSheet = true }
                 .padding(horizontal = Space.l, vertical = Space.m),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -157,7 +158,7 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             Modifier
                 .fillMaxWidth()
                 .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
-                .clickable { soundSheet = true }
+                .clickable(role = Role.Button) { soundSheet = true }
                 .padding(horizontal = Space.l, vertical = Space.m),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -194,6 +195,14 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
     }
 }
 
+/** "Focus, 1 minute 5 seconds left": singular units, no negative values. */
+internal fun ringDescription(label: String, remainingSeconds: Int): String {
+    val total = remainingSeconds.coerceAtLeast(0)
+    val m = total / 60
+    val sec = total % 60
+    return "$label, $m ${if (m == 1) "minute" else "minutes"} $sec ${if (sec == 1) "second" else "seconds"} left"
+}
+
 @Composable
 private fun Check() = androidx.compose.material3.Icon(Icons.Rounded.TaskAlt, "Selected", tint = TimelyColors.Accent)
 
@@ -203,7 +212,7 @@ private fun TimerRing(progress: Float, remainingSeconds: Int, running: Boolean, 
     val minutes = remainingSeconds / 60
     val seconds = remainingSeconds % 60
     Box(
-        Modifier.size(288.dp).semantics { contentDescription = "$label, $minutes minutes $seconds seconds left" },
+        Modifier.size(288.dp).semantics { contentDescription = ringDescription(label, remainingSeconds) },
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.fillMaxSize()) {

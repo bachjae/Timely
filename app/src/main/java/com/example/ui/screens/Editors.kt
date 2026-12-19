@@ -194,8 +194,11 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, sho
                 if (basic.none { it.first == repeat }) TimelyChip(Repeat.label(repeat, repeatDetail), selected = true, onClick = {})
                 basic.forEach { (rule, label) ->
                     TimelyChip(label, selected = repeat == rule, onClick = {
-                        repeat = rule
-                        repeatDetail = if (rule == Repeat.WEEKLY) date.dayOfWeek.value.toString() else ""
+                        // Tapping the rule already chosen keeps its picked weekdays.
+                        if (repeat != rule) {
+                            repeat = rule
+                            repeatDetail = if (rule == Repeat.WEEKLY) date.dayOfWeek.value.toString() else ""
+                        }
                     })
                 }
             }
@@ -244,15 +247,16 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, sho
         checklist.forEachIndexed { i, line ->
             val done = line.startsWith("[x] ")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconAction(if (done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, if (done) "Uncheck" else "Check", {
+                IconAction(if (done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, (if (done) "Uncheck " else "Check ") + line.removePrefix("[x] "), {
                     checklist[i] = if (done) line.removePrefix("[x] ") else "[x] $line"
                 }, size = 20.dp)
                 Text(line.removePrefix("[x] "), style = TimelyType.Body, color = if (done) TimelyColors.TextMuted else TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
-                IconAction(Icons.Rounded.Close, "Remove item", { checklist.removeAt(i) }, tint = TimelyColors.TextMuted, size = 18.dp)
+                IconAction(Icons.Rounded.Close, "Remove " + line.removePrefix("[x] "), { checklist.removeAt(i) }, tint = TimelyColors.TextMuted, size = 18.dp)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TimelyField(newItem, { newItem = it }, "", Modifier.weight(1f), placeholder = "Add item", requestFocus = shortcut == ReminderShortcut.CHECKLIST)
+            TimelyField(newItem, { newItem = it }, "", Modifier.weight(1f), placeholder = "Add item", requestFocus = shortcut == ReminderShortcut.CHECKLIST,
+                onDone = { if (newItem.isNotBlank()) { checklist.add(newItem.trim()); newItem = "" } })
             IconAction(Icons.Rounded.Add, "Add item", { if (newItem.isNotBlank()) { checklist.add(newItem.trim()); newItem = "" } })
         }
 
@@ -329,6 +333,11 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     var pickDate by rememberSaveable(original) { mutableStateOf(false) }
     var pickTime by rememberSaveable(original) { mutableStateOf(false) }
     val isCalendar = original.calendarSource != "LOCAL"
+    val home = places.firstOrNull { it.name.equals("Home", true) }
+    // Not for Home itself (by name or by point), nor for calendar imports, which are
+    // replaced on every sync.
+    val atHome = location.equals("Home", true) ||
+        (home != null && point?.latitude == home.latitude && point?.longitude == home.longitude)
 
     fun build() = original.copy(
         title = title.trim(), notes = notes.trim(), category = category,
@@ -351,7 +360,7 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
                     }
                 }
                 PrimaryButton("Save", {
-                    planner.saveTask(build(), returnHome = returnHome && point != null)
+                    planner.saveTask(build(), returnHome = returnHome && point != null && !atHome)
                     if (point != null && !Locations.hasPrecise(context)) permissions.location()
                     permissions.notifications()
                 }, Modifier.weight(1f), enabled = title.isNotBlank())
@@ -369,7 +378,7 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
         PickerRow("Starts", Dates.formatTime(start), { pickTime = true })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Duration", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-            Stepper(duration, { duration = it }, 5..600, 5, Dates::formatDuration)
+            Stepper(duration, { duration = it }, 5..600, 5, "duration", Dates::formatDuration)
         }
         ToggleRow("Pin to this time", pinned, { pinned = it }, supporting = "Auto-plan won't move it")
 
@@ -394,13 +403,8 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
                     Text("Arrive early by", style = TimelyType.Body, color = TimelyColors.TextSecondary)
                     Text("Leave alerts include this buffer", style = TimelyType.Caption, color = TimelyColors.TextMuted)
                 }
-                Stepper(buffer, { buffer = it }, 0..60, 5) { "$it min" }
+                Stepper(buffer, { buffer = it }, 0..60, 5, "buffer") { "$it min" }
             }
-            val home = places.firstOrNull { it.name.equals("Home", true) }
-            // Not for Home itself (by name or by point), nor for calendar imports, which are
-            // replaced on every sync.
-            val atHome = location.equals("Home", true) ||
-                (home != null && point?.latitude == home.latitude && point?.longitude == home.longitude)
             if (!atHome && original.calendarSource == "LOCAL") {
                 ToggleRow(
                     "Head home after", returnHome, { on ->
