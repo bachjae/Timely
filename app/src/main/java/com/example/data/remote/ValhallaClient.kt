@@ -6,6 +6,7 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -48,16 +49,19 @@ object ValhallaClient {
     fun parseSummary(json: String, mode: TravelMode): RouteSummary? {
         val root = runCatching { mapAdapter.fromJson(json) }.getOrNull() ?: return null
         val trip = root["trip"] as? Map<*, *> ?: return null
+        if (root["error"] != null || (trip["status"] as? Number)?.toDouble()?.let { it != 0.0 } == true) return null
         val summary = trip["summary"] as? Map<*, *> ?: return null
         val seconds = (summary["time"] as? Number)?.toDouble() ?: return null
         val km = (summary["length"] as? Number)?.toDouble() ?: return null
+        if (seconds < 0 || km < 0) return null
         return RouteSummary(seconds = seconds, meters = km * 1000.0, mode = mode)
     }
 
     suspend fun route(baseUrl: String, from: LatLng, to: LatLng, mode: TravelMode): RouteSummary? =
         withContext(Dispatchers.IO) {
+            val url = routeUrl(baseUrl).toHttpUrlOrNull() ?: return@withContext null
             val request = Request.Builder()
-                .url(routeUrl(baseUrl))
+                .url(url)
                 .header("User-Agent", "Timely-Android/1.0")
                 .post(requestBody(from, to, mode).toRequestBody("application/json".toMediaType()))
                 .build()

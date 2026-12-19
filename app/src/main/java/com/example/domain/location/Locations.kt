@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import com.example.data.remote.LatLng
+import com.example.data.remote.validPoint
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -48,22 +49,31 @@ object Locations {
             .build()
         val fresh = runCatching {
             withTimeoutOrNull(timeoutMs) {
-                suspendCancellableCoroutine { cont ->
+                suspendCancellableCoroutine<Location?> { cont ->
                     client.getCurrentLocation(request, null)
                         .addOnSuccessListener { cont.resume(it) }
                         .addOnFailureListener { cont.resume(null) }
                 }
             }
         }.getOrNull()
-        val location = fresh ?: runCatching {
-            suspendCancellableCoroutine { cont ->
+        val location = fresh?.takeIf { it.usable() } ?: runCatching {
+            suspendCancellableCoroutine<Location?> { cont ->
                 client.lastLocation
                     .addOnSuccessListener { cont.resume(it) }
                     .addOnFailureListener { cont.resume(null) }
             }
-        }.getOrNull() ?: platformFix(context, timeoutMs) ?: return null
+        }.getOrNull()?.takeIf { it.usable() }
+            ?: platformFix(context, timeoutMs)?.takeIf { it.usable() } ?: return null
+        if (!hasAny(context)) return null
         return Fix(LatLng(location.latitude, location.longitude), location.time, location.accuracy)
     }
+
+    /** A real point no older than 5 min; GPS clocks may run slightly ahead, so allow 1 min of skew. */
+    internal fun usableFix(point: LatLng, timeMillis: Long, nowMillis: Long): Boolean =
+        validPoint(point.latitude, point.longitude) && nowMillis - timeMillis in -MAX_CLOCK_SKEW_MS..MAX_FIX_AGE_MS
+
+    private fun Location.usable() =
+        usableFix(LatLng(latitude, longitude), time, System.currentTimeMillis())
 
     /**
      * The phone's own location service, for when Google Play location is missing, disabled or
@@ -76,7 +86,7 @@ object Locations {
         val providers = runCatching { manager.getProviders(true) }.getOrDefault(emptyList())
         if (providers.isEmpty()) return null
         val last = providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
-            .maxByOrNull { it.time }
+            .filter { it.usable() }.maxByOrNull { it.time }
         if (last != null && System.currentTimeMillis() - last.time < PLATFORM_MAX_AGE_MS) return last
         val provider = listOfNotNull(
             LocationManager.FUSED_PROVIDER.takeIf { Build.VERSION.SDK_INT >= 31 },
@@ -96,6 +106,8 @@ object Locations {
 
     /** How old a platform "last known" position may be before it no longer counts as current. */
     private const val PLATFORM_MAX_AGE_MS = 2 * 60_000L
+    private const val MAX_FIX_AGE_MS = 5 * 60_000L
+    private const val MAX_CLOCK_SKEW_MS = 60_000L
 
     /** True when the phone's location setting is on at all. */
     fun isEnabled(context: Context): Boolean =
