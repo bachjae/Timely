@@ -15,6 +15,7 @@ import java.time.format.FormatStyle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -51,6 +52,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             val reminder = repository(context).getReminder(id) ?: return@async
             if (reminder.isCompleted) return@async
             AppNotifications.postReminder(context, id, reminder.title, reminderBody(reminder))
+            ReminderScheduler.markFired(context, reminder)
         }
     }
 }
@@ -124,7 +126,11 @@ class RescheduleReceiver : BroadcastReceiver() {
             com.example.domain.focus.FocusRules.restore(context)
         }
         async {
-            repository(context).rearmAllReminders()
+            val repo = repository(context)
+            repo.rearmAllReminders()
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+                ReminderScheduler.postMissed(context, repo.observeReminders().first())
+            }
             BackgroundWork.schedule(context)
             LeaveAlertWorker.enqueue(context, delayMinutes = 0)
         }
