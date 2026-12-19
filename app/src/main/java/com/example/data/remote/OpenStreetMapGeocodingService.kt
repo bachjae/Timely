@@ -146,7 +146,8 @@ object OpenStreetMapGeocodingService {
      * Home), and none at all if every match is over 100 km away, rather than a pin abroad.
      */
     suspend fun resolveNear(name: String, near: LatLng?): ResolvedLocation? {
-        if (near == null) return resolveLocation(name)
+        // Without a position, only a full address is safe to look up; "Nopa" could be anywhere.
+        if (near == null) return if (name.any(Char::isDigit)) resolveLocation(name) else null
         fun km(it: ResolvedLocation) = com.example.domain.location.Locations.distanceMeters(near, LatLng(it.latitude, it.longitude)) / 1000
         return search(name, near, submit = true).matches.minByOrNull(::km)?.takeIf { km(it) <= 100 }
     }

@@ -142,7 +142,8 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
             dueAtMillis = p?.dueAt?.atZone(zone)?.toInstant()?.toEpochMilli(),
             isAllDay = p?.isAllDay ?: false,
             repeatRule = p?.repeatRule ?: Repeat.NONE,
-            repeatDetail = p?.repeatDetail ?: ""
+            repeatDetail = p?.repeatDetail ?: "",
+            placeName = p?.place.orEmpty()
         )
     }
 

@@ -143,7 +143,8 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, sho
             isAllDay = hasDate && allDay,
             repeatRule = if (hasDate) repeat else Repeat.NONE,
             repeatDetail = if (hasDate) repeatDetail else "",
-            placeName = if (placePoint != null) placeName else "",
+            // A place that couldn't be found on the map keeps its name, without an arrival alert.
+            placeName = placeName.trim(),
             placeAddress = if (placePoint != null) placeAddress else "",
             placeLatitude = placePoint?.latitude,
             placeLongitude = placePoint?.longitude,

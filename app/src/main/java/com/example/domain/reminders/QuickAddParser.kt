@@ -80,9 +80,10 @@ object QuickAddParser {
 
     private val WEEKDAY_ALT = WEEKDAYS.keys.sortedByDescending { it.length }.joinToString("|")
     /** "other" (and its usual typos), "2nd", "3", "three"... as a repeat interval. */
-    private const val COUNT = "other|9ther|0ther|othr|otehr|oter|\\d{1,3}(?:st|nd|rd|th)?|second|third|fourth|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    private const val COUNT = "otehr|ohter|othet|[o09]t?h?[eo]?[rt]r?|\\d{1,3}(?:st|nd|rd|th)?|second|third|fourth|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
     private val COUNT_WORDS = mapOf("second" to 2, "third" to 3, "fourth" to 4, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
         "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10, "eleven" to 11, "twelve" to 12)
+    private const val WEEKS = "(?:weeks?|w(?:ee)?ks?)"
     private fun countOf(word: String): Int =
         COUNT_WORDS[word.lowercase()] ?: word.takeIf { Regex("\\d+(?:st|nd|rd|th)?").matches(it) }
             ?.takeWhile { it.isDigit() }?.toIntOrNull()?.coerceAtLeast(1) ?: 2 // "other", "9ther"…
@@ -99,20 +100,37 @@ object QuickAddParser {
             """mechanic|salon|barber|studio|pool|beach|station|stadium|cinema|theater|theatre|bank|campus|court|field))\b"""
     )
     /** "at starbucks" before a time or at the end: a place typed in lower case. */
-    private val looseVenue = Regex("""(?i)(?:\bat\s+|@\s*)(?:the\s+)?([\p{L}][\p{L}\d'’&.-]*(?:\s+[\p{L}][\p{L}\d'’&.-]*){0,2})(?=\s*(?:#|$))""")
+    private const val STOP = "(?:with|w/|for|and|to|about|then|re|on|by|at|in)"
+    private const val LOOSE_WORD = "(?!$STOP\\b)[\\p{L}][\\p{L}\\d'’&-]*"
+    private const val PLACE_END = """(?=\s*(?:#|$|[,!?;:]|\.(?:\s|$)|$STOP\b))"""
+    private val looseVenue = Regex("""(?i)(?:\bat\s+|@\s*)(?:the\s+)?($LOOSE_WORD(?:\s+$LOOSE_WORD){0,2})\.?$PLACE_END""")
+    /** "Blue bottle", "Cafe de Paris": lower-case words that finish a capitalised place name. */
+    private val venueTail = Regex("""^((?:\s+$LOOSE_WORD){1,2})\.?$PLACE_END""", RegexOption.IGNORE_CASE)
+    private val PARTICLES = setOf("de", "du", "la", "le", "of", "the", "van", "von", "da", "del", "y")
+    private fun titleCase(name: String) = name.split(" ").mapIndexed { i, w ->
+        if (i > 0 && w.lowercase() in PARTICLES) w.lowercase() else w.replaceFirstChar { it.titlecase() }
+    }.joinToString(" ")
     /** "look at notes", "good at chess": "at" that isn't about a place. */
-    private val notPlaceVerb = Regex("""(?i)\b(?:look(?:ing|ed)?|stare|staring|glance|laugh(?:ing)?|smil(?:e|ing)|point(?:ing)?|aim(?:ing)?|yell|shout|good|bad|great|better|best|worse)\s+$""")
+    private val notPlaceVerb = Regex("""(?i)\b(?:look(?:s|ing|ed)?|stare|staring|glance|laugh(?:ing)?|smil(?:e|ing)|point(?:ing)?|aim(?:ing)?|yell|shout|good|bad|great|better|best|worse)\s+(?:[\p{L}]+ly\s+)?(?:(?:at|@)\s*)?$""")
     private val notPlace = setOf("least", "most", "once", "all", "first", "last", "night", "noon", "midnight", "it", "this", "that",
-        "me", "him", "her", "them", "you", "us", "random", "times", "some point", "any time", "anytime")
+        "me", "him", "her", "them", "you", "us", "random", "times", "some", "any", "anytime", "full", "beginning", "end", "start",
+        "speed", "risk", "large", "length", "best", "worst", "work's", "your", "my", "our", "his", "their")
+    private val VENUE_NOUNS = Regex("""(?i)^(?:gym|office|school|airport|park|library|church|mall|store|shop|hospital|clinic|cafe|café|restaurant|bar|pub|""" +
+        """mechanic|salon|barber|studio|pool|beach|station|stadium|cinema|theater|theatre|bank|campus|court|field|hotel|market|diner)\b""")
+
+    /** "look at notes", "good at Chess", "at least", "at a decision": "at" that isn't about a place. */
+    private fun notAPlace(remaining: String, start: Int, name: String): Boolean {
+        val words = name.lowercase().split(Regex("\\s+"))
+        if (words.first() in notPlace && !(words.first() in setOf("my", "our", "your", "his", "their") && words.size > 1)) return true
+        if (words.first() in setOf("a", "an") && !VENUE_NOUNS.containsMatchIn(words.drop(1).joinToString(" "))) return true
+        return notPlaceVerb.containsMatchIn(remaining.substring(0, start))
+    }
 
     private fun lowercaseVenue(remaining: String): Pair<IntRange, String>? {
         val m = looseVenue.findAll(remaining).lastOrNull() ?: return null
         val name = m.groupValues[1].trim()
-        if (name.lowercase() in notPlace || name.lowercase().split(" ").first() in notPlace) return null
-        if (notPlaceVerb.containsMatchIn(remaining.substring(0, m.range.first))) return null
-        if (m.range.first == 0) return null // the whole line is the place: nothing to do there
-        val pretty = name.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.titlecase() } }
-        return m.range to pretty
+        if (m.range.first == 0 || notAPlace(remaining, m.range.first, name)) return null
+        return m.range to titleCase(name)
     }
 
     private const val B = "(?<![\\p{L}\\d])"   // word start
@@ -122,7 +140,19 @@ object QuickAddParser {
     private val RULES: List<Pair<Regex, (MatchResult, Builder) -> Unit>> = listOf(
         // Repeats first, so "every monday" is not also read as "monday".
         // Intervals: "every other week", "every 2 weeks", "every 3rd day", "every other monday".
-        Regex("${B}every\\s+($COUNT)\\s+(days?|weeks?|months?|years?)$E") to { m, b ->
+        // "every 2 weeks on tue and thu", "biweekly mon and fri", "every other week mon, wed".
+        Regex("${B}(?:every\\s+($COUNT)\\s*$WEEKS|bi-?weekly|fortnightly|every\\s+fortnight)(?:\\s+on)?\\s+($ANY_DAY)(?:(?:\\s*(?:,|and|&)\\s*|\\s+)($ANY_DAY))*$E") to { m, b ->
+            val n = m.groupValues[1].takeIf { it.isNotEmpty() }?.let(::countOf) ?: 2
+            val days = Regex("$B($ANY_DAY)$E").findAll(m.value.substringAfter(m.groupValues[1].ifEmpty { "ly" }))
+                .map { dayOf(it.value).value }.distinct().sorted()
+            b.repeat = Repeat.EVERY_N_WEEKS
+            b.repeatDetail = "$n:" + days.joinToString(",")
+        },
+        Regex("${B}every\\s+($COUNT)\\s+weekends?$E") to { m, b ->
+            b.repeat = Repeat.EVERY_N_WEEKS; b.repeatDetail = "${countOf(m.groupValues[1])}:6,7"
+        },
+        Regex("${B}(?:every\\s+weekend|weekends)$E") to { _, b -> b.repeat = Repeat.WEEKLY; b.repeatDetail = "6,7" },
+        Regex("${B}every\\s+($COUNT)\\s*(d(?:ays?)?|$WEEKS|mo(?:nths?|s)?|y(?:ea)?rs?|years?)$E") to { m, b ->
             val n = countOf(m.groupValues[1])
             when (m.groupValues[2].first()) {
                 'd' -> { b.repeat = Repeat.EVERY_N_DAYS; b.repeatDetail = n.toString() }
@@ -259,7 +289,8 @@ object QuickAddParser {
         val am = LocalTime.of(h % 12, minute)
         val pm = LocalTime.of(h % 12 + 12, minute)
         val sensible = if (h in 7..11) am else pm
-        val today = b.date == null || b.date == b.now.toLocalDate()
+        val days = repeatDays(b)
+        val today = (b.date == null && (days.isEmpty() || b.now.dayOfWeek.value in days)) || b.date == b.now.toLocalDate()
         if (!today) return sensible
         val nowT = b.now.toLocalTime()
         val other = if (sensible == am) pm else am
@@ -268,6 +299,12 @@ object QuickAddParser {
             other.isAfter(nowT) && other == pm -> other
             else -> sensible
         }
+    }
+
+    private fun repeatDays(b: Builder): Set<Int> = when (b.repeat) {
+        Repeat.WEEKLY -> b.repeatDetail.split(",").mapNotNull { it.toIntOrNull() }.toSet()
+        Repeat.EVERY_N_WEEKS -> Repeat.weeksDetail(b.repeatDetail).second.map { it.value }.toSet()
+        else -> emptySet()
     }
 
     private fun futureDate(today: LocalDate, month: Int, day: Int, rollByMonth: Boolean = false): LocalDate? {
@@ -344,12 +381,14 @@ object QuickAddParser {
         val remaining = buildString {
             input.forEachIndexed { i, c -> append(if (taken[i]) '#' else c) }
         }
-        val place = venue.find(remaining)?.let {
-            accept(it.range)
+        val place = venue.findAll(remaining).firstOrNull { !notAPlace(remaining, it.range.first, it.groupValues[1]) }?.let {
+            val tail = venueTail.find(remaining.substring(it.range.last + 1))
+                ?.takeIf { _ -> it.groupValues[1].first().isUpperCase() }
+            accept(if (tail == null) it.range else it.range.first..(it.range.last + tail.groups[1]!!.range.last + 1))
             when (it.groupValues[1].lowercase()) {
                 "home" -> "Home"
                 "work" -> "Work"
-                else -> it.groupValues[1]
+                else -> if (tail == null) it.groupValues[1] else titleCase(it.groupValues[1] + tail.groupValues[1])
             }
         } ?: lowercaseVenue(remaining)?.let { (range, name) -> accept(range); name }
 
@@ -361,16 +400,13 @@ object QuickAddParser {
             .ifBlank { input.trim() }
 
         // A weekly repeat on set days starts on the first of those days still ahead.
-        val repeatDays = when (builder.repeat) {
-            Repeat.WEEKLY -> builder.repeatDetail.split(",").mapNotNull { it.toIntOrNull() }.toSet()
-            Repeat.EVERY_N_WEEKS -> Repeat.weeksDetail(builder.repeatDetail).second.map { it.value }.toSet()
-            else -> emptySet()
-        }
-        if (builder.date == null && builder.relative == null && repeatDays.isNotEmpty()) {
-            val days = repeatDays
+        // An explicit start ("today", "tomorrow") moves to the first chosen day on or after it.
+        val repeatDays = repeatDays(builder)
+        if (builder.relative == null && repeatDays.isNotEmpty()) {
             val today = now.toLocalDate()
-            builder.date = (0L..7L).map { today.plusDays(it) }.first { d ->
-                d.dayOfWeek.value in days && (d != today || builder.time?.let { it.isAfter(now.toLocalTime()) } ?: true)
+            val from = builder.date ?: today
+            builder.date = (0L..7L).map { from.plusDays(it) }.first { d ->
+                d.dayOfWeek.value in repeatDays && (d != today || builder.time?.let { it.isAfter(now.toLocalTime()) } ?: true)
             }
         }
 
@@ -387,6 +423,11 @@ object QuickAddParser {
             }
             builder.repeat != Repeat.NONE -> { dueAt = now.toLocalDate().atStartOfDay(); allDay = true }
             else -> { dueAt = null; allDay = false }
+        }
+
+        // "every 3 months" from the 31st keeps the 31st after a short month (Jan 31, Apr 30, Jul 31).
+        if (builder.repeat == Repeat.EVERY_N_MONTHS && dueAt != null && dueAt.dayOfMonth > 28) {
+            builder.repeatDetail = "${builder.repeatDetail.substringBefore(':')}:${dueAt.dayOfMonth}"
         }
 
         val timed = dueAt != null && !allDay

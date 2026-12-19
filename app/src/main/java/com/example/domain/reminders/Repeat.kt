@@ -14,7 +14,7 @@ object Repeat {
     const val EVERY_N_DAYS = "EVERY_N_DAYS"
     /** Detail "N", or "N:1,3" for every N weeks on Monday and Wednesday. */
     const val EVERY_N_WEEKS = "EVERY_N_WEEKS"
-    /** Detail "N". */
+    /** Detail "N", or "N:31" to keep the 31st (the last day in shorter months). */
     const val EVERY_N_MONTHS = "EVERY_N_MONTHS"
 
     /** Interval and ISO weekdays of an [EVERY_N_WEEKS] detail. */
@@ -24,6 +24,8 @@ object Repeat {
             .filter { it in 1..7 }.distinct().sorted().map { DayOfWeek.of(it) }
         return n to days
     }
+
+    private fun monthsOf(detail: String) = (detail.substringBefore(':').toLongOrNull() ?: 1L).coerceAtLeast(1L)
 
     private fun every(n: Long, one: String, many: String) = when (n) { 1L -> "Every $one"; 2L -> "Every other $one"; else -> "Every $n $many" }
 
@@ -56,7 +58,11 @@ object Repeat {
                         if (days.isEmpty()) later else later.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).with(TemporalAdjusters.nextOrSame(days.first()))
                     }
             }
-            EVERY_N_MONTHS -> current.plusMonths((detail.toLongOrNull() ?: 1L).coerceAtLeast(1L))
+            EVERY_N_MONTHS -> {
+                val later = current.plusMonths(monthsOf(detail))
+                val day = detail.substringAfter(':', "").toIntOrNull() ?: current.dayOfMonth
+                later.withDayOfMonth(day.coerceIn(1, later.toLocalDate().lengthOfMonth()))
+            }
             else -> return null
         }
         return if (until != null && next.isAfter(until)) null else next
@@ -82,7 +88,7 @@ object Repeat {
             if (days.isEmpty()) every(n, "week", "weeks")
             else every(n, "week", "weeks") + " on " + days.joinToString(", ") { it.name.lowercase().replaceFirstChar(Char::titlecase).take(3) }
         }
-        EVERY_N_MONTHS -> every(detail.toLongOrNull() ?: 1L, "month", "months")
+        EVERY_N_MONTHS -> monthsOf(detail).let { if (it % 12 == 0L) every(it / 12, "year", "years") else every(it, "month", "months") }
         else -> "Never"
     }
 }
