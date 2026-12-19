@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,6 +74,7 @@ import com.example.domain.travel.TravelMode
 import com.example.domain.travel.TravelTargets
 import com.example.ui.components.Avatar
 import com.example.ui.components.ClockPhoto
+import com.example.ui.components.Mood
 import com.example.ui.components.GlassLevel
 import com.example.ui.components.IconAction
 import com.example.ui.components.SegmentedControl
@@ -173,7 +176,10 @@ private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, dep
                 if (next == null) planner.newTask(Dates.today()) else planner.editTask(next)
             }
     ) {
-        ClockPhoto(Modifier.matchParentSize(), wide = true)
+        val mood = Mood.forNext(next, dep != null, minute, todays.isNotEmpty())
+        Crossfade(mood, Modifier.matchParentSize(), animationSpec = tween(600), label = "Hero photo") {
+            ClockPhoto(Modifier.fillMaxSize(), wide = true, mood = it)
+        }
         Column(Modifier.fillMaxWidth().heightIn(min = 168.dp).padding(Space.xl),
             verticalArrangement = Arrangement.SpaceBetween) {
             Text(

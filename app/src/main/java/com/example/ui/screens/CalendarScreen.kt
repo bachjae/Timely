@@ -42,6 +42,8 @@ import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.travel.TravelTargets
 import com.example.domain.time.Dates
+import com.example.ui.components.Mood
+import com.example.ui.components.PhotoBanner
 import com.example.ui.components.GlassLevel
 import com.example.ui.components.IconAction
 import com.example.ui.components.SegmentedControl
@@ -258,6 +260,7 @@ private fun DayHeader(selected: LocalDate, onSelect: (LocalDate) -> Unit) {
 @Composable
 private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, reminders: List<ReminderEntity>, hourly: Boolean) {
     if (tasks.isEmpty() && reminders.isEmpty()) {
+        PhotoBanner(Mood.CALENDAR, Modifier.padding(bottom = Space.s))
         Row(
             Modifier.fillMaxWidth().glass(RoundedCornerShape(Radii.Card), shadow = false)
                 .clickable { planner.newTask() }.padding(horizontal = Space.l, vertical = Space.s),
