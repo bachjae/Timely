@@ -71,6 +71,9 @@ class TodayWidgetProvider : TimelyProvider()
 class NextWidgetProvider : TimelyProvider()
 
 class WidgetActionReceiver : BroadcastReceiver() {
+    internal fun shouldToggle(intent: Intent, task: TaskBlockEntity): Boolean =
+        intent.getBooleanExtra("complete", !task.isCompleted) != task.isCompleted
+
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getLongExtra("id", -1L)
         if (id < 0) return
@@ -78,7 +81,9 @@ class WidgetActionReceiver : BroadcastReceiver() {
             val db = AppDatabase.getDatabase(context)
             val repo = PlannerRepository(db, context.applicationContext)
             when (intent.action) {
-                "task" -> db.taskBlockDao().getTaskById(id)?.let { repo.toggleTask(it) }
+                "task" -> db.taskBlockDao().getTaskById(id)?.let { task ->
+                    if (shouldToggle(intent, task)) repo.toggleTask(task)
+                }
                 "reminder" -> {
                     repo.completeReminder(id)
                     AppNotifications.cancel(context, AppNotifications.reminderNotificationId(id))
@@ -128,7 +133,7 @@ object TimelyWidgets {
         fun height(id: Int) = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
 
         if (todayIds.isNotEmpty()) {
-            val rows = WidgetRows.build(tasks, db.reminderDao().getOpen(), departures, now)
+            val reminders = db.reminderDao().getOpen()
             val add = PendingIntent.getActivity(context, 1,
                 Intent(context, MainActivity::class.java).setAction(EXTRA_ADD).putExtra(EXTRA_ADD, true), PendingIntent.FLAG_IMMUTABLE)
             for (id in todayIds) {
@@ -136,13 +141,13 @@ object TimelyWidgets {
                 views.setOnClickPendingIntent(R.id.widget_panel, open)
                 views.setOnClickPendingIntent(R.id.widget_add, add)
                 views.setTextViewText(R.id.widget_date, date.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.US)))
-                views.show(R.id.widget_empty, rows.isEmpty())
                 val capacity = ((height(id).takeIf { it > 0 } ?: 180) - 42) / 23
+                val rows = WidgetRows.build(tasks, reminders, departures, now, capacity)
+                views.show(R.id.widget_empty, rows.isEmpty())
                 slots.forEachIndexed { index, slot ->
                     val row = rows.getOrNull(index)
-                    val visible = row != null && index < capacity.coerceAtLeast(1)
-                    views.show(slot.row, visible)
-                    if (row != null && visible) {
+                    views.show(slot.row, row != null)
+                    if (row != null) {
                         views.check(context, slot.check, row)
                         views.setOnClickPendingIntent(slot.title, open)
                         views.setTextViewText(slot.title, styled(row.title, if (row.done) StrikethroughSpan() else null))
@@ -155,13 +160,10 @@ object TimelyWidgets {
         }
         // The DAO orders blocks by date and start time. Include an ongoing block.
         if (nextIds.isEmpty()) return
-        val next = tasks.firstOrNull {
-            !it.isBacklog && !it.isCompleted && it.dateString >= date.toString() &&
-                Dates.toMillis(it.dateString, it.startTimeMinutes + it.durationMinutes) > now
-        }
+        val next = WidgetRows.next(tasks, now)
         // Once it has started you are there: no "Leave now" from a stale estimate.
-        val estimate = next?.let { task -> departures.find { it.targetKey == TravelTargets.taskKey(task.id) } }
-            ?.takeIf { it.arrivalMillis > now }
+        val estimate = next?.takeIf { WidgetRows.upcoming(it, now) }
+            ?.let { task -> departures.find { it.targetKey == TravelTargets.taskKey(task.id) && it.arrivalMillis > now } }
         for (id in nextIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_next)
             views.setOnClickPendingIntent(R.id.widget_panel, open)
@@ -178,14 +180,16 @@ object TimelyWidgets {
         show(R.id.next_leave, task != null && estimate != null)
         setTextViewText(R.id.next_title, task?.title ?: context.getString(R.string.widget_free))
         if (task == null) return
-        val start = task.startTimeMinutes
-        val range = WidgetRows.time(start) + "–" + WidgetRows.time(start + task.durationMinutes)
+        val range = WidgetRows.range(task, now)
         setTextViewText(R.id.next_time, range)
         check(context, R.id.next_check, WidgetRows.Row(task.id, task.title, range))
         if (estimate != null) {
             val leave = if (estimate.departureMillis <= now) "Leave now"
                 else "Leave by " + WidgetRows.clock(estimate.departureMillis)
-            setTextViewText(R.id.next_leave, leave)
+            val day = Dates.toLocalDateTime(estimate.departureMillis).toLocalDate()
+            val today = Dates.toLocalDateTime(now).toLocalDate()
+            val prefix = if (compact && day > today) Dates.relativeDay(day, today, Locale.US) + " · " else ""
+            setTextViewText(R.id.next_leave, prefix + leave)
         }
     }
 
@@ -201,8 +205,8 @@ object TimelyWidgets {
         setContentDescription(viewId, context.getString(if (row.done) R.string.widget_undo else R.string.widget_done, row.title))
         val kind = if (row.reminder) "reminder" else "task"
         val intent = Intent(context, WidgetActionReceiver::class.java)
-            .setAction(kind).setData(android.net.Uri.parse("timely://widget/$kind/${row.id}"))
-            .putExtra("id", row.id)
+            .setAction(kind).setData(android.net.Uri.parse("timely://widget/$kind/${row.id}/${!row.done}"))
+            .putExtra("id", row.id).putExtra("complete", !row.done)
         setOnClickPendingIntent(viewId, PendingIntent.getBroadcast(context, viewId, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
     }
