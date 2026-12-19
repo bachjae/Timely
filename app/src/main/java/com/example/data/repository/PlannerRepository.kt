@@ -300,11 +300,14 @@ class PlannerRepository(
         val saved = database.withTransaction {
             val r = reminderDao.getById(id)?.takeUnless { it.isCompleted } ?: return@withTransaction null
             val due = r.dueAtMillis
+            // The next occurrence still ahead: a daily reminder done 5 days late skips the missed days.
             val next = if (due != null && r.repeatRule != Repeat.NONE) {
-                Repeat.next(
-                    Dates.toLocalDateTime(due), r.repeatRule, r.repeatDetail,
-                    r.repeatUntilMillis?.let { Dates.toLocalDateTime(it) }
-                )
+                val until = r.repeatUntilMillis?.let { Dates.toLocalDateTime(it) }
+                val now = java.time.LocalDateTime.now()
+                var n = Repeat.next(Dates.toLocalDateTime(due), r.repeatRule, r.repeatDetail, until)
+                var guard = 0
+                while (n != null && !n.isAfter(now) && guard++ < 10_000) n = Repeat.next(n, r.repeatRule, r.repeatDetail, until)
+                n
             } else null
             val updated = if (next != null) {
                 r.copy(
