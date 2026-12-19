@@ -179,4 +179,15 @@ class LeaveTimeTest {
         engine.refresh(targets, emptyMap(), Fix(LatLng(52.4, 13.3), millis(now), 5f), now, millis(now))
         assertEquals(DepartureEngine.MAX_ADVANCE_ROUTES, calls)
     }
+
+    @Test fun `an old phone position is not treated as where you are`() = runTest {
+        val now = LocalDateTime.of(2026, 12, 17, 7, 30)
+        val targets = TravelTargets.from(listOf(task), emptyList(), 10, now, zone = zone)
+        val home = LatLng(52.4, 13.3)
+        var from: LatLng? = null
+        val engine = DepartureEngine(route = { a, _, mode -> from = a; RouteSummary(600.0, 1000.0, mode) }, zone = zone)
+        val stale = Fix(LatLng(48.0, 2.0), millis(now) - DepartureEngine.MAX_FIX_AGE_MS - 1, 5f)
+        engine.refresh(targets, emptyMap(), stale, now, millis(now), home = home)
+        assertEquals(home, from)
+    }
 }

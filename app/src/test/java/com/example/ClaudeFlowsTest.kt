@@ -268,3 +268,17 @@ class ClaudeFlowsTest {
         assertFalse(Mood.entries.map { it.photo }.groupBy { it }.any { it.value.size > 1 })
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ClaudeIconTest {
+    @Test fun `launcher icon is adaptive with a themed monochrome layer`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        for (id in listOf(R.mipmap.ic_launcher, R.mipmap.ic_launcher_round)) {
+            val icon = app.getDrawable(id) as android.graphics.drawable.AdaptiveIconDrawable
+            assertNotNull(icon.foreground)
+            assertNotNull(icon.background)
+            assertNotNull("themed icons need a monochrome layer", icon.monochrome)
+        }
+    }
+}
