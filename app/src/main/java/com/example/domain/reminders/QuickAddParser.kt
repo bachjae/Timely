@@ -42,7 +42,7 @@ object QuickAddParser {
         """\b(?:from\s+|at\s+)?$CLOCK(?:\s*([ap]m))?\s*(?:[-–]|to)\s*$CLOCK\s*([ap]m)\b"""
     )
     private val duration = Regex(
-        """(?<!every\s)\b(?:for\s+)?(?:(half\s+an\s+hour|an\s+hour\s+and\s+a\s+half)|""" +
+        """(?<!every\s{1,9})\b(?:for\s+)?(?:(half\s+an\s+hour|an\s+hour\s+and\s+a\s+half)|""" +
             """(\d{1,3})h([0-5]\d)|(an?(?=\s)|\d{1,3}(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?))\b"""
     )
     private val eventWords = Regex(

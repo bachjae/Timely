@@ -169,6 +169,8 @@ data class ReminderEntity(
     val repeatUntilMillis: Long? = null,
     /** While a repeating reminder is snoozed: the due time it was snoozed from, so repeats stay on schedule. */
     val repeatAnchorMillis: Long? = null,
+    /** Whether the reminder was all-day before that snooze. */
+    val repeatAnchorAllDay: Boolean = false,
     val placeName: String = "",
     val placeAddress: String = "",
     val placeLatitude: Double? = null,

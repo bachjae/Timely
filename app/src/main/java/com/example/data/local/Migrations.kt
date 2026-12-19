@@ -38,6 +38,7 @@ object Migrations {
     val MIGRATION_6_7 = object : Migration(6, 7) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE `reminders` ADD COLUMN `repeatAnchorMillis` INTEGER")
+            db.execSQL("ALTER TABLE `reminders` ADD COLUMN `repeatAnchorAllDay` INTEGER NOT NULL DEFAULT 0")
         }
     }
 

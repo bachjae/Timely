@@ -72,8 +72,7 @@ object ReminderScheduler {
     fun postMissed(context: Context, reminders: List<ReminderEntity>, now: Long = System.currentTimeMillis()) {
         val prefs = context.getSharedPreferences(FIRED_PREFS, Context.MODE_PRIVATE)
         for (r in missedReminders(reminders, now) { id -> prefs.getLong("r$id", -1L).takeIf { it >= 0 } }) {
-            AppNotifications.postReminder(context, r.id, r.title, reminderBody(r))
-            markFired(context, r)
+            if (AppNotifications.postReminder(context, r.id, r.title, reminderBody(r))) markFired(context, r)
         }
     }
 

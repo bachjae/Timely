@@ -145,6 +145,7 @@ class ModelManager private constructor(private val context: Context) {
         _state.value = State.Importing(0)
         val dir = modelFile.parentFile!!.apply { mkdirs() }
         val tmp = File(dir, "$FILE_NAME.import")
+        var copyFailed = false
         val ok = runCatching {
             context.contentResolver.openInputStream(uri)!!.use { input ->
                 tmp.outputStream().use { out ->
@@ -161,7 +162,7 @@ class ModelManager private constructor(private val context: Context) {
                 }
             }
             tmp.length() >= MIN_BYTES && looksLikeTaskBundle(tmp)
-        }.getOrDefault(false)
+        }.getOrElse { e -> copyFailed = e is java.io.IOException; false }
         // Swapped while no request runs, so nothing keeps using or reloads the old file.
         val installed = ok && llm.whileClosed {
             tmp.renameTo(modelFile).also { if (it) prefs.edit().putString(KEY_FAMILY, familyOf(displayName(uri)).name).apply() }
@@ -170,7 +171,10 @@ class ModelManager private constructor(private val context: Context) {
             _state.value = currentFileState()
         } else {
             tmp.delete()
-            _state.value = State.Failed("That file isn't a model Timely can use. Pick a .task file.")
+            _state.value = State.Failed(
+                if (copyFailed) "Couldn't copy the model. Free up some storage and try again."
+                else "That file isn't a model Timely can use. Pick a MediaPipe .task file."
+            )
         }
         installed
     }

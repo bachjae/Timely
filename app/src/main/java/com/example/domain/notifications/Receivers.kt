@@ -51,8 +51,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         async {
             val reminder = repository(context).getReminder(id) ?: return@async
             if (reminder.isCompleted) return@async
-            AppNotifications.postReminder(context, id, reminder.title, reminderBody(reminder))
-            ReminderScheduler.markFired(context, reminder)
+            if (AppNotifications.postReminder(context, id, reminder.title, reminderBody(reminder))) {
+                ReminderScheduler.markFired(context, reminder)
+            }
         }
     }
 }

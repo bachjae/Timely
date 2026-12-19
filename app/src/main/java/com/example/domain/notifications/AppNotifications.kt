@@ -54,7 +54,8 @@ object AppNotifications {
     }
 
     /** A reminder that came due, with Complete and Snooze actions. */
-    fun postReminder(context: Context, reminderId: Long, title: String, message: String) {
+    /** Returns false when notifications are blocked, so nothing was shown. */
+    fun postReminder(context: Context, reminderId: Long, title: String, message: String): Boolean {
         val id = reminderNotificationId(reminderId)
         val open = openApp(context, id) {
             putExtra(EXTRA_ACTION, ACTION_OPEN_REMINDER)
@@ -63,7 +64,7 @@ object AppNotifications {
         val builder = base(context, CHANNEL_REMINDERS, title, message, open)
             .addAction(0, "Complete", ReminderActionReceiver.pending(context, reminderId, ReminderActionReceiver.ACTION_COMPLETE))
             .addAction(0, "Snooze 10 min", ReminderActionReceiver.pending(context, reminderId, ReminderActionReceiver.ACTION_SNOOZE))
-        post(context, id, builder)
+        return post(context, id, builder)
     }
 
     /**
@@ -122,11 +123,12 @@ object AppNotifications {
         )
     }
 
-    private fun post(context: Context, id: Int, builder: NotificationCompat.Builder) {
-        if (!canPost(context)) return
+    private fun post(context: Context, id: Int, builder: NotificationCompat.Builder): Boolean {
+        if (!canPost(context)) return false
         ensureChannels(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(id, builder.build())
+        return true
     }
 
     fun ensureChannels(context: Context) {

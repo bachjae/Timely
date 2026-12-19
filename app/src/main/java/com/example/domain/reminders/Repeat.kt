@@ -25,6 +25,19 @@ object Repeat {
         return n to days
     }
 
+    /**
+     * The detail to store for [rule] starting at [due]: monthly and yearly repeats (and every N
+     * months) on the 29th-31st remember that day, others keep [detail] as it is.
+     */
+    fun anchoredDetail(rule: String, detail: String, due: LocalDateTime?): String {
+        val day = due?.dayOfMonth ?: return detail
+        return when (rule) {
+            MONTHLY, YEARLY -> if (day > 28) day.toString() else ""
+            EVERY_N_MONTHS -> monthsOf(detail).toString() + if (day > 28) ":$day" else ""
+            else -> detail
+        }
+    }
+
     private fun anchorDay(detail: String, later: LocalDateTime, current: LocalDateTime) =
         (detail.toIntOrNull() ?: current.dayOfMonth).coerceIn(1, later.toLocalDate().lengthOfMonth())
 
