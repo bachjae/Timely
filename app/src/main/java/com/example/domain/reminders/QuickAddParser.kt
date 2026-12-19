@@ -436,6 +436,9 @@ object QuickAddParser {
         if (builder.repeat == Repeat.EVERY_N_MONTHS && dueAt != null && dueAt.dayOfMonth > 28) {
             builder.repeatDetail = "${builder.repeatDetail.substringBefore(':')}:${dueAt.dayOfMonth}"
         }
+        if ((builder.repeat == Repeat.MONTHLY || builder.repeat == Repeat.YEARLY) && dueAt != null && dueAt.dayOfMonth > 28) {
+            builder.repeatDetail = dueAt.dayOfMonth.toString()
+        }
 
         val timed = dueAt != null && !allDay
         return Result(

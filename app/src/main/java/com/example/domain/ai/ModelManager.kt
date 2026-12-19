@@ -170,7 +170,7 @@ class ModelManager private constructor(private val context: Context) {
             _state.value = currentFileState()
         } else {
             tmp.delete()
-            _state.value = State.Failed("That file isn't a MediaPipe .task model")
+            _state.value = State.Failed("That file isn't a model Timely can use. Pick a .task file.")
         }
         installed
     }

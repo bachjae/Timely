@@ -87,3 +87,20 @@ class ClaudeRepeatAndPlaceTest {
         assertNull(QuickAddParser.parse("Look at notes 5pm", now).place)
     }
 }
+
+class ClaudeMonthEndRepeatTest {
+    @Test fun `monthly from the 31st returns to the 31st`() {
+        val r = QuickAddParser.parse("pay rent jan 31 monthly", LocalDateTime.of(2026, 12, 16, 10, 0))
+        assertEquals("31", r.repeatDetail)
+        var t = r.dueAt!!
+        val seen = (1..3).map { t = Repeat.next(t, r.repeatRule, r.repeatDetail)!!; t.toLocalDate().toString() }
+        assertEquals(listOf("2027-02-28", "2027-03-31", "2027-04-30"), seen)
+    }
+
+    @Test fun `yearly on feb 29 returns to feb 29 in leap years`() {
+        var t = LocalDateTime.of(2028, 2, 29, 9, 0)
+        val seen = (1..4).map { t = Repeat.next(t, Repeat.YEARLY, "29")!!; t.toLocalDate().toString() }
+        assertEquals("2032-02-29", seen.last())
+        assertEquals(LocalDateTime.of(2027, 3, 15, 9, 0), Repeat.next(LocalDateTime.of(2027, 2, 15, 9, 0), Repeat.MONTHLY, ""))
+    }
+}

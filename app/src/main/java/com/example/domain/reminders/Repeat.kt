@@ -25,6 +25,9 @@ object Repeat {
         return n to days
     }
 
+    private fun anchorDay(detail: String, later: LocalDateTime, current: LocalDateTime) =
+        (detail.toIntOrNull() ?: current.dayOfMonth).coerceIn(1, later.toLocalDate().lengthOfMonth())
+
     private fun monthsOf(detail: String) = (detail.substringBefore(':').toLongOrNull() ?: 1L).coerceAtLeast(1L)
 
     private fun every(n: Long, one: String, many: String) = when (n) { 1L -> "Every $one"; 2L -> "Every other $one"; else -> "Every $n $many" }
@@ -47,8 +50,9 @@ object Repeat {
                     else current.with(TemporalAdjusters.next(days.first()))
                 }
             }
-            MONTHLY -> current.plusMonths(1)
-            YEARLY -> current.plusYears(1)
+            // Detail may hold the day of month to keep ("31"), so Feb 28 goes back to Mar 31.
+            MONTHLY -> current.plusMonths(1).let { it.withDayOfMonth(anchorDay(detail, it, current)) }
+            YEARLY -> current.plusYears(1).let { it.withDayOfMonth(anchorDay(detail, it, current)) }
             EVERY_N_DAYS -> current.plusDays((detail.toLongOrNull() ?: 1L).coerceAtLeast(1L))
             EVERY_N_WEEKS -> {
                 val (n, days) = weeksDetail(detail)
