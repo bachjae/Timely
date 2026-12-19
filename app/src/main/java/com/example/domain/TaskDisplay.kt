@@ -12,3 +12,10 @@ fun TaskBlockEntity.displayTitle(maskImported: Boolean): String =
 
 fun TaskBlockEntity.displayLocation(maskImported: Boolean): String =
     if (maskImported && calendarSubscriptionId != 0L) "" else location
+
+/** Title of the block "Head home after" adds; also how one is recognised. */
+const val RETURN_TITLE = "Back home"
+
+/** True for the trip-home block that belongs to the block with [eventId]. */
+fun TaskBlockEntity.isReturnLegOf(eventId: Long): Boolean =
+    eventId != 0L && parentTaskId == eventId && !isSplitSubtask && title == RETURN_TITLE

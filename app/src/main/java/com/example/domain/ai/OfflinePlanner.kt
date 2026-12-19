@@ -9,18 +9,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class OfflinePlanner(private val model: MiniLm) {
-    suspend fun smartAdd(text: String, savedNames: List<String>): SmartAddProposal? = withContext(Dispatchers.Default) {
+    /**
+     * Reads a quick-add line without a generative model: the rule parser finds dates, ranges,
+     * durations and places; MiniLM (when [useModel]) adds "this sounds like an appointment" for
+     * lines the rules can't call. Null when the line is a plain reminder.
+     */
+    suspend fun smartAdd(text: String, savedNames: List<String>, useModel: Boolean = true): SmartAddProposal? = withContext(Dispatchers.Default) {
         val rule = QuickAddParser.parse(text)
         var title = rule.title
-        val place = savedNames.firstOrNull { name ->
-            listOf("at", "near", "to").firstOrNull { title.endsWith(" $it $name", ignoreCase = true) }
+        val saved = savedNames.sortedByDescending { it.length }.firstOrNull { name ->
+            listOf("at", "near", "to", "@").firstOrNull { title.endsWith(" $it $name", ignoreCase = true) }
                 ?.also { title = title.dropLast(" $it $name".length).trim() } != null
-        }
+        } ?: rule.place?.let { p -> savedNames.firstOrNull { it.equals(p, ignoreCase = true) } }
+        val place = saved ?: rule.place
         if (title.isBlank()) title = rule.title
-        val event = rule.dueAt != null && !rule.isAllDay && rule.repeatRule == Repeat.NONE &&
-            model.classify(title) == MiniLm.Intent.EVENT
+        val timed = rule.dueAt != null && !rule.isAllDay
+        // Blocks can't repeat yet, so anything with a repeat stays a reminder and keeps it.
+        val event = timed && rule.repeatRule == Repeat.NONE && (rule.isEvent || (useModel &&
+            runCatching { model.classify(title) }.getOrNull() == MiniLm.Intent.EVENT))
         if (!event && place == null) return@withContext null
-        SmartAddProposal(event, title, rule.dueAt, rule.isAllDay, 60, place,
+        SmartAddProposal(event, title, rule.dueAt, rule.isAllDay, rule.durationMinutes ?: 60, place,
             "DRIVING", rule.repeatRule, rule.repeatDetail)
     }
 

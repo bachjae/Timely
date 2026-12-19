@@ -147,4 +147,47 @@ class LeaveTimeTest {
         // Nothing once you should already be there.
         assertTrue(LeaveAlertPlanner.due(listOf(e), millis(arrival), emptySet()).isEmpty())
     }
+
+    @Test fun `return leg uses its measured time and never routes from the phone`() = runTest {
+        val now = LocalDateTime.of(2026, 12, 17, 7, 30)
+        val leg = task.copy(id = 8, title = com.example.domain.RETURN_TITLE, parentTaskId = 7, travelTimeMinutes = 15)
+        val target = TravelTargets.from(listOf(leg), emptyList(), 10, now, zone = zone).single()
+        assertTrue(target.fixedOrigin)
+        val engine = DepartureEngine(route = { _, _, _ -> error("return leg must not route") }, zone = zone)
+        val out = engine.refresh(listOf(target), emptyMap(), Fix(LatLng(1.0, 1.0), millis(now), 5f), now, millis(now)).single()
+        assertFalse(out.isLive)
+        assertEquals(millis(LocalDateTime.of(2026, 12, 17, 8, 35)), out.departureMillis)
+    }
+
+    @Test fun `without a fix the trip is measured from Home`() = runTest {
+        val now = LocalDateTime.of(2026, 12, 17, 7, 30)
+        val targets = TravelTargets.from(listOf(task), emptyList(), 10, now, zone = zone)
+        val home = LatLng(52.4, 13.3)
+        var from: LatLng? = null
+        val engine = DepartureEngine(route = { a, _, mode -> from = a; RouteSummary(20 * 60.0, 8000.0, mode) }, zone = zone)
+        val out = engine.refresh(targets, emptyMap(), null, now, millis(now), home = home).single()
+        assertEquals(home, from)
+        assertFalse(out.isLive)
+    }
+
+    @Test fun `trips beyond the live window share a routing budget`() = runTest {
+        val now = LocalDateTime.of(2026, 12, 17, 7, 30)
+        val later = (1..10).map { task.copy(id = 100L + it, dateString = "2026-12-${18 + it}") }
+        val targets = TravelTargets.from(later, emptyList(), 10, now, horizonHours = 24 * 14, zone = zone)
+        var calls = 0
+        val engine = DepartureEngine(route = { _, _, mode -> calls++; RouteSummary(600.0, 1000.0, mode) }, zone = zone)
+        engine.refresh(targets, emptyMap(), Fix(LatLng(52.4, 13.3), millis(now), 5f), now, millis(now))
+        assertEquals(DepartureEngine.MAX_ADVANCE_ROUTES, calls)
+    }
+
+    @Test fun `an old phone position is not treated as where you are`() = runTest {
+        val now = LocalDateTime.of(2026, 12, 17, 7, 30)
+        val targets = TravelTargets.from(listOf(task), emptyList(), 10, now, zone = zone)
+        val home = LatLng(52.4, 13.3)
+        var from: LatLng? = null
+        val engine = DepartureEngine(route = { a, _, mode -> from = a; RouteSummary(600.0, 1000.0, mode) }, zone = zone)
+        val stale = Fix(LatLng(48.0, 2.0), millis(now) - DepartureEngine.MAX_FIX_AGE_MS - 1, 5f)
+        engine.refresh(targets, emptyMap(), stale, now, millis(now), home = home)
+        assertEquals(home, from)
+    }
 }

@@ -11,6 +11,7 @@ import com.example.data.local.HabitEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.data.remote.LatLng
 import com.example.data.remote.ValhallaClient
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
@@ -88,6 +89,21 @@ class PlannerRepository(
 
     suspend fun insertTasks(tasks: List<TaskBlockEntity>) =
         taskDao.insertTasks(tasks)
+
+    suspend fun toggleTask(task: TaskBlockEntity) {
+        val done = !task.isCompleted
+        updateTask(
+            task.copy(
+                isCompleted = done,
+                actualMinutesSpent = if (done && task.actualMinutesSpent == 0) task.durationMinutes else task.actualMinutesSpent
+            )
+        )
+        if (done) {
+            val key = TravelTargets.taskKey(task.id)
+            clearDeparture(key)
+            LeaveAlertWorker.dismiss(appContext, key)
+        }
+    }
 
     suspend fun updateTask(task: TaskBlockEntity) =
         taskDao.updateTask(task)
@@ -350,14 +366,17 @@ class PlannerRepository(
         val nowMillis = System.currentTimeMillis()
         val tasks = taskDao.getAllTasks().firstOrNull().orEmpty()
         val reminders = reminderDao.getOpen()
-        val targets = TravelTargets.from(tasks, reminders, settings.leaveBufferMinutes, now)
+        // A week ahead, so the calendar can show "Leave by" on coming days too. Only the next
+        // few hours are re-measured on every pass; later trips keep their first measurement.
+        val targets = TravelTargets.from(tasks, reminders, settings.leaveBufferMinutes, now, horizonHours = 7 * 24)
+        val home = placeDao.getAll().firstOrNull { it.name.equals("Home", true) }?.let { LatLng(it.latitude, it.longitude) }
 
         val previous = departureDao.getAll().associateBy { it.targetKey }
         val fix = if (allowNetwork) Locations.current(appContext) else null
         val engine = DepartureEngine(route = { from, to, mode ->
             if (allowNetwork) ValhallaClient.route(settings.routingServerUrl, from, to, mode) else null
         })
-        val fresh = engine.refresh(targets, previous, fix, now, nowMillis)
+        val fresh = engine.refresh(targets, previous, fix, now, nowMillis, home)
 
         val keep = fresh.map { it.targetKey }.toSet()
         previous.keys.filter { it !in keep }.forEach { departureDao.delete(it) }
@@ -366,4 +385,6 @@ class PlannerRepository(
     }
 
     suspend fun clearDeparture(targetKey: String) = departureDao.delete(targetKey)
+
+    suspend fun clearEstimatedDepartures() = departureDao.deleteEstimated()
 }

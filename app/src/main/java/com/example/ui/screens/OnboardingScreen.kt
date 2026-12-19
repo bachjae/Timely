@@ -33,6 +33,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.LocalPermissions
+import com.example.ui.components.Mood
+import com.example.ui.components.PhotoBanner
 import com.example.ui.components.GlassCard
 import com.example.ui.components.IconAction
 import com.example.ui.components.PrimaryButton
@@ -100,6 +102,10 @@ fun OnboardingScreen(planner: PlannerViewModel) {
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    if (!compactHeight) {
+                        PhotoBanner(listOf(Mood.CALENDAR, Mood.MORNING, Mood.MAP)[(page - 1).coerceIn(0, 2)])
+                        Spacer(Modifier.height(Space.xl))
+                    }
                     when (page) {
                         1 -> {
                             OnboardingTitle("Your calendars", "Bring your plans into one timeline. Access is read-only and optional.")

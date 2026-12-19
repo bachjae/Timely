@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
@@ -64,12 +67,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DepartureEstimateEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.ai.ModelManager
 import com.example.domain.ai.TravelAdvisor
 import com.example.domain.time.Dates
 import com.example.domain.travel.TravelMode
 import com.example.domain.travel.TravelTargets
 import com.example.ui.components.Avatar
 import com.example.ui.components.ClockPhoto
+import com.example.ui.components.Mood
 import com.example.ui.components.GlassLevel
 import com.example.ui.components.IconAction
 import com.example.ui.components.SegmentedControl
@@ -147,6 +152,7 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
 
             when (segment) {
                 TodaySegment.TIMELINE -> {
+                    AiOffer(planner)
                     TravelBriefCard(planner)
                     Timeline(planner, focus, todays, backlog, departures, now)
                 }
@@ -162,7 +168,8 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
 private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, departures: Map<String, DepartureEstimateEntity>, now: Long) {
     val minute = Dates.nowMinutesOfDay()
     val next = todays.firstOrNull { !it.isCompleted && it.startTimeMinutes + it.durationMinutes > minute }
-    val dep = next?.let { departures[TravelTargets.taskKey(it.id)] }
+    // Once it has started you are there: no "Leave now" from a stale estimate.
+    val dep = next?.let { departures[TravelTargets.taskKey(it.id)] }?.takeIf { it.arrivalMillis > now }
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Card))
             .background(TimelyColors.Solid)
@@ -170,7 +177,10 @@ private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, dep
                 if (next == null) planner.newTask(Dates.today()) else planner.editTask(next)
             }
     ) {
-        ClockPhoto(Modifier.matchParentSize(), wide = true)
+        val mood = Mood.forNext(next, dep != null, minute, todays.isNotEmpty())
+        Crossfade(mood, Modifier.matchParentSize(), animationSpec = tween(600), label = "Hero photo") {
+            ClockPhoto(Modifier.fillMaxSize(), wide = true, mood = it)
+        }
         Column(Modifier.fillMaxWidth().heightIn(min = 168.dp).padding(Space.xl),
             verticalArrangement = Arrangement.SpaceBetween) {
             Text(
@@ -429,6 +439,37 @@ private fun Timeline(
     }
 }
 
+/**
+ * Until the smart model is installed (or the offer is dismissed), say it exists. The 1.1
+ * release only offered it as a file import buried in Settings, so most people never saw it.
+ */
+@Composable
+private fun AiOffer(planner: PlannerViewModel) {
+    val state by planner.aiState.collectAsState()
+    val enabled by planner.aiEnabled.collectAsState()
+    var dismissed by remember { mutableStateOf(planner.ai.offerDismissed) }
+    // Someone who switched AI off has said no; an import in progress is already the answer.
+    if (dismissed || !enabled || state is ModelManager.State.Ready || state is ModelManager.State.Importing) return
+    Spacer(Modifier.height(Space.s))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Card)).background(TimelyColors.Solid)
+            .clickable(role = Role.Button) { planner.openProfile(true); planner.openProfilePage(ProfilePage.SETTINGS) }
+            .padding(start = Space.l, top = Space.m, bottom = Space.m, end = Space.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(22.dp), tint = TimelyColors.TextPrimary)
+        Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
+            val downloading = state as? ModelManager.State.Downloading
+            Text(if (downloading != null) "Getting on-device AI… ${(downloading.fraction * 100).toInt()}%" else "Turn on smart AI",
+                style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
+            Text("Reads messy sentences and plans your day, all on this phone. Free, 1.6 GB on Wi-Fi.",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted)
+        }
+        if (state !is ModelManager.State.Downloading) TextAction("Get", planner.ai::download)
+        IconAction(Icons.Rounded.Close, "Hide", { planner.ai.offerDismissed = true; dismissed = true }, tint = TimelyColors.TextMuted)
+    }
+}
+
 @Composable
 private fun Shortcut(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
     Row(
@@ -520,7 +561,7 @@ private fun TimelineBlock(
                     }
                 }
             }
-            if (dep != null && !task.isCompleted) {
+            if (dep != null && !task.isCompleted && dep.arrivalMillis > now) {
                 Box(Modifier.padding(start = 12.dp, top = Space.xs)) {
                     LeaveChip(dep, now) { planner.requestNavigate(dep.toNavigate()) }
                 }

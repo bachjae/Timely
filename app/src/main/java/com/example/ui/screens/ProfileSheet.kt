@@ -23,15 +23,20 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -75,6 +80,7 @@ fun ProfileSheet(planner: PlannerViewModel) {
         ProfilePage.EXPORT -> "Export"
         ProfilePage.SYNC -> "Calendars"
         ProfilePage.SETTINGS -> "Settings"
+        ProfilePage.PLACES -> "Places"
     }
     TimelySheet(title, { planner.openProfile(false) },
         onBack = if (page == null) null else ({ planner.openProfilePage(null) })) {
@@ -85,6 +91,7 @@ fun ProfileSheet(planner: PlannerViewModel) {
             ProfilePage.EXPORT -> ExportPage(planner)
             ProfilePage.SYNC -> SyncPage(planner)
             ProfilePage.SETTINGS -> SettingsPage(planner)
+            ProfilePage.PLACES -> PlacesPage(planner)
         }
     }
 }
@@ -99,6 +106,7 @@ private fun ProfileHome(planner: PlannerViewModel) {
     }
     ListRow("Habits", icon = Icons.Rounded.Loop, onClick = { planner.openProfilePage(ProfilePage.HABITS) }, trailing = chevron)
     ListRow("Insights", icon = Icons.Rounded.BarChart, onClick = { planner.openProfilePage(ProfilePage.INSIGHTS) }, trailing = chevron)
+    ListRow("Places", icon = Icons.Rounded.Home, onClick = { planner.openProfilePage(ProfilePage.PLACES) }, trailing = chevron)
     ListRow("Calendars", icon = Icons.Rounded.CalendarMonth, onClick = { planner.openProfilePage(ProfilePage.SYNC) }, trailing = chevron)
     ListRow("Export CSV", icon = Icons.Rounded.FileDownload, onClick = { planner.openProfilePage(ProfilePage.EXPORT) }, trailing = chevron)
     ListRow("Settings", icon = Icons.Rounded.Settings, onClick = { planner.openProfilePage(ProfilePage.SETTINGS) }, trailing = chevron)
@@ -339,15 +347,65 @@ private fun SettingsPage(planner: PlannerViewModel) {
 
     OnDeviceAiSection(planner)
 
-    if (places.isNotEmpty()) {
-        Text("Saved places", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
-        places.forEach { p ->
-            ListRow(p.name, supporting = p.address, trailing = { IconAction(Icons.Rounded.Delete, "Delete place", { planner.deletePlace(p) }, tint = TimelyColors.TextMuted) })
-        }
-    }
+    ListRow("Places", supporting = "Home, work and saved places", icon = Icons.Rounded.Home,
+        onClick = { planner.openProfilePage(ProfilePage.PLACES) },
+        trailing = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = TimelyColors.TextMuted) })
 }
 
-/** Local AI works out of the box. Imported bundles remain optional. */
+/**
+ * Home and Work get fixed slots because leave times, "Head home after" and Focus rules start
+ * from them. Anything else is a free-named bookmark.
+ */
+@Composable
+private fun PlacesPage(planner: PlannerViewModel) {
+    val places by planner.places.collectAsState()
+    Text(
+        "Timely measures trips from where you are. When your location is off it starts from Home instead.",
+        style = TimelyType.Caption, color = TimelyColors.TextMuted
+    )
+    listOf("Home" to Icons.Rounded.Home, "Work" to Icons.Rounded.Work).forEach { (slot, icon) ->
+        val current = places.firstOrNull { it.name.equals(slot, true) }
+        var changing by remember(current?.id) { mutableStateOf(false) }
+        Spacer(Modifier.height(Space.m))
+        if (current != null && !changing) {
+            ListRow(slot, supporting = current.address, icon = icon, onClick = { changing = true }, trailing = {
+                IconAction(Icons.Rounded.Delete, "Remove $slot", { planner.deletePlace(current) }, tint = TimelyColors.TextMuted)
+            })
+        } else {
+            PlaceSearchField("$slot address", "", emptyList(), onPick = { p ->
+                planner.savePlace(slot, p.address, p.point.latitude, p.point.longitude, id = current?.id ?: 0L)
+                changing = false
+            }, onClear = {})
+            if (changing) TextAction("Cancel", { changing = false })
+        }
+    }
+    val others = places.filterNot { it.name.equals("Home", true) || it.name.equals("Work", true) }
+    Text("Saved places", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
+    others.forEach { p ->
+        ListRow(p.name, supporting = p.address, icon = Icons.Rounded.Place, trailing = {
+            IconAction(Icons.Rounded.Delete, "Delete ${p.name}", { planner.deletePlace(p) }, tint = TimelyColors.TextMuted)
+        })
+    }
+    var name by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf<PickedPlace?>(null) }
+    var saves by remember { mutableIntStateOf(0) }
+    val reserved = name.trim().let { it.equals("Home", true) || it.equals("Work", true) }
+    TimelyField(name, { name = it }, "Name", placeholder = "e.g. Gym, Mum's, School")
+    if (reserved) Text("Set ${name.trim()} in its slot above.", style = TimelyType.Caption, color = TimelyColors.Accent)
+    // Keyed so the search box empties after each save.
+    androidx.compose.runtime.key(saves) {
+        PlaceSearchField("Address", "", emptyList(), onPick = { picked = it; if (name.isBlank()) name = it.name }, onClear = { picked = null })
+    }
+    PrimaryButton("Save place", {
+        picked?.let { planner.savePlace(name.trim().ifBlank { it.name }, it.address, it.point.latitude, it.point.longitude) }
+        name = ""; picked = null; saves++
+    }, Modifier.fillMaxWidth(), enabled = picked != null && !reserved)
+}
+
+/**
+ * MiniLM is always there. The generative model (Smart add for messy sentences, Plan my day, the
+ * travel brief) is one tap away: a public download, no account.
+ */
 @Composable
 private fun OnDeviceAiSection(planner: PlannerViewModel) {
     val state by planner.aiState.collectAsState()
@@ -355,21 +413,44 @@ private fun OnDeviceAiSection(planner: PlannerViewModel) {
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            planner.toast(if (planner.ai.import(uri)) "Model imported" else "That file isn't a Gemma .task model")
+            planner.toast(if (planner.ai.import(uri)) "Model imported" else "That file isn't a MediaPipe .task model")
         }
     }
 
-    ToggleRow("On-device AI", enabled, planner.ai::setEnabled,
-        supporting = "MiniLM is built in. It recognizes appointments and helps schedule tasks offline.")
+    Text("On-device AI", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
+    ToggleRow("Use AI", enabled, planner.ai::setEnabled,
+        supporting = "Runs on this phone. Nothing you type is sent anywhere.")
     when (val st = state) {
         is ModelManager.State.Ready -> {
-            Text("Custom Gemma model · ${st.sizeBytes / 1_000_000} MB", style = TimelyType.Label, color = TimelyColors.TextSecondary)
-            TextAction("Remove and use MiniLM", planner.ai::delete)
+            Text("Smart model ready · ${st.sizeBytes / 1_000_000} MB. Smart add, Plan my day and the travel brief use it.",
+                style = TimelyType.Caption, color = TimelyColors.TextSecondary)
+            TextAction("Remove smart model", planner.ai::delete)
         }
-        is ModelManager.State.Importing -> Text("Importing…", style = TimelyType.Label, color = TimelyColors.TextSecondary)
+        is ModelManager.State.Downloading -> {
+            Text(
+                if (st.bytes > 0) "Downloading ${(st.fraction * 100).toInt()}% of ${st.total / 1_000_000} MB · Wi-Fi only" else "Waiting for Wi-Fi…",
+                style = TimelyType.Label, color = TimelyColors.TextSecondary
+            )
+            Spacer(Modifier.height(Space.s))
+            LinearProgressIndicator(
+                progress = { st.fraction },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                color = TimelyColors.Accent, trackColor = TimelyColors.Raised, drawStopIndicator = {}
+            )
+            TextAction("Cancel download", planner.ai::cancelDownload)
+        }
+        is ModelManager.State.Importing -> Text("Importing ${st.bytes / 1_000_000} MB…", style = TimelyType.Label, color = TimelyColors.TextSecondary)
         else -> {
-            if (st is ModelManager.State.Failed) Text(st.message, color = TimelyColors.Accent)
-            TextAction("Import optional Gemma .task", { picker.launch(arrayOf("*/*")) })
+            Text(
+                "Built in: understands times, places and appointments. Add the smart model (Qwen 2.5, about 1.6 GB, free, no account) to read messy sentences and plan your day.",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted
+            )
+            if (st is ModelManager.State.Failed) Text(st.message, style = TimelyType.Caption, color = TimelyColors.Accent)
+            Spacer(Modifier.height(Space.s))
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton("Download smart model", planner.ai::download, Modifier.weight(1f))
+                SecondaryButton("Import", { picker.launch(arrayOf("*/*")) })
+            }
         }
     }
 }

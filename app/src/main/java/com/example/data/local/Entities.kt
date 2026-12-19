@@ -10,7 +10,7 @@ data class TaskBlockEntity(
     val id: Long = 0,
     val title: String,
     val description: String = "",
-    val category: String = "Work", // "Essential", "Deep Work", "Work", "Health", "Exercise", "Home", "Relationship"
+    val category: String = "Essential", // "Essential", "Deep Work", "Work", "Health", "Exercise", "Home", "Relationship"
     val dateString: String, // "YYYY-MM-DD" e.g., "2026-08-20"
     val startTimeMinutes: Int, // 0 - 1440 (e.g. 540 = 9:00 AM)
     val durationMinutes: Int, // e.g. 60
