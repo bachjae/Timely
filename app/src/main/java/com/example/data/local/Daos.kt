@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TaskBlockDao {
-    @Query("SELECT * FROM task_blocks WHERE dateString = :dateString ORDER BY startTimeMinutes ASC")
+    @Query("SELECT * FROM task_blocks WHERE dateString = :dateString AND isBacklog = 0 ORDER BY startTimeMinutes ASC")
     fun getTasksForDate(dateString: String): Flow<List<TaskBlockEntity>>
 
     @Query("SELECT * FROM task_blocks WHERE isBacklog = 1 ORDER BY id DESC")
