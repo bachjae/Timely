@@ -14,7 +14,12 @@ import com.example.data.local.ReminderEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.OpenStreetMapGeocodingService
+import com.example.data.remote.LatLng
 import com.example.data.remote.ValhallaClient
+import com.example.domain.RETURN_TITLE
+import com.example.domain.isReturnLegOf
+import com.example.domain.travel.TravelMode
+import kotlin.math.roundToInt
 import com.example.data.repository.PlannerRepository
 import com.example.domain.ai.AiAssistant
 import com.example.domain.ai.ModelManager
@@ -212,9 +217,10 @@ class PlannerViewModel(
         }
     }
 
-    fun saveTask(task: TaskBlockEntity) {
+    fun saveTask(task: TaskBlockEntity, returnHome: Boolean? = null) {
         viewModelScope.launch {
-            if (task.id == 0L) repository.insertTask(task) else repository.updateTask(task)
+            val id = if (task.id == 0L) repository.insertTask(task) else task.id.also { repository.updateTask(task) }
+            if (returnHome != null) syncReturnLeg(task.copy(id = id), returnHome)
             if (!task.isBacklog) repository.recalculateTravelBuffersForDate(task.dateString)
             _chrome.update { it.copy(editingTask = null) }
             toast(if (task.id == 0L) "Block added" else "Block updated")
@@ -223,8 +229,50 @@ class PlannerViewModel(
         }
     }
 
+    /**
+     * The trip home after [event]: a short "Back home" block timed for arrival, so the leave
+     * alert lands as the event ends. Re-timed whenever the event moves; removed when turned off.
+     */
+    private suspend fun syncReturnLeg(event: TaskBlockEntity, wanted: Boolean) {
+        val existing = tasks.value.filter { it.isReturnLegOf(event.id) }
+        val home = places.value.firstOrNull { it.name.equals("Home", true) }
+        if (!wanted || home == null || event.latitude == null || event.longitude == null || event.isBacklog) {
+            existing.forEach { repository.deleteTask(it); repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(it.id)) }
+            return
+        }
+        val mode = TravelMode.from(event.travelMode)
+        val server = settings.value?.routingServerUrl ?: AppSettingsEntity.DEFAULT_ROUTING_URL
+        val measured = runCatching {
+            ValhallaClient.route(server, LatLng(event.latitude, event.longitude), LatLng(home.latitude, home.longitude), mode)
+        }.getOrNull()
+        val travel = measured?.let { (it.seconds / 60).roundToInt().coerceAtLeast(1) } ?: existing.firstOrNull()?.travelTimeMinutes ?: 20
+        val leaveAt = event.startTimeMinutes + event.durationMinutes
+        val date = Dates.parseOrNull(event.dateString)!!.atStartOfDay().plusMinutes((leaveAt + travel).toLong())
+        val leg = (existing.firstOrNull() ?: TaskBlockEntity(title = RETURN_TITLE, dateString = event.dateString, startTimeMinutes = 0, durationMinutes = 15)).copy(
+            title = RETURN_TITLE,
+            category = "Home",
+            dateString = Dates.format(date.toLocalDate()),
+            startTimeMinutes = date.hour * 60 + date.minute,
+            durationMinutes = 15,
+            isPinned = true,
+            parentTaskId = event.id,
+            location = home.name,
+            formattedAddress = home.address,
+            latitude = home.latitude,
+            longitude = home.longitude,
+            originLocation = event.location,
+            travelMode = mode.name,
+            travelTimeMinutes = travel,
+            leaveAlertMinutes = 0,
+            isCompleted = false
+        )
+        if (leg.id == 0L) repository.insertTask(leg) else repository.updateTask(leg)
+        existing.drop(1).forEach { repository.deleteTask(it) }
+    }
+
     fun deleteTask(task: TaskBlockEntity) {
         viewModelScope.launch {
+            tasks.value.filter { it.isReturnLegOf(task.id) }.forEach { repository.deleteTask(it) }
             repository.deleteTask(task)
             repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(task.id))
             _chrome.update { it.copy(editingTask = null) }

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.travel.TravelTargets
 import com.example.domain.time.Dates
 import com.example.ui.components.GlassLevel
 import com.example.ui.components.IconAction
@@ -267,8 +268,28 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
         }
         return
     }
+    val departures by planner.departuresByKey.collectAsState()
+    val now by planner.now.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         for (t in tasks) {
+            val dep = departures[TravelTargets.taskKey(t.id)]?.takeIf { !t.isCompleted && it.arrivalMillis > now }
+            if (dep != null) {
+                Row(Modifier.fillMaxWidth().padding(start = Space.l), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Leave by ${Dates.formatTime(Dates.toLocalDateTime(dep.departureMillis).toLocalTime())}",
+                        Modifier.weight(1f), style = TimelyType.Caption, color = TimelyColors.TextSecondary
+                    )
+                    LeaveChip(dep, now) { planner.requestNavigate(dep.toNavigate()) }
+                }
+            } else if (!t.isCompleted && t.latitude != null && t.isLeaveRelevant()) {
+                Text(
+                    "Add Home or turn on location to see when to leave",
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Field))
+                        .clickable { planner.openProfile(true); planner.openProfilePage(com.example.ui.viewmodel.ProfilePage.PLACES) }
+                        .padding(start = Space.l, top = Space.xs, bottom = Space.xs),
+                    style = TimelyType.Caption, color = TimelyColors.TextMuted
+                )
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -292,4 +313,11 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
         }
         for (r in reminders) ReminderRow(planner, r, overdue = false)
     }
+}
+
+/** Upcoming within the departure engine's week-long horizon. */
+private fun TaskBlockEntity.isLeaveRelevant(): Boolean {
+    val start = Dates.parseOrNull(dateString)?.atStartOfDay()?.plusMinutes(startTimeMinutes.toLong()) ?: return false
+    val now = java.time.LocalDateTime.now()
+    return start.isAfter(now) && start.isBefore(now.plusDays(7))
 }
