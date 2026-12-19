@@ -231,4 +231,10 @@ class IcsCalendarImporterTest {
         assertEquals(0, block.startTimeMinutes)
         assertEquals(1440, block.durationMinutes)
     }
+
+    @Test fun importedEventsAreCategorised() {
+        val events = IcsCalendarImporter.parseIcs(entry("DTSTART:20260701T090000Z\nDTEND:20260701T100000Z\nSUMMARY:Gym with Sam"))
+        val block = IcsCalendarImporter.toTaskBlocks(events, Long.MIN_VALUE, Long.MAX_VALUE).single()
+        assertEquals("Exercise", block.category)
+    }
 }

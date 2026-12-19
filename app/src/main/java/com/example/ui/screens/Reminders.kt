@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.semantics.contentDescription
+
+import androidx.compose.ui.semantics.semantics
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -189,6 +193,7 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                     visualTransformation = { androidx.compose.ui.text.input.TransformedText(highlighted, androidx.compose.ui.text.input.OffsetMapping.Identity) },
                     modifier = Modifier.fillMaxWidth().focusRequester(requester).onFocus { focused = it }
+                        .semantics { contentDescription = "Quick add" }
                 )
             }
             Spacer(Modifier.width(Space.s))

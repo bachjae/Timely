@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -149,5 +150,34 @@ class PlacesReservedNameFlow : UiFlow() {
         settle(500)
         compose.onNode(hasText("Set home in its slot above.")).assertExists()
         compose.onNodeWithText("Save place").assertIsNotEnabled()
+    }
+}
+
+class EditorAutoCategoryFlow : UiFlow() {
+    override val populate = false
+    /** The editor's Title box, not the quick-add bar behind the sheet. */
+    private fun titleField() = compose.onNode(hasSetTextAction() and hasContentDescription("Title"))
+    @Test fun categoryFollowsTheTitleUntilPickedByHand() {
+        launch(Tab.TODAY)
+        planner.newTask(Dates.today(), 600)
+        settle()
+        titleField().performTextInput("gym")
+        settle(500)
+        compose.onNodeWithText("Save").performClick()
+        waitFor("saved") { tasks().any { it.title == "gym" } }
+        assertEquals("Exercise", tasks().single { it.title == "gym" }.category)
+
+        waitFor("first editor closed") { planner.chrome.value.editingTask == null }
+        settle(1500)
+        planner.newTask(Dates.today(), 700)
+        waitFor("second editor open") { runCatching { titleField().assertExists() }.isSuccess }
+        titleField().performTextInput("standup")
+        settle(300)
+        compose.onNodeWithText("Health").performScrollTo().performClick()
+        titleField().performTextInput(" notes")
+        settle(500)
+        compose.onNodeWithText("Save").performClick()
+        waitFor("saved") { tasks().any { it.title.startsWith("standup") } }
+        assertEquals("a category picked by hand sticks", "Health", tasks().single { it.title.startsWith("standup") }.category)
     }
 }

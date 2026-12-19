@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.semantics.contentDescription
+
+import androidx.compose.ui.semantics.semantics
+
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -107,7 +111,9 @@ fun TimelyField(
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, keyboardType = keyboardType,
                         imeAction = if (onSearch != null) ImeAction.Search else ImeAction.Default),
                     keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
+                    // The label above is drawn separately; screen readers need it on the field.
                     modifier = Modifier.fillMaxWidth().focusRequester(requester)
+                        .semantics { label.ifEmpty { placeholder }.takeIf { it.isNotEmpty() }?.let { contentDescription = it } }
                 )
             }
         }
