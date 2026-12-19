@@ -42,7 +42,7 @@ object QuickAddParser {
         """\b(?:from\s+|at\s+)?$CLOCK(?:\s*([ap]m))?\s*(?:[-–]|to)\s*$CLOCK\s*([ap]m)\b"""
     )
     private val duration = Regex(
-        """\b(?:for\s+)?(?:(half\s+an\s+hour|an\s+hour\s+and\s+a\s+half)|""" +
+        """(?<!every\s)\b(?:for\s+)?(?:(half\s+an\s+hour|an\s+hour\s+and\s+a\s+half)|""" +
             """(\d{1,3})h([0-5]\d)|(an?(?=\s)|\d{1,3}(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?))\b"""
     )
     private val eventWords = Regex(
@@ -236,11 +236,11 @@ object QuickAddParser {
             b.date = if (m.groupValues[1].isNotEmpty() && sameWeek) upcoming.plusWeeks(1) else upcoming
         },
         // "jan 5", "january 5th", "5 jan", "5th of january"
-        Regex("${B}${LEAD}($MONTH_ALT)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?![\\p{L}\\d:.])") to { m, b ->
-            b.date = futureDate(b.now.toLocalDate(), MONTHS.getValue(m.groupValues[1]), m.groupValues[2].toInt())
+        Regex("${B}${LEAD}($MONTH_ALT)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d\\d))?(?![\\p{L}\\d:.])") to { m, b ->
+            b.date = datedOrFuture(b.now.toLocalDate(), MONTHS.getValue(m.groupValues[1]), m.groupValues[2].toInt(), m.groupValues[3])
         },
-        Regex("${B}${LEAD}(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?($MONTH_ALT)$E") to { m, b ->
-            b.date = futureDate(b.now.toLocalDate(), MONTHS.getValue(m.groupValues[2]), m.groupValues[1].toInt())
+        Regex("${B}${LEAD}(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?($MONTH_ALT)(?:,?\\s+(20\\d\\d))?$E") to { m, b ->
+            b.date = datedOrFuture(b.now.toLocalDate(), MONTHS.getValue(m.groupValues[2]), m.groupValues[1].toInt(), m.groupValues[3])
         },
         // "on the 5th"
         Regex("${B}on\\s+the\\s+(\\d{1,2})(?:st|nd|rd|th)$E") to { m, b ->
@@ -249,18 +249,18 @@ object QuickAddParser {
             b.date = futureDate(today, today.monthValue, d, rollByMonth = true)
         },
         // "12/25" (month/day)
-        Regex("${B}${LEAD}(\\d{1,2})/(\\d{1,2})$E") to { m, b ->
-            b.date = futureDate(b.now.toLocalDate(), m.groupValues[1].toInt(), m.groupValues[2].toInt())
+        Regex("${B}${LEAD}(\\d{1,2})/(\\d{1,2})(?:/(20\\d\\d|\\d\\d))?$E") to { m, b ->
+            b.date = datedOrFuture(b.now.toLocalDate(), m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3])
         },
 
         // Times. "5pm", "5:30 pm", "17:30", "at 9", "noon", "midnight".
-        Regex("${B}(?:at\\s+|by\\s+|@\\s*)?(\\d{1,2})(?::(\\d{2}))?\\s*([ap](?:m|\\.m\\.))(?![\\p{L}])") to { m, b ->
+        Regex("${B}(?:at\\s+|by\\s+|@\\s*)?(\\d{1,2})(?:[:.](\\d{2}))?\\s*([ap](?:m|\\.m\\.))(?![\\p{L}])") to { m, b ->
             var h = m.groupValues[1].toInt()
             val min = m.groupValues[2].ifEmpty { "0" }.toInt()
             val pm = m.groupValues[3].startsWith("p")
             if (h == 12) h = 0
             if (pm) h += 12
-            if (h in 0..23 && min in 0..59) b.time = LocalTime.of(h, min)
+            if (m.groupValues[1].toInt() != 0 && h in 0..23 && min in 0..59) b.time = LocalTime.of(h, min)
         },
         Regex("${B}(?:at\\s+|by\\s+|@\\s*)?([01]?\\d|2[0-3]):([0-5]\\d)$E") to { m, b ->
             val hour = m.groupValues[1]
@@ -315,9 +315,16 @@ object QuickAddParser {
                 .filter { day <= it.lengthOfMonth() }.map { it.withDayOfMonth(day) }
                 .firstOrNull { !it.isBefore(today) }
         }
-        val candidate = runCatching { LocalDate.of(today.year, month, day) }.getOrNull() ?: return null
-        if (!candidate.isBefore(today)) return candidate
-        return runCatching { LocalDate.of(today.year + 1, month, day) }.getOrNull()
+        // Up to 8 years ahead so "feb 29" finds the next leap year.
+        return (0..8).asSequence().mapNotNull { runCatching { LocalDate.of(today.year + it, month, day) }.getOrNull() }
+            .firstOrNull { !it.isBefore(today) }
+    }
+
+    /** An explicit year ("jan 5, 2027", "1/5/27") is used as written; otherwise the next occurrence. */
+    private fun datedOrFuture(today: LocalDate, month: Int, day: Int, year: String): LocalDate? {
+        if (year.isEmpty()) return futureDate(today, month, day)
+        val y = year.toInt().let { if (it < 100) 2000 + it else it }
+        return runCatching { LocalDate.of(y, month, day) }.getOrNull()
     }
 
     /** Extracts scheduling details while keeping highlight offsets in the original input. */
