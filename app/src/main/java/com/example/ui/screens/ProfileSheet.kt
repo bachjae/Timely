@@ -23,6 +23,9 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
@@ -75,6 +78,7 @@ fun ProfileSheet(planner: PlannerViewModel) {
         ProfilePage.EXPORT -> "Export"
         ProfilePage.SYNC -> "Calendars"
         ProfilePage.SETTINGS -> "Settings"
+        ProfilePage.PLACES -> "Places"
     }
     TimelySheet(title, { planner.openProfile(false) },
         onBack = if (page == null) null else ({ planner.openProfilePage(null) })) {
@@ -85,6 +89,7 @@ fun ProfileSheet(planner: PlannerViewModel) {
             ProfilePage.EXPORT -> ExportPage(planner)
             ProfilePage.SYNC -> SyncPage(planner)
             ProfilePage.SETTINGS -> SettingsPage(planner)
+            ProfilePage.PLACES -> PlacesPage(planner)
         }
     }
 }
@@ -99,6 +104,7 @@ private fun ProfileHome(planner: PlannerViewModel) {
     }
     ListRow("Habits", icon = Icons.Rounded.Loop, onClick = { planner.openProfilePage(ProfilePage.HABITS) }, trailing = chevron)
     ListRow("Insights", icon = Icons.Rounded.BarChart, onClick = { planner.openProfilePage(ProfilePage.INSIGHTS) }, trailing = chevron)
+    ListRow("Places", icon = Icons.Rounded.Home, onClick = { planner.openProfilePage(ProfilePage.PLACES) }, trailing = chevron)
     ListRow("Calendars", icon = Icons.Rounded.CalendarMonth, onClick = { planner.openProfilePage(ProfilePage.SYNC) }, trailing = chevron)
     ListRow("Export CSV", icon = Icons.Rounded.FileDownload, onClick = { planner.openProfilePage(ProfilePage.EXPORT) }, trailing = chevron)
     ListRow("Settings", icon = Icons.Rounded.Settings, onClick = { planner.openProfilePage(ProfilePage.SETTINGS) }, trailing = chevron)
@@ -339,12 +345,53 @@ private fun SettingsPage(planner: PlannerViewModel) {
 
     OnDeviceAiSection(planner)
 
-    if (places.isNotEmpty()) {
-        Text("Saved places", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
-        places.forEach { p ->
-            ListRow(p.name, supporting = p.address, trailing = { IconAction(Icons.Rounded.Delete, "Delete place", { planner.deletePlace(p) }, tint = TimelyColors.TextMuted) })
+    ListRow("Places", supporting = "Home, work and saved places", icon = Icons.Rounded.Home,
+        onClick = { planner.openProfilePage(ProfilePage.PLACES) },
+        trailing = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = TimelyColors.TextMuted) })
+}
+
+/**
+ * Home and Work get fixed slots because leave times, "Head home after" and Focus rules start
+ * from them. Anything else is a free-named bookmark.
+ */
+@Composable
+private fun PlacesPage(planner: PlannerViewModel) {
+    val places by planner.places.collectAsState()
+    Text(
+        "Timely measures trips from where you are. When your location is off it starts from Home instead.",
+        style = TimelyType.Caption, color = TimelyColors.TextMuted
+    )
+    listOf("Home" to Icons.Rounded.Home, "Work" to Icons.Rounded.Work).forEach { (slot, icon) ->
+        val current = places.firstOrNull { it.name.equals(slot, true) }
+        var changing by remember(current?.id) { mutableStateOf(false) }
+        Spacer(Modifier.height(Space.m))
+        if (current != null && !changing) {
+            ListRow(slot, supporting = current.address, icon = icon, onClick = { changing = true }, trailing = {
+                IconAction(Icons.Rounded.Delete, "Remove $slot", { planner.deletePlace(current) }, tint = TimelyColors.TextMuted)
+            })
+        } else {
+            PlaceSearchField("$slot address", "", emptyList(), onPick = { p ->
+                planner.savePlace(slot, p.address, p.point.latitude, p.point.longitude, id = current?.id ?: 0L)
+                changing = false
+            }, onClear = {})
+            if (changing) TextAction("Cancel", { changing = false })
         }
     }
+    val others = places.filterNot { it.name.equals("Home", true) || it.name.equals("Work", true) }
+    Text("Saved places", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
+    others.forEach { p ->
+        ListRow(p.name, supporting = p.address, icon = Icons.Rounded.Place, trailing = {
+            IconAction(Icons.Rounded.Delete, "Delete ${p.name}", { planner.deletePlace(p) }, tint = TimelyColors.TextMuted)
+        })
+    }
+    var name by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf<PickedPlace?>(null) }
+    TimelyField(name, { name = it }, "Name", placeholder = "e.g. Gym, Mum's, School")
+    PlaceSearchField("Address", "", emptyList(), onPick = { picked = it; if (name.isBlank()) name = it.name }, onClear = { picked = null })
+    PrimaryButton("Save place", {
+        picked?.let { planner.savePlace(name.trim().ifBlank { it.name }, it.address, it.point.latitude, it.point.longitude) }
+        name = ""; picked = null
+    }, Modifier.fillMaxWidth(), enabled = picked != null)
 }
 
 /** Local AI works out of the box. Imported bundles remain optional. */

@@ -100,7 +100,9 @@ class DepartureEngine(
         previous: Map<String, DepartureEstimateEntity>,
         fix: Fix?,
         now: LocalDateTime,
-        nowMillis: Long
+        nowMillis: Long,
+        /** Saved Home, used as the start when there is no recent fix and nothing measured yet. */
+        home: LatLng? = null
     ): List<DepartureEstimateEntity> {
         val usableFix = fix?.takeIf { nowMillis - it.timeMillis <= MAX_FIX_AGE_MS }
         return targets.mapNotNull { target ->
@@ -114,9 +116,13 @@ class DepartureEngine(
             val measured = if (usableFix != null && (withinLiveWindow || prior == null)) {
                 route(usableFix.point, target.destination, target.mode)
             } else null
+            val fromHome = if (measured == null && prior == null && home != null && home != target.destination) {
+                route(home, target.destination, target.mode)
+            } else null
 
             when {
                 measured != null -> estimate(target, measured.seconds, isLive = true, nowMillis)
+                fromHome != null -> estimate(target, fromHome.seconds, isLive = false, nowMillis)
                 prior != null -> prior.copy(
                     title = target.title,
                     bufferMinutes = target.bufferMinutes,

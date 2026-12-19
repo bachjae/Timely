@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DatePicker
@@ -32,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,12 +41,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.remote.LatLng
 import com.example.data.remote.OpenStreetMapGeocodingService
+import com.example.domain.location.Locations
 import com.example.domain.time.Dates
 import com.example.ui.components.TextAction
 import com.example.ui.components.TimelyDialog
@@ -57,6 +62,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Labelled text field, 52dp, Field radius, hairline border. */
 @Composable
@@ -170,7 +176,11 @@ fun TimePickerSheet(initial: LocalTime, onDismiss: () -> Unit, onPick: (LocalTim
 
 data class PickedPlace(val name: String, val address: String, val point: LatLng)
 
-/** Place search backed by Nominatim, with saved places offered first. */
+/**
+ * Place search: saved places first, then Photon suggestions biased to where the phone is, then a
+ * full Nominatim search when suggestions come back empty (typed street addresses often do).
+ * "Use current location" fills in the address of where you are standing.
+ */
 @Composable
 fun PlaceSearchField(
     label: String,
@@ -180,44 +190,75 @@ fun PlaceSearchField(
     onPick: (PickedPlace) -> Unit,
     onClear: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(initial) }
     var results by remember { mutableStateOf<List<PickedPlace>>(emptyList()) }
     var editing by remember { mutableStateOf(false) }
     var searchHint by remember { mutableStateOf("") }
+    var near by remember { mutableStateOf<LatLng?>(null) }
+    var locating by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { near = Locations.current(context, timeoutMs = 3_000)?.point }
     LaunchedEffect(query, editing) {
         searchHint = ""
         results = emptyList()
-        if (!editing || query.trim().length < 2 || saved.any { it.name.equals(query.trim(), true) }) { results = emptyList(); return@LaunchedEffect }
+        val text = query.trim()
+        if (!editing || text.length < 2 || saved.any { it.name.equals(text, true) }) return@LaunchedEffect
         delay(400)
-        val found = OpenStreetMapGeocodingService.search(query)
-        if (found.matches.isEmpty()) searchHint = if (found.unavailable) "Search unavailable. Check your connection." else "Try adding a town or postcode."
-        results = found.matches.map {
-            PickedPlace(it.formattedAddress.substringBefore(',').ifBlank { query }, it.formattedAddress, LatLng(it.latitude, it.longitude))
-        }
+        var found = OpenStreetMapGeocodingService.search(text, near)
+        // Photon can miss full street addresses; ask Nominatim before giving up.
+        if (found.matches.isEmpty() && text.length >= 5) { searchHint = "Searching addresses…"; found = OpenStreetMapGeocodingService.search(text, near, submit = true) }
+        searchHint = if (found.matches.isNotEmpty()) "" else if (found.unavailable) "Search unavailable. Check your connection." else "No match. Try adding a town or postcode."
+        results = found.matches.map { PickedPlace(placeName(it.formattedAddress, text), it.formattedAddress, LatLng(it.latitude, it.longitude)) }
     }
     TimelyField(
         query, { query = it; editing = true; onClear() }, label,
         placeholder = "Search address or place", requestFocus = requestFocus,
         leading = { Icon(Icons.Rounded.Search, null, tint = TimelyColors.TextMuted, modifier = Modifier.size(20.dp)) }
     )
-    val local = saved.filter { it.name.contains(query.trim(), true) || it.address.contains(query.trim(), true) }
-    val options = if (editing) local + results else if (initial.isBlank()) saved else emptyList()
-    if (options.isEmpty() && searchHint.isNotBlank()) Text(searchHint, style = TimelyType.Caption, color = TimelyColors.TextMuted)
-    options.take(8).forEach { p ->
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Field)).clickable {
-                query = p.name; editing = false; results = emptyList(); onPick(p)
-            }.padding(vertical = Space.s),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Rounded.Place, null, tint = TimelyColors.TextSecondary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(Space.m))
-            Column(Modifier.weight(1f)) {
-                Text(p.name, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(p.address, style = TimelyType.Caption, color = TimelyColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    @Composable
+    fun Option(icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) = Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(Radii.Field)).clickable(onClick = onClick).padding(vertical = Space.s),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = TimelyColors.TextSecondary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(Space.m))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, style = TimelyType.Caption, color = TimelyColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    fun pick(p: PickedPlace) { query = p.name; editing = false; results = emptyList(); searchHint = ""; onPick(p) }
+    if (editing || initial.isBlank()) {
+        Option(Icons.Rounded.MyLocation, if (locating) "Finding you…" else "Use current location", if (Locations.hasAny(context)) "" else "Allow location to use this") {
+            if (locating) return@Option
+            locating = true
+            scope.launch {
+                val fix = Locations.current(context)
+                if (fix == null) {
+                    searchHint = if (!Locations.hasAny(context)) "Location permission is off for Timely." else if (!Locations.isEnabled(context)) "Turn on Location in quick settings, then try again." else "Couldn't get a fix. Step outside or try again."
+                } else {
+                    val address = OpenStreetMapGeocodingService.reverse(fix.point)?.formattedAddress.orEmpty()
+                    pick(PickedPlace(if (address.isBlank()) "Current location" else placeName(address, ""), address.ifBlank { "%.5f, %.5f".format(fix.point.latitude, fix.point.longitude) }, fix.point))
+                }
+                locating = false
             }
         }
     }
+    val local = saved.filter { it.name.contains(query.trim(), true) || it.address.contains(query.trim(), true) }
+    val options = if (editing) local + results else if (initial.isBlank()) saved else emptyList()
+    if (searchHint.isNotBlank()) Text(searchHint, style = TimelyType.Caption, color = TimelyColors.TextMuted)
+    options.take(8).forEach { p -> Option(Icons.Rounded.Place, p.name, p.address) { pick(p) } }
+}
+
+/**
+ * A short label for a search hit: the venue name, or "12 Baker Street" for an address whose
+ * first segment is only a house number.
+ */
+internal fun placeName(formatted: String, query: String): String {
+    val parts = formatted.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    val first = parts.firstOrNull() ?: return query
+    return if (first.all { it.isDigit() || it in "-/ " } && parts.size > 1) "$first ${parts[1]}" else first
 }
 
 fun formatDate(date: LocalDate) = Dates.relativeDay(date)

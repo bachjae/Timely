@@ -4,8 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.example.data.remote.LatLng
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.LocationServices
@@ -58,9 +62,42 @@ object Locations {
                     .addOnSuccessListener { cont.resume(it) }
                     .addOnFailureListener { cont.resume(null) }
             }
-        }.getOrNull() ?: return null
+        }.getOrNull() ?: platformFix(context, timeoutMs) ?: return null
         return Fix(LatLng(location.latitude, location.longitude), location.time, location.accuracy)
     }
+
+    /**
+     * The phone's own location service, for when Google Play location is missing, disabled or
+     * returns nothing (common on de-Googled phones and right after a reboot). Newest of the
+     * providers' last fixes, else one fresh fix.
+     */
+    @SuppressLint("MissingPermission")
+    private suspend fun platformFix(context: Context, timeoutMs: Long): Location? {
+        val manager = context.getSystemService(LocationManager::class.java) ?: return null
+        val providers = runCatching { manager.getProviders(true) }.getOrDefault(emptyList())
+        if (providers.isEmpty()) return null
+        val last = providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+        if (last != null && System.currentTimeMillis() - last.time < 10 * 60_000) return last
+        if (Build.VERSION.SDK_INT < 30) return last
+        val provider = listOf(LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .firstOrNull { it in providers } ?: return last
+        return runCatching {
+            withTimeoutOrNull(timeoutMs) {
+                suspendCancellableCoroutine { cont ->
+                    val signal = CancellationSignal()
+                    cont.invokeOnCancellation { signal.cancel() }
+                    manager.getCurrentLocation(provider, signal, context.mainExecutor) { cont.resume(it) }
+                }
+            }
+        }.getOrNull() ?: last
+    }
+
+    /** True when the phone's location setting is on at all. */
+    fun isEnabled(context: Context): Boolean =
+        context.getSystemService(LocationManager::class.java)?.let {
+            runCatching { LocationManagerCompat.isLocationEnabled(it) }.getOrDefault(true)
+        } ?: false
 
     /** Straight-line distance in metres (haversine). */
     fun distanceMeters(a: LatLng, b: LatLng): Double {
