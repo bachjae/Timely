@@ -27,7 +27,10 @@ data class ClockAlarm(
         for (offset in 0L..7L) {
             val date = now.toLocalDate().plusDays(offset)
             if (days != 0 && days and (1 shl date.dayOfWeek.ordinal) == 0) continue
-            val candidate = date.atTime(minute / 60, minute % 60).atZone(now.zone)
+            val first = date.atTime(minute / 60, minute % 60).atZone(now.zone)
+            // During the second pass through a repeated hour, use that pass for today's alarm.
+            val candidate = if (offset == 0L && now.offset != now.withEarlierOffsetAtOverlap().offset)
+                first.withLaterOffsetAtOverlap() else first
             if (candidate.isAfter(now)) return candidate.toInstant().toEpochMilli()
         }
         return null

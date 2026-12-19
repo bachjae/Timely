@@ -234,6 +234,7 @@ class PlannerViewModel(
     fun saveTask(task: TaskBlockEntity, returnHome: Boolean? = null) {
         if (savingTask) return
         savingTask = true
+        val editor = _chrome.value.editingTask
         viewModelScope.launch {
           try {
             // Measured before anything is written, so a slow route can't leave a half-saved pair.
@@ -241,7 +242,7 @@ class PlannerViewModel(
             val id = if (task.id == 0L) repository.insertTask(task) else task.id.also { repository.updateTask(task) }
             if (returnHome != null) syncReturnLeg(task.copy(id = id), returnHome, homeTrip)
             if (!task.isBacklog) repository.recalculateTravelBuffersForDate(task.dateString)
-            _chrome.update { it.copy(editingTask = null) }
+            _chrome.update { if (it.editingTask === editor) it.copy(editingTask = null) else it }
             toast(if (task.id == 0L) "Block added" else "Block updated")
             LeaveAlertWorker.enqueue(getApplication(), 0)
             refreshDeparturesNow()
@@ -311,11 +312,12 @@ class PlannerViewModel(
     }
 
     fun deleteTask(task: TaskBlockEntity) {
+        val editor = _chrome.value.editingTask
         viewModelScope.launch {
             val legs = dropReturnLegs(task.id)
             repository.deleteTask(task)
             repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(task.id))
-            _chrome.update { it.copy(editingTask = null) }
+            _chrome.update { if (it.editingTask === editor) it.copy(editingTask = null) else it }
             toast("Block deleted", undo = { viewModelScope.launch { repository.insertTask(task); legs.forEach { repository.insertTask(it) }; refreshDeparturesNow() } })
         }
     }
@@ -542,9 +544,10 @@ class PlannerViewModel(
     }
 
     fun saveReminder(reminder: ReminderEntity, announce: Boolean = true, close: Boolean = true) {
+        val editor = _chrome.value.editingReminder
         viewModelScope.launch {
             val id = repository.saveReminder(reminder)
-            if (close) _chrome.update { it.copy(editingReminder = null) }
+            if (close) _chrome.update { if (it.editingReminder === editor) it.copy(editingReminder = null) else it }
             if (announce && reminder.id == 0L) {
                 toast("Reminder added", undo = { viewModelScope.launch { repository.deleteReminder(id) } })
             }
@@ -563,9 +566,10 @@ class PlannerViewModel(
     }
 
     fun deleteReminder(reminder: ReminderEntity) {
+        val editor = _chrome.value.editingReminder
         viewModelScope.launch {
             repository.deleteReminder(reminder.id)
-            _chrome.update { it.copy(editingReminder = null) }
+            _chrome.update { if (it.editingReminder === editor) it.copy(editingReminder = null) else it }
             toast("Reminder deleted", undo = { viewModelScope.launch { repository.saveReminder(reminder.copy(id = 0)) } })
         }
     }
