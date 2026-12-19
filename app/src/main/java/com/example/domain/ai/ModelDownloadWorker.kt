@@ -78,7 +78,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         if (expected > 0 && part.length() < expected) return@withContext retryOrFail("Download interrupted")
         if (expected > 0 && part.length() > expected) { part.delete(); return@withContext Result.retry() }
 
-        if (part.length() < ModelManager.MIN_BYTES || !ModelManager.looksLikeTaskBundle(part)) {
+        if (part.length() < minBytes || !ModelManager.looksLikeTaskBundle(part)) {
             part.delete()
             return@withContext Result.failure(error("The download wasn't a model file. Try again."))
         }
@@ -97,6 +97,8 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         const val KEY_TOTAL = "total"
         const val KEY_ERROR = "error"
         private const val MAX_ATTEMPTS = 20
+        /** Smallest real model; tests lower it so they needn't stream 200 MB. */
+        @androidx.annotation.VisibleForTesting internal var minBytes = ModelManager.MIN_BYTES
         /** "bytes 100-199/1000": start, end, total. */
         private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
     }
