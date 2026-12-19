@@ -183,6 +183,11 @@ class MainActivity : ComponentActivity() {
 
     /** "Navigate" from a leave alert opens the map on that destination. */
     private fun handleIntent(intent: Intent?) {
+        val add = com.example.widget.TimelyWidgets.EXTRA_ADD
+        if (intent?.getBooleanExtra(add, false) == true) {
+            intent.removeExtra(add)
+            planner.requestQuickAdd()
+        }
         if (intent?.action == Alarms.OPEN) {
             planner.showAlarms(true)
             intent.action = null

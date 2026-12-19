@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -82,6 +83,7 @@ data class AutoSchedulePreview(
 }
 
 data class UiChrome(
+    val focusQuickAdd: Boolean = false,
     val tab: Tab = Tab.TODAY,
     val selectedDate: String = Dates.today(),
     val profileOpen: Boolean = false,
@@ -106,6 +108,7 @@ data class UiChrome(
     val pendingReminder: ReminderEntity? = null
 )
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class PlannerViewModel(
     application: Application,
     val repository: PlannerRepository
@@ -159,6 +162,12 @@ class PlannerViewModel(
             .state(null)
 
     init {
+        viewModelScope.launch {
+            combine(tasks, reminders, departures) { _, _, _ -> Unit }
+                .debounce(500L)
+                .collect { com.example.widget.TimelyWidgets.refresh(getApplication()) }
+        }
+
         // A held quick-add reading opens for review as soon as the user closes their editor.
         viewModelScope.launch {
             _chrome.collect { c ->
@@ -190,6 +199,9 @@ class PlannerViewModel(
     // --- Chrome ---
 
     fun showAlarms(open: Boolean) = _chrome.update { it.copy(alarmsOpen = open) }
+    fun requestQuickAdd() = _chrome.update { it.copy(tab = Tab.TODAY, focusQuickAdd = true) }
+    fun quickAddFocused() = _chrome.update { it.copy(focusQuickAdd = false) }
+
     fun setTab(tab: Tab) = _chrome.update { it.copy(tab = tab) }
     fun selectDate(date: String) = _chrome.update { it.copy(selectedDate = date) }
     fun openProfile(open: Boolean) = _chrome.update { it.copy(profileOpen = open, profilePage = if (open) it.profilePage else null) }
@@ -282,18 +294,7 @@ class PlannerViewModel(
 
     fun toggleTask(task: TaskBlockEntity) {
         viewModelScope.launch {
-            val done = !task.isCompleted
-            repository.updateTask(
-                task.copy(
-                    isCompleted = done,
-                    actualMinutesSpent = if (done && task.actualMinutesSpent == 0) task.durationMinutes else task.actualMinutesSpent
-                )
-            )
-            if (done) {
-                val key = com.example.domain.travel.TravelTargets.taskKey(task.id)
-                repository.clearDeparture(key)
-                LeaveAlertWorker.dismiss(getApplication(), key)
-            }
+            repository.toggleTask(task)
         }
     }
 

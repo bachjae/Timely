@@ -50,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -117,6 +119,13 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     val chrome by planner.chrome.collectAsState()
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(chrome.focusQuickAdd) {
+        if (chrome.focusQuickAdd) {
+            requester.requestFocus()
+            planner.quickAddFocused()
+        }
+    }
     val smart by planner.aiEnabled.collectAsState()
     val parsed = remember(text) { if (text.isBlank()) null else QuickAddParser.parse(text) }
 
@@ -178,7 +187,7 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                     visualTransformation = { androidx.compose.ui.text.input.TransformedText(highlighted, androidx.compose.ui.text.input.OffsetMapping.Identity) },
-                    modifier = Modifier.fillMaxWidth().onFocus { focused = it }
+                    modifier = Modifier.fillMaxWidth().focusRequester(requester).onFocus { focused = it }
                 )
             }
             Spacer(Modifier.width(Space.s))

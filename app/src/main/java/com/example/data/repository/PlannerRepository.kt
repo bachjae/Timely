@@ -90,6 +90,21 @@ class PlannerRepository(
     suspend fun insertTasks(tasks: List<TaskBlockEntity>) =
         taskDao.insertTasks(tasks)
 
+    suspend fun toggleTask(task: TaskBlockEntity) {
+        val done = !task.isCompleted
+        updateTask(
+            task.copy(
+                isCompleted = done,
+                actualMinutesSpent = if (done && task.actualMinutesSpent == 0) task.durationMinutes else task.actualMinutesSpent
+            )
+        )
+        if (done) {
+            val key = TravelTargets.taskKey(task.id)
+            clearDeparture(key)
+            LeaveAlertWorker.dismiss(appContext, key)
+        }
+    }
+
     suspend fun updateTask(task: TaskBlockEntity) =
         taskDao.updateTask(task)
 
