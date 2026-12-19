@@ -28,9 +28,9 @@ class LeaveAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val estimates = repo.refreshDepartures(allowNetwork = true)
         val settings = repo.getSettingsOnce()
 
+        val now = System.currentTimeMillis()
         if (settings.notificationsEnabled && settings.taskRemindersEnabled && AppNotifications.canPost(context)) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
             val sent = prefs.getStringSet(KEY_SENT, emptySet()).orEmpty()
                 .filter { key -> key.split(':').getOrNull(2)?.toLongOrNull()?.let { it > now - DAY } ?: false }
                 .toMutableSet()
@@ -45,7 +45,8 @@ class LeaveAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
                 val mode = TravelMode.from(e.travelMode).label.lowercase()
                 val where = e.destinationName.ifBlank { e.title }
-                val body = "${e.title} · $where · ${e.travelMinutes} min $mode · Arrive by $arrive" +
+                val heading = alertHeading(e.title, e.destinationName)
+                val body = "$heading · ${e.travelMinutes} min $mode · Arrive by $arrive" +
                     if (e.isLive) "" else " · Estimate"
                 AppNotifications.postLeaveAlert(
                     context, e.targetKey, title, body,
@@ -56,7 +57,8 @@ class LeaveAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
             prefs.edit().putStringSet(KEY_SENT, sent).apply()
         }
 
-        enqueue(context, LeaveAlertPlanner.nextCheckMinutes(estimates, System.currentTimeMillis()))
+        val next = now + LeaveAlertPlanner.nextAlertCheckMillis(estimates, now)
+        enqueueMillis(context, (next - System.currentTimeMillis()).coerceAtLeast(0L))
         return Result.success()
     }
 
@@ -66,13 +68,20 @@ class LeaveAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
         private const val KEY_SENT = "sent"
         private const val DAY = 24 * 60 * 60 * 1000L
 
+        internal fun alertHeading(title: String, destination: String): String =
+            listOf(title.trim(), destination.trim()).filter { it.isNotEmpty() }.distinct().joinToString(" · ")
+
         fun enqueue(context: Context, delayMinutes: Long) {
+            enqueueMillis(context, TimeUnit.MINUTES.toMillis(delayMinutes))
+        }
+
+        private fun enqueueMillis(context: Context, delayMillis: Long) {
             runCatching {
                 WorkManager.getInstance(context).enqueueUniqueWork(
                     UNIQUE,
                     ExistingWorkPolicy.REPLACE,
                     OneTimeWorkRequestBuilder<LeaveAlertWorker>()
-                        .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                        .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
                         .build()
                 )
             }

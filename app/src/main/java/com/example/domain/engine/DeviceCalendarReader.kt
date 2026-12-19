@@ -1,5 +1,8 @@
 package com.example.domain.engine
 
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
@@ -23,6 +26,11 @@ import kotlinx.coroutines.withContext
  * the app does not hold WRITE_CALENDAR at all, so it could not if it tried.
  */
 object DeviceCalendarReader {
+    // Android encodes all-day dates at UTC midnight. Keep the raw begin in the UID.
+    internal fun localMidnight(millis: Long, zone: ZoneId): Long =
+        Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+            .atStartOfDay(zone).toInstant().toEpochMilli()
+
 
     private const val TAG = "DeviceCalendar"
 
@@ -112,8 +120,9 @@ object DeviceCalendarReader {
 
         val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
             .also {
-                ContentUris.appendId(it, fromMillis)
-                ContentUris.appendId(it, toMillis)
+                // Allow for either direction of the all-day date conversion.
+                ContentUris.appendId(it, fromMillis.coerceAtLeast(Long.MIN_VALUE + 86400000L) - 86400000L)
+                ContentUris.appendId(it, toMillis.coerceAtMost(Long.MAX_VALUE - 86400000L) + 86400000L)
             }
             .build()
 
@@ -146,15 +155,20 @@ object DeviceCalendarReader {
                     val eventId = cursor.getLong(0)
                     val begin = cursor.getLong(4)
                     val end = cursor.getLong(5)
+                    val allDay = !cursor.isNull(6) && cursor.getInt(6) == 1
+                    val zone = ZoneId.systemDefault()
+                    val start = if (allDay) localMidnight(begin, zone) else begin
+                    if (start !in fromMillis until toMillis) continue
                     events.add(
                         IcsCalendarImporter.IcsEvent(
                             uid = "device:$eventId:$begin",
                             summary = cursor.getStringOrBlank(1).ifBlank { "(No title)" },
                             description = cursor.getStringOrBlank(2),
                             location = cursor.getStringOrBlank(3),
-                            startMillis = begin,
-                            endMillis = if (end > begin) end else begin + 60 * 60 * 1000L,
-                            isAllDay = !cursor.isNull(6) && cursor.getInt(6) == 1
+                            startMillis = start,
+                            endMillis = if (allDay) localMidnight(if (end > begin) end else begin + 86400000L, zone)
+                                else if (end > begin) end else begin + 60 * 60 * 1000L,
+                            isAllDay = allDay
                         )
                     )
                 }

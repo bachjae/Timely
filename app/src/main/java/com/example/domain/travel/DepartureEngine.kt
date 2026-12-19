@@ -145,6 +145,7 @@ class DepartureEngine(
                 fromHome != null -> estimate(target, fromHome.seconds, isLive = false, nowMillis)
                 prior != null -> prior.copy(
                     title = target.title,
+                    destinationName = target.destinationName,
                     bufferMinutes = target.bufferMinutes,
                     departureMillis = prior.arrivalMillis - (prior.travelMinutes + target.bufferMinutes) * 60_000L,
                     isLive = false
@@ -218,5 +219,17 @@ object LeaveAlertPlanner {
         val soonest = estimates.filter { it.arrivalMillis > nowMillis }
             .minOfOrNull { (it.departureMillis - nowMillis) / 60_000 } ?: return 60
         return LeaveTimeCalculator.nextCheckDelayMinutes(soonest.toInt()).coerceIn(5, 60)
+    }
+
+    /** Wake at either alert boundary even when it falls between route checks. */
+    fun nextAlertCheckMillis(estimates: List<DepartureEstimateEntity>, nowMillis: Long): Long {
+        var delay = nextCheckMinutes(estimates, nowMillis) * 60_000L
+        for (estimate in estimates) {
+            val remaining = estimate.departureMillis - nowMillis
+            if (remaining <= 0 || estimate.arrivalMillis <= nowMillis) continue
+            val first = remaining - LeaveTimeCalculator.FIRST_ALERT_MINUTES * 60_000L
+            delay = minOf(delay, if (first > 0) first else remaining)
+        }
+        return delay
     }
 }

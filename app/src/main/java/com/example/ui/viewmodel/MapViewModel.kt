@@ -81,7 +81,13 @@ data class GuidanceUi(
     val gpsLost: Boolean = false,
     val arrived: Boolean = false,
     val destinationName: String = ""
-)
+) {
+    internal val showEta: Boolean get() = position != null && !gpsLost && !arrived
+
+    internal fun onArrival() = copy(
+        arrived = true, lanes = emptyList(), gpsLost = false, rerouting = false, speedKmh = null
+    )
+}
 
 data class MapUi(
     val query: String = "",
@@ -321,7 +327,7 @@ class MapViewModel(application: Application, private val repository: PlannerRepo
                                     arrived = false
                                 )
                             }
-                            is TripState.Complete -> g.copy(arrived = true, lanes = emptyList())
+                            is TripState.Complete -> g.onArrival()
                             else -> g
                         })
                     }

@@ -76,7 +76,7 @@ fun CalendarScreen(planner: PlannerViewModel) {
 
     val zone = ZoneId.systemDefault()
     val byDate = remember(tasks) { tasks.filter { !it.isBacklog }.groupBy { it.dateString } }
-    val remindersByDate = remember(reminders) {
+    val remindersByDate = remember(reminders, zone) {
         reminders.filter { !it.isCompleted && it.dueAtMillis != null }
             .groupBy { Instant.ofEpochMilli(it.dueAtMillis!!).atZone(zone).toLocalDate().toString() }
     }
@@ -279,7 +279,7 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
             if (dep != null) {
                 Row(Modifier.fillMaxWidth().padding(start = Space.l), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Leave by ${Dates.formatTime(Dates.toLocalDateTime(dep.departureMillis).toLocalTime())}",
+                        calendarLeaveLabel(dep.departureMillis, t.dateString),
                         Modifier.weight(1f), style = TimelyType.Caption, color = TimelyColors.TextSecondary
                     )
                     LeaveChip(dep, now) { planner.requestNavigate(dep.toNavigate()) }
@@ -289,7 +289,7 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
                     "Add Home or turn on location to see when to leave",
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Field))
                         .clickable { planner.openProfile(true); planner.openProfilePage(com.example.ui.viewmodel.ProfilePage.PLACES) }
-                        .padding(start = Space.l, top = Space.xs, bottom = Space.xs),
+                        .heightIn(min = 48.dp).padding(start = Space.l, top = Space.s, bottom = Space.s),
                     style = TimelyType.Caption, color = TimelyColors.TextMuted
                 )
             }
@@ -307,7 +307,7 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
                 Column(Modifier.weight(1f)) {
                     Text(t.title, style = TimelyType.BodyStrong, color = if (t.isCompleted) TimelyColors.TextMuted else TimelyColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${Dates.formatTime(t.startTimeMinutes)} – ${Dates.formatTime(t.startTimeMinutes + t.durationMinutes)}" +
+                        calendarTimeLabel(t) +
                             if (t.location.isNotBlank()) " · ${t.location}" else "",
                         style = TimelyType.Caption, color = TimelyColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
@@ -323,4 +323,20 @@ private fun TaskBlockEntity.isLeaveRelevant(): Boolean {
     val start = Dates.parseOrNull(dateString)?.atStartOfDay()?.plusMinutes(startTimeMinutes.toLong()) ?: return false
     val now = java.time.LocalDateTime.now()
     return start.isAfter(now) && start.isBefore(now.plusDays(7))
+}
+
+internal fun calendarLeaveLabel(millis: Long, taskDate: String, zone: ZoneId = ZoneId.systemDefault()): String {
+    val departure = Dates.toLocalDateTime(millis, zone)
+    val day = if (departure.toLocalDate().toString() == taskDate) ""
+        else departure.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())) + ", "
+    return "Leave by $day${Dates.formatTime(departure.toLocalTime())}"
+}
+
+internal fun calendarTimeLabel(task: TaskBlockEntity): String {
+    if (task.calendarSource == "ICS_IMPORT" && task.startTimeMinutes == 0 && task.durationMinutes == 1440) {
+        return "All day"
+    }
+    val end = task.startTimeMinutes + task.durationMinutes
+    return "${Dates.formatTime(task.startTimeMinutes)} – ${Dates.formatTime(end)}" +
+        if (end >= 1440) " (+1 day)" else ""
 }

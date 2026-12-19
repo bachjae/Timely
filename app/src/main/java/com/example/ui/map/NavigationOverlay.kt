@@ -151,9 +151,12 @@ private fun SpeakLane(summary: String, stepKey: String, muted: Boolean) {
 @Composable
 private fun InstructionCard(g: GuidanceUi) {
     val direction = maneuverDirection(g.maneuverType, g.maneuverModifier)
-    val minutes = (g.remainingSeconds / 60).toInt().coerceAtLeast(if (g.remainingSeconds > 0) 1 else 0)
-    val eta = LocalTime.now().plusSeconds(g.remainingSeconds.toLong())
     Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(Radii.Navigation), GlassLevel.Two, blur = true).padding(Space.l)) {
+        if (g.position == null) {
+            Text("Waiting for location…", style = TimelyType.Body, color = TimelyColors.TextPrimary)
+            Text(g.destinationName, style = TimelyType.Caption, color = TimelyColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            return@Column
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             ManeuverGlyph(direction, size = 40.dp, color = TimelyColors.Accent)
             Spacer(Modifier.width(Space.m))
@@ -166,7 +169,11 @@ private fun InstructionCard(g: GuidanceUi) {
             Text(g.street, style = TimelyType.Label, color = TimelyColors.TextSecondary)
         }
         Spacer(Modifier.height(Space.m))
-        Text("$minutes min · ${formatDistance(g.remainingMeters)} · ${Dates.formatTime(eta)}", style = TimelyType.Label, color = TimelyColors.Accent)
+        if (g.showEta) {
+            val minutes = (g.remainingSeconds / 60).toInt().coerceAtLeast(if (g.remainingSeconds > 0) 1 else 0)
+            val eta = LocalTime.now().plusSeconds(g.remainingSeconds.toLong())
+            Text("$minutes min · ${formatDistance(g.remainingMeters)} · ${Dates.formatTime(eta)}", style = TimelyType.Label, color = TimelyColors.Accent)
+        }
         Text(g.destinationName, style = TimelyType.Caption, color = TimelyColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

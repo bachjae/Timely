@@ -67,10 +67,13 @@ data class PhotonPoint(val coordinates: List<Double>)
 
 internal fun validPoint(lat: Double, lon: Double) = lat in -90.0..90.0 && lon in -180.0..180.0
 
+// JVM floating-point suffixes (e.g. apartment "12F") are not coordinate syntax.
+private val coordinateNumber = Regex("""[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?""")
+
 internal fun coordinateSearch(text: String): ResolvedLocation? {
-    val parts = text.split(',')
-    if (parts.size != 2) return null
-    val lat = parts.first().trim().toDoubleOrNull() ?: return null
-    val lon = parts.last().trim().toDoubleOrNull() ?: return null
+    val parts = text.split(',').map { it.trim() }
+    if (parts.size != 2 || !parts.all { coordinateNumber.matches(it) }) return null
+    val lat = parts.first().toDoubleOrNull() ?: return null
+    val lon = parts.last().toDoubleOrNull() ?: return null
     return if (validPoint(lat, lon)) ResolvedLocation(text, text, lat, lon) else null
 }
