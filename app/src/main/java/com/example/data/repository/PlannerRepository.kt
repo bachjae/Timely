@@ -208,18 +208,25 @@ class PlannerRepository(
         taskDao.insertTasks(result)
     }
 
-    suspend fun recalculateTravelBuffersForDate(dateString: String) {
-        val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
-        val adjusted = AutoSchedulerEngine.insertTravelBuffers(currentTasks)
-        taskDao.insertTasks(adjusted)
-    }
+    suspend fun recalculateTravelBuffersForDate(dateString: String) =
+        rewriteDay(dateString) { AutoSchedulerEngine.insertTravelBuffers(it) }
 
-    suspend fun shiftDelayedEvent(delayedTaskId: Long, extendedMinutes: Int, dateString: String) {
-        val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
-        val shifted = AutoSchedulerEngine.shiftScheduleForDelayedEvent(delayedTaskId, extendedMinutes, currentTasks)
-        val withBuffers = AutoSchedulerEngine.insertTravelBuffers(shifted)
-        taskDao.insertTasks(withBuffers)
-    }
+    suspend fun shiftDelayedEvent(delayedTaskId: Long, extendedMinutes: Int, dateString: String) =
+        rewriteDay(dateString) {
+            AutoSchedulerEngine.insertTravelBuffers(AutoSchedulerEngine.shiftScheduleForDelayedEvent(delayedTaskId, extendedMinutes, it))
+        }
+
+    /**
+     * Reads a day's blocks, changes them and writes back only the ones that changed, in one
+     * transaction: a tick, a delete or a move made meanwhile is never overwritten by a stale copy.
+     */
+    private suspend fun rewriteDay(dateString: String, change: (List<TaskBlockEntity>) -> List<TaskBlockEntity>) =
+        database.withTransaction {
+            val before = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
+            val byId = before.associateBy { it.id }
+            val changed = change(before).filter { it.id != 0L && byId[it.id] != null && byId[it.id] != it }
+            if (changed.isNotEmpty()) taskDao.insertTasks(changed)
+        }
 
     // --- Connected calendars ---
 
