@@ -56,17 +56,26 @@ class ModelManager private constructor(private val context: Context) {
         runCatching { WorkManager.getInstance(context) }.getOrNull()?.let { work ->
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
                 work.getWorkInfosForUniqueWorkFlow(WORK_NAME).collect { infos ->
-                    val info = infos.firstOrNull() ?: return@collect
-                    _state.value = when (info.state) {
-                        WorkInfo.State.RUNNING, WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> State.Downloading(
-                            info.progress.getLong(ModelDownloadWorker.KEY_BYTES, partFile().length()),
-                            info.progress.getLong(ModelDownloadWorker.KEY_TOTAL, DOWNLOAD_BYTES)
-                        )
-                        WorkInfo.State.FAILED -> State.Failed(info.outputData.getString(ModelDownloadWorker.KEY_ERROR) ?: "Download failed. Try again on Wi-Fi.")
-                        else -> currentFileState()
-                    }
+                    updateDownloadState(infos)
                 }
             }
+        }
+    }
+
+    internal fun updateDownloadState(infos: List<WorkInfo>) {
+        if (_state.value is State.Importing) return
+        val info = infos.firstOrNull { !it.state.isFinished } ?: infos.firstOrNull()
+        if (info == null) {
+            if (_state.value is State.Downloading) _state.value = currentFileState()
+            return
+        }
+        _state.value = when (info.state) {
+            WorkInfo.State.RUNNING, WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> State.Downloading(
+                info.progress.getLong(ModelDownloadWorker.KEY_BYTES, partFile().length()),
+                info.progress.getLong(ModelDownloadWorker.KEY_TOTAL, DOWNLOAD_BYTES)
+            )
+            WorkInfo.State.FAILED -> readyFile()?.let { State.Ready(it.length()) } ?: State.Failed(info.outputData.getString(ModelDownloadWorker.KEY_ERROR) ?: "Download failed. Try again on Wi-Fi.")
+            else -> currentFileState()
         }
     }
 
@@ -100,7 +109,6 @@ class ModelManager private constructor(private val context: Context) {
 
     /** Called by the worker once the file is complete and verified. */
     internal suspend fun installDownloaded(part: File): Boolean = llm.whileClosed {
-        modelFile.delete()
         part.renameTo(modelFile).also {
             if (it) prefs.edit().putString(KEY_FAMILY, Family.CHATML.name).apply()
             // Ready at once, not only when WorkManager next reports the job.

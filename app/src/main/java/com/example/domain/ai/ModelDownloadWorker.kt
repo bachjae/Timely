@@ -40,20 +40,24 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             client.newCall(request).execute().use { response ->
                 when (response.code) {
                     401, 403, 404 -> return@withContext Result.failure(error("The model isn't available right now (${response.code}). Try again later or import a file."))
-                    416 -> { part.delete(); return@withContext Result.retry() }
+                    416 -> { part.delete(); return@withContext retryOrFail("Couldn’t resume the model download. Try again.") }
                 }
-                if (!response.isSuccessful) return@withContext retryOrFail("Server error ${response.code}")
+                val resumed = response.code == 206
+                if (!resumed && response.code != 200) return@withContext retryOrFail("Server error ${response.code}")
                 val body = response.body
-                // A 206 must continue exactly where the file stops; anything else starts over.
-                val range = response.header("Content-Range")?.let { CONTENT_RANGE.find(it) }
-                // ...and run to the end of the file, so what is appended is the rest of it.
-                val resumed = response.code == 206 && range != null &&
-                    range.groupValues[1].toLongOrNull() == existing &&
-                    range.groupValues[3].toLongOrNull()?.let { range.groupValues[2].toLongOrNull() == it - 1 } != false
-                if (response.code == 206 && !resumed) { part.delete(); return@withContext Result.retry() }
                 val start = if (resumed) existing else 0L
-                val total = range?.groupValues?.get(3)?.toLongOrNull()
-                    ?: (start + body.contentLength()).takeIf { body.contentLength() > 0 } ?: 0L
+                val total = if (resumed) {
+                    val fields = response.header("Content-Range")?.let { CONTENT_RANGE.matchEntire(it) }?.groupValues
+                    val size = fields?.get(3)?.toLongOrNull()
+                    if (fields == null || size == null || size <= start || fields[1].toLongOrNull() != start ||
+                        fields[2].toLongOrNull() != size - 1 ||
+                        (body.contentLength() >= 0 && body.contentLength() != size - start)) {
+                        part.delete()
+                        return@withContext retryOrFail("Couldn’t resume the model download. Try again.")
+                    }
+                    size
+                } else body.contentLength().coerceAtLeast(0)
+                ensureActive()
                 expected = total
                 FileOutputStream(part, resumed).use { out ->
                     body.byteStream().use { input ->
@@ -79,12 +83,13 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         }
         // Stopped short (server closed early): keep the bytes and resume on the next attempt.
         if (expected > 0 && part.length() < expected) return@withContext retryOrFail("Download interrupted")
-        if (expected > 0 && part.length() > expected) { part.delete(); return@withContext Result.retry() }
+        if (expected > 0 && part.length() > expected) { part.delete(); return@withContext retryOrFail("Couldn’t resume the model download. Try again.") }
 
         if (part.length() < minBytes || !ModelManager.looksLikeTaskBundle(part)) {
             part.delete()
             return@withContext Result.failure(error("The download wasn't a model file. Try again."))
         }
+        ensureActive()
         if (!manager.installDownloaded(part)) return@withContext Result.failure(error("Couldn't save the model. Free up some space."))
         Result.success()
     }
@@ -103,6 +108,6 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         /** Smallest real model; tests lower it so they needn't stream 200 MB. */
         @androidx.annotation.VisibleForTesting internal var minBytes = ModelManager.MIN_BYTES
         /** "bytes 100-199/1000": start, end, total. */
-        private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
+        private val CONTENT_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
     }
 }

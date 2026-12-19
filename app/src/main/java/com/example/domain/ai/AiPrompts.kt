@@ -10,7 +10,7 @@ object AiPrompts {
 
     private val DAY = DateTimeFormatter.ofPattern("EEEE yyyy-MM-dd HH:mm", Locale.US)
 
-    private fun hhmm(minutes: Int) = "%02d:%02d".format(minutes / 60, minutes % 60)
+    private fun hhmm(minutes: Int) = "%02d:%02d".format(Locale.US, minutes / 60, minutes % 60)
 
     fun smartAdd(input: String, now: LocalDateTime): String = """
         Turn the note into JSON for a planner app. Now is ${now.format(DAY)}.
