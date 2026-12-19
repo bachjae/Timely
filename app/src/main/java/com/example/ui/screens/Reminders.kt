@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.Role
 
 import androidx.compose.ui.semantics.semantics
 
@@ -198,28 +201,44 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                 )
             }
             Spacer(Modifier.width(Space.s))
+            val canSend = text.isNotBlank() && !chrome.aiBusy
+            // 48dp touch target around the 40dp visual circle.
             Box(
                 Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (text.isBlank()) TimelyColors.Raised else TimelyColors.Accent)
-                    .clickable(enabled = text.isNotBlank() && !chrome.aiBusy) { submit() },
+                    .clickable(enabled = canSend, role = Role.Button) { submit() }
+                    .semantics {
+                        contentDescription = if (chrome.aiBusy) "Reading your reminder" else "Add"
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                if (chrome.aiBusy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = TimelyColors.Accent, strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        Icons.Rounded.ArrowUpward, "Add",
-                        tint = if (text.isBlank()) TimelyColors.TextDisabled else TimelyColors.Inverse,
-                        modifier = Modifier.size(20.dp)
-                    )
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape)
+                        .background(if (text.isBlank()) TimelyColors.Raised else TimelyColors.Accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (chrome.aiBusy) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = TimelyColors.Accent, strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            Icons.Rounded.ArrowUpward, null,
+                            tint = if (text.isBlank()) TimelyColors.TextDisabled else TimelyColors.Inverse,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
         val label = parsed?.let(::parsedLabel)
         AnimatedVisibility(label != null) {
-            Row(Modifier.padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.padding(top = Space.s).semantics {
+                    contentDescription = "Understood as ${label.orEmpty()}"
+                    liveRegion = LiveRegionMode.Polite
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     Modifier.clip(CircleShape).border(1.dp, TimelyColors.Accent.copy(alpha = 0.5f), CircleShape)
                         .padding(horizontal = Space.m, vertical = Space.xs)
@@ -308,7 +327,7 @@ fun ReminderRow(planner: PlannerViewModel, r: ReminderEntity, overdue: Boolean) 
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
                 .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
-                .clickable { planner.editReminder(r) }
+                .clickable(onClickLabel = "Edit reminder", role = Role.Button) { planner.editReminder(r) }
                 .padding(start = Space.xs, end = Space.l, top = Space.s, bottom = Space.s),
             verticalAlignment = Alignment.CenterVertically
         ) {
