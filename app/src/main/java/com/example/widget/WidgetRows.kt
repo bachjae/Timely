@@ -26,7 +26,8 @@ object WidgetRows {
         val today = Dates.toLocalDateTime(now).toLocalDate()
         val estimates = departures.associateBy { it.targetKey }
         val blocks = tasks.filter { !it.isBacklog && it.dateString == today.toString() }
-            .sortedBy { it.startTimeMinutes }.take(6).map { task ->
+            // Open work first, so a morning of ticked-off tasks can't push the rest out of a small widget.
+            .sortedWith(compareBy({ it.isCompleted }, { it.startTimeMinutes })).take(6).map { task ->
                 val leave = estimates[TravelTargets.taskKey(task.id)]?.departureMillis
                     ?.takeIf { !task.isCompleted && it in now..(now + 10_800_000L) }
                 val label = if (leave == null) time(task.startTimeMinutes)

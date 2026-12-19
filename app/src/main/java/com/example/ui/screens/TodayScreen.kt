@@ -168,7 +168,8 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
 private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, departures: Map<String, DepartureEstimateEntity>, now: Long) {
     val minute = Dates.nowMinutesOfDay()
     val next = todays.firstOrNull { !it.isCompleted && it.startTimeMinutes + it.durationMinutes > minute }
-    val dep = next?.let { departures[TravelTargets.taskKey(it.id)] }
+    // Once it has started you are there: no "Leave now" from a stale estimate.
+    val dep = next?.let { departures[TravelTargets.taskKey(it.id)] }?.takeIf { it.arrivalMillis > now }
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Card))
             .background(TimelyColors.Solid)
@@ -560,7 +561,7 @@ private fun TimelineBlock(
                     }
                 }
             }
-            if (dep != null && !task.isCompleted) {
+            if (dep != null && !task.isCompleted && dep.arrivalMillis > now) {
                 Box(Modifier.padding(start = 12.dp, top = Space.xs)) {
                     LeaveChip(dep, now) { planner.requestNavigate(dep.toNavigate()) }
                 }

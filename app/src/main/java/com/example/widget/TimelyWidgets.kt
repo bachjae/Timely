@@ -159,7 +159,9 @@ object TimelyWidgets {
             !it.isBacklog && !it.isCompleted && it.dateString >= date.toString() &&
                 Dates.toMillis(it.dateString, it.startTimeMinutes + it.durationMinutes) > now
         }
+        // Once it has started you are there: no "Leave now" from a stale estimate.
         val estimate = next?.let { task -> departures.find { it.targetKey == TravelTargets.taskKey(task.id) } }
+            ?.takeIf { it.arrivalMillis > now }
         for (id in nextIds) {
             val views = RemoteViews(context.packageName, R.layout.widget_next)
             views.setOnClickPendingIntent(R.id.widget_panel, open)
