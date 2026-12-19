@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -394,7 +395,10 @@ private fun PlacesPage(planner: PlannerViewModel) {
     }, Modifier.fillMaxWidth(), enabled = picked != null)
 }
 
-/** Local AI works out of the box. Imported bundles remain optional. */
+/**
+ * MiniLM is always there. The generative model (Smart add for messy sentences, Plan my day, the
+ * travel brief) is one tap away: a public download, no account.
+ */
 @Composable
 private fun OnDeviceAiSection(planner: PlannerViewModel) {
     val state by planner.aiState.collectAsState()
@@ -402,21 +406,44 @@ private fun OnDeviceAiSection(planner: PlannerViewModel) {
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
-            planner.toast(if (planner.ai.import(uri)) "Model imported" else "That file isn't a Gemma .task model")
+            planner.toast(if (planner.ai.import(uri)) "Model imported" else "That file isn't a MediaPipe .task model")
         }
     }
 
-    ToggleRow("On-device AI", enabled, planner.ai::setEnabled,
-        supporting = "MiniLM is built in. It recognizes appointments and helps schedule tasks offline.")
+    Text("On-device AI", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
+    ToggleRow("Use AI", enabled, planner.ai::setEnabled,
+        supporting = "Runs on this phone. Nothing you type is sent anywhere.")
     when (val st = state) {
         is ModelManager.State.Ready -> {
-            Text("Custom Gemma model · ${st.sizeBytes / 1_000_000} MB", style = TimelyType.Label, color = TimelyColors.TextSecondary)
-            TextAction("Remove and use MiniLM", planner.ai::delete)
+            Text("Smart model ready · ${st.sizeBytes / 1_000_000} MB. Smart add, Plan my day and the travel brief use it.",
+                style = TimelyType.Caption, color = TimelyColors.TextSecondary)
+            TextAction("Remove smart model", planner.ai::delete)
         }
-        is ModelManager.State.Importing -> Text("Importing…", style = TimelyType.Label, color = TimelyColors.TextSecondary)
+        is ModelManager.State.Downloading -> {
+            Text(
+                if (st.bytes > 0) "Downloading ${(st.fraction * 100).toInt()}% of ${st.total / 1_000_000} MB · Wi-Fi only" else "Waiting for Wi-Fi…",
+                style = TimelyType.Label, color = TimelyColors.TextSecondary
+            )
+            Spacer(Modifier.height(Space.s))
+            LinearProgressIndicator(
+                progress = { st.fraction },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                color = TimelyColors.Accent, trackColor = TimelyColors.Raised, drawStopIndicator = {}
+            )
+            TextAction("Cancel download", planner.ai::cancelDownload)
+        }
+        is ModelManager.State.Importing -> Text("Importing ${st.bytes / 1_000_000} MB…", style = TimelyType.Label, color = TimelyColors.TextSecondary)
         else -> {
-            if (st is ModelManager.State.Failed) Text(st.message, color = TimelyColors.Accent)
-            TextAction("Import optional Gemma .task", { picker.launch(arrayOf("*/*")) })
+            Text(
+                "Built in: understands times, places and appointments. Add the smart model (Qwen 2.5, about 1.6 GB, free, no account) to read messy sentences and plan your day.",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted
+            )
+            if (st is ModelManager.State.Failed) Text(st.message, style = TimelyType.Caption, color = TimelyColors.Accent)
+            Spacer(Modifier.height(Space.s))
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryButton("Download smart model", planner.ai::download, Modifier.weight(1f))
+                SecondaryButton("Import", { picker.launch(arrayOf("*/*")) })
+            }
         }
     }
 }

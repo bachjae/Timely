@@ -87,14 +87,23 @@ fun dueLabel(r: ReminderEntity, zone: ZoneId = ZoneId.systemDefault()): String? 
     return if (r.isAllDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}"
 }
 
+/**
+ * What quick add understood, read before sending: "Event · Tomorrow 7:00–8:00 AM · Gym ·
+ * Exercise". Shows the category only once something else was understood, so plain text stays quiet.
+ */
 fun parsedLabel(result: QuickAddParser.Result): String? {
     if (!result.hasInterpretation) return null
     val parts = mutableListOf<String>()
+    if (result.isEvent) parts += "Event"
     result.dueAt?.let { dt ->
         val day = Dates.relativeDay(dt.toLocalDate())
-        parts += if (result.isAllDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}"
+        val end = result.endAt?.takeIf { !result.isAllDay }?.let { "–${Dates.formatTime(it.toLocalTime())}" }.orEmpty()
+        parts += if (result.isAllDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}$end"
     }
+    if (result.dueAt == null) result.durationMinutes?.let { parts += Dates.formatDuration(it) }
+    result.place?.let { parts += it }
     if (result.repeatRule != Repeat.NONE) parts += Repeat.label(result.repeatRule, result.repeatDetail)
+    parts += result.category
     return parts.joinToString(" · ")
 }
 
@@ -147,8 +156,8 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                 if (text.isEmpty()) Text(
                     when {
                         chrome.aiBusy -> "Reading that on device…"
-                        smart -> "Add a reminder or event"
-                        else -> "Add a reminder"
+                        smart -> "Try “Gym tomorrow 7–8am”"
+                        else -> "Add a reminder or event"
                     },
                     style = TimelyType.Body, color = TimelyColors.TextMuted
                 )

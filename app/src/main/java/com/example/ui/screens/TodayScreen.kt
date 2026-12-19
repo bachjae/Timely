@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DepartureEstimateEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.ai.ModelManager
 import com.example.domain.ai.TravelAdvisor
 import com.example.domain.time.Dates
 import com.example.domain.travel.TravelMode
@@ -147,6 +149,7 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
 
             when (segment) {
                 TodaySegment.TIMELINE -> {
+                    AiOffer(planner)
                     TravelBriefCard(planner)
                     Timeline(planner, focus, todays, backlog, departures, now)
                 }
@@ -426,6 +429,35 @@ private fun Timeline(
                 Text(if (chrome.aiBusy) "Planning…" else "Fit into today", style = TimelyType.BodyStrong, color = TimelyColors.Accent)
             }
         }
+    }
+}
+
+/**
+ * Until the smart model is installed (or the offer is dismissed), say it exists. The 1.1
+ * release only offered it as a file import buried in Settings, so most people never saw it.
+ */
+@Composable
+private fun AiOffer(planner: PlannerViewModel) {
+    val state by planner.aiState.collectAsState()
+    var dismissed by remember { mutableStateOf(planner.ai.offerDismissed) }
+    if (dismissed || state is ModelManager.State.Ready) return
+    Spacer(Modifier.height(Space.s))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Card)).background(TimelyColors.Solid)
+            .clickable(role = Role.Button) { planner.openProfile(true); planner.openProfilePage(ProfilePage.SETTINGS) }
+            .padding(start = Space.l, top = Space.m, bottom = Space.m, end = Space.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(22.dp), tint = TimelyColors.TextPrimary)
+        Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
+            val downloading = state as? ModelManager.State.Downloading
+            Text(if (downloading != null) "Getting on-device AI… ${(downloading.fraction * 100).toInt()}%" else "Turn on smart AI",
+                style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
+            Text("Reads messy sentences and plans your day, all on this phone. Free, 1.6 GB on Wi-Fi.",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted)
+        }
+        if (state !is ModelManager.State.Downloading) TextAction("Get", planner.ai::download)
+        IconAction(Icons.Rounded.Close, "Hide", { planner.ai.offerDismissed = true; dismissed = true }, tint = TimelyColors.TextMuted)
     }
 }
 
