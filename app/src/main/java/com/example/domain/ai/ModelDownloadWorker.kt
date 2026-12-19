@@ -46,7 +46,10 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 val body = response.body
                 // A 206 must continue exactly where the file stops; anything else starts over.
                 val range = response.header("Content-Range")?.let { CONTENT_RANGE.find(it) }
-                val resumed = response.code == 206 && range?.groupValues?.get(1)?.toLongOrNull() == existing
+                // ...and run to the end of the file, so what is appended is the rest of it.
+                val resumed = response.code == 206 && range != null &&
+                    range.groupValues[1].toLongOrNull() == existing &&
+                    range.groupValues[3].toLongOrNull()?.let { range.groupValues[2].toLongOrNull() == it - 1 } != false
                 if (response.code == 206 && !resumed) { part.delete(); return@withContext Result.retry() }
                 val start = if (resumed) existing else 0L
                 val total = range?.groupValues?.get(3)?.toLongOrNull()

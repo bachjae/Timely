@@ -101,7 +101,11 @@ class ModelManager private constructor(private val context: Context) {
     /** Called by the worker once the file is complete and verified. */
     internal suspend fun installDownloaded(part: File): Boolean = llm.whileClosed {
         modelFile.delete()
-        part.renameTo(modelFile).also { if (it) prefs.edit().putString(KEY_FAMILY, Family.CHATML.name).apply() }
+        part.renameTo(modelFile).also {
+            if (it) prefs.edit().putString(KEY_FAMILY, Family.CHATML.name).apply()
+            // Ready at once, not only when WorkManager next reports the job.
+            _state.value = currentFileState()
+        }
     }
 
     val modelFile: File get() = File(context.noBackupFilesDir, "models/$FILE_NAME")
@@ -188,8 +192,12 @@ class ModelManager private constructor(private val context: Context) {
         private const val KEY_ENABLED = "enabled"
 
         /** A .task bundle is a zip archive. */
+        /**
+         * A MediaPipe .task is a ZIP of weights, tokenizer and metadata. Its writer may pad the
+         * start for alignment, so the file needn't begin with "PK": read the central directory.
+         */
         internal fun looksLikeTaskBundle(file: File): Boolean = runCatching {
-            file.inputStream().use { val b = ByteArray(2); it.read(b) == 2 && b[0] == 'P'.code.toByte() && b[1] == 'K'.code.toByte() }
+            java.util.zip.ZipFile(file).use { zip -> zip.size() > 0 }
         }.getOrDefault(false)
 
         @Volatile private var instance: ModelManager? = null

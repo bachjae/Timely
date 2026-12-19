@@ -29,7 +29,17 @@ import java.io.File
 class ClaudeModelDownloadTest {
     private lateinit var app: Application
     private lateinit var server: MockWebServer
-    private val model = ByteArray(64 * 1024) { (it * 31 % 251).toByte() }.also { it[0] = 'P'.code.toByte(); it[1] = 'K'.code.toByte() }
+    /** A real ZIP shaped like a MediaPipe bundle, stored uncompressed so it stays ~64 KB. */
+    private val model: ByteArray = java.io.ByteArrayOutputStream().also { sink ->
+        java.util.zip.ZipOutputStream(sink).use { zip ->
+            zip.setLevel(0)
+            for (name in listOf("TF_LITE_PREFILL_DECODE", "TOKENIZER_MODEL", "METADATA")) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(ByteArray(20_000) { (it * 31 % 251).toByte() })
+                zip.closeEntry()
+            }
+        }
+    }.toByteArray()
     // The manager is app-wide, so use its own paths.
     private val part get() = ModelManager.get(app).partFile()
     private val installed get() = ModelManager.get(app).modelFile
@@ -98,12 +108,27 @@ class ClaudeModelDownloadTest {
         assertTrue((result as ListenableWorker.Result.Failure).outputData.getString(ModelDownloadWorker.KEY_ERROR)!!.contains("isn't available"))
     }
 
-    @Test fun `a connection cut short keeps the bytes for the next attempt`() {
+    @Test fun `a connection cut short keeps the bytes and the next attempt finishes the file`() {
         // The connection drops partway through the body.
         server.enqueue(MockResponse.Builder().code(200).body(body(model))
             .onResponseBody(mockwebserver3.SocketEffect.CloseSocket()).build())
         assertTrue(run() is ListenableWorker.Result.Retry)
-        assertTrue(part.length() in 1..model.size.toLong())
+        assertFalse(installed.exists())
+        val kept = part.length().toInt()
+        assertTrue("kept $kept of ${model.size} bytes", kept < model.size)
+        server.takeRequest()
+        server.enqueue(MockResponse.Builder().code(206)
+            .addHeader("Content-Range", "bytes $kept-${model.size - 1}/${model.size}")
+            .body(body(model.copyOfRange(kept, model.size))).build())
+        assertTrue(run() is ListenableWorker.Result.Success)
+        val resume = server.takeRequest().headers["Range"]
+        assertEquals(if (kept > 0) "bytes=$kept-" else null, resume)
+        assertArrayEquals(model, installed.readBytes())
+    }
+
+    @Test fun `PK bytes that are not a ZIP are refused`() {
+        server.enqueue(MockResponse.Builder().code(200).body(body("PK".toByteArray() + ByteArray(8000))).build())
+        assertTrue(run() is ListenableWorker.Result.Failure)
         assertFalse(installed.exists())
     }
 }
