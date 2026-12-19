@@ -141,16 +141,23 @@ class ClaudeFlowsTest {
     // ---- F8 head home after ----------------------------------------------------------------
 
     private fun seedHome() {
-        runBlocking { repo.savePlace(SavedPlaceEntity(name = "Home", address = "18 Willow", latitude = 10.0, longitude = 10.0)) }
+        runBlocking { repo.savePlace(SavedPlaceEntity(name = "Home", address = "18 Willow", latitude = 51.50, longitude = -0.12)) }
         eventually("home loads", { vm.places.value }) { p -> p.any { it.name == "Home" } }
     }
 
     private val event get() = TaskBlockEntity(
         title = "Dinner", dateString = Dates.format(tomorrow), startTimeMinutes = 19 * 60, durationMinutes = 90,
-        location = "Bistro", latitude = 11.0, longitude = 11.0
+        location = "Bistro", latitude = 51.52, longitude = -0.09
     )
 
     private fun leg() = tasks().firstOrNull { it.title == RETURN_TITLE }
+
+    /** When the leg arrives home, as a date-time: a long trip may cross midnight. */
+    private fun TaskBlockEntity.arrival() = Dates.parseOrNull(dateString)!!.atStartOfDay().plusMinutes(startTimeMinutes.toLong())
+
+    /** The event's end plus the trip home: when the leg must arrive. */
+    private fun arrivesAfter(endMinute: Int, leg: TaskBlockEntity) =
+        tomorrow.atStartOfDay().plusMinutes((endMinute + leg.travelTimeMinutes).toLong()) == leg.arrival()
 
     @Test fun `head home after adds a back home block after the event`() {
         seedHome()
@@ -159,9 +166,9 @@ class ClaudeFlowsTest {
         val leg = eventually("leg created", { leg() }) { it != null }!!
         val parent = tasks().single { it.title == "Dinner" }
         assertEquals(parent.id, leg.parentTaskId)
-        assertEquals(10.0, leg.latitude!!, 0.0)
+        assertEquals(51.50, leg.latitude!!, 0.0)
         // Leaves as the event ends; arrives after the trip.
-        assertEquals(19 * 60 + 90 + leg.travelTimeMinutes, leg.startTimeMinutes)
+        assertTrue("arrives ${leg.arrival()} after a ${leg.travelTimeMinutes} min trip", arrivesAfter(19 * 60 + 90, leg))
     }
 
     @Test fun `turning head home off removes the leg, and moving the event moves it`() {
@@ -172,7 +179,7 @@ class ClaudeFlowsTest {
         val parent = eventually("parent", { tasks().firstOrNull { it.title == "Dinner" } }) { it != null }!!
         eventually("vm sees tasks", { vm.tasks.value }) { it.size == 2 }
         vm.saveTask(parent.copy(startTimeMinutes = 20 * 60), returnHome = true)
-        val moved = eventually("leg moves", { leg() }) { it != null && it.startTimeMinutes == 20 * 60 + 90 + it.travelTimeMinutes }!!
+        val moved = eventually("leg moves", { leg() }) { it != null && arrivesAfter(20 * 60 + 90, it) }!!
         assertEquals(1, tasks().count { it.title == RETURN_TITLE })
         eventually("vm sees move", { vm.tasks.value }) { l -> l.any { it.id == moved.id && it.startTimeMinutes == moved.startTimeMinutes } }
         eventually("second save finished", { vm.chrome.value.toast?.message }) { it == "Block updated" }
@@ -199,7 +206,7 @@ class ClaudeFlowsTest {
         Thread.sleep(200); shadowOf(Looper.getMainLooper()).idle()
         assertNull("no Home saved", leg())
         seedHome()
-        vm.saveTask(event.copy(title = "Nap", latitude = 10.0, longitude = 10.0), returnHome = true)
+        vm.saveTask(event.copy(title = "Nap", latitude = 51.50, longitude = -0.12), returnHome = true)
         eventually("saved", { tasks() }) { l -> l.any { it.title == "Nap" } }
         Thread.sleep(200); shadowOf(Looper.getMainLooper()).idle()
         assertNull("event is at Home", leg())
