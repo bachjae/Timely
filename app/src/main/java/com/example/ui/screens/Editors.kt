@@ -48,6 +48,7 @@ import com.example.LocalPermissions
 import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.LatLng
+import com.example.domain.reminders.CategoryClassifier
 import com.example.domain.location.Locations
 import com.example.domain.reminders.Repeat
 import com.example.domain.time.Dates
@@ -302,6 +303,8 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     var title by rememberSaveable(original) { mutableStateOf(original.title) }
     var notes by rememberSaveable(original) { mutableStateOf(original.notes) }
     var category by rememberSaveable(original) { mutableStateOf(original.category) }
+    // New blocks follow the title ("gym" -> Exercise) until a category is picked by hand.
+    var categoryPicked by rememberSaveable(original) { mutableStateOf(original.id != 0L) }
     var date by rememberSaveable(original) {
         mutableStateOf(Dates.parseOrNull(original.dateString)?.takeIf { !original.isBacklog } ?: LocalDate.now())
     }
@@ -309,6 +312,9 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     var duration by rememberSaveable(original) { mutableStateOf(original.durationMinutes) }
     var pinned by rememberSaveable(original) { mutableStateOf(original.isPinned) }
     var location by rememberSaveable(original) { mutableStateOf(original.location) }
+    LaunchedEffect(title, location) {
+        if (!categoryPicked && title.isNotBlank()) category = CategoryClassifier.classify(title, location)
+    }
     var point by rememberSaveable(original, stateSaver = LatLngSaver) { mutableStateOf(if (original.latitude != null && original.longitude != null) LatLng(original.latitude, original.longitude) else null) }
     var address by rememberSaveable(original) { mutableStateOf(original.formattedAddress.orEmpty()) }
     var mode by rememberSaveable(original) { mutableStateOf(TravelMode.from(original.travelMode)) }
@@ -362,7 +368,7 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
 
         Text("Category", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.s, bottom = Space.xs))
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            categories.forEach { c -> TimelyChip(c, selected = category == c, onClick = { category = c }) }
+            categories.forEach { c -> TimelyChip(c, selected = category == c, onClick = { category = c; categoryPicked = true }) }
         }
 
         Divider()

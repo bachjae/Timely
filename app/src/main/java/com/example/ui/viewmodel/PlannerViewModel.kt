@@ -25,6 +25,7 @@ import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.CsvExportManager
 import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.notifications.LeaveAlertWorker
+import com.example.domain.reminders.CategoryClassifier
 import com.example.domain.time.Dates
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -44,7 +45,7 @@ import kotlinx.coroutines.launch
 enum class Tab { TODAY, CALENDAR, MAP, FOCUS }
 
 enum class ReminderShortcut { TIME, PLACE, REPEAT, IMAGE, CHECKLIST }
-enum class ProfilePage { HABITS, INSIGHTS, EXPORT, SYNC, SETTINGS }
+enum class ProfilePage { HABITS, INSIGHTS, EXPORT, SYNC, SETTINGS, PLACES }
 
 /** A short confirmation with an optional Undo, shown above the composer for 6 seconds. */
 data class Toast(val message: String, val undo: (() -> Unit)? = null, val id: Long = System.nanoTime())
@@ -387,16 +388,19 @@ class PlannerViewModel(
      */
     fun quickAdd(text: String, fallback: ReminderEntity) {
         // One reading at a time; while an earlier one waits for review, save this one as typed.
-        if (!ai.isActive || _chrome.value.pendingTask != null || _chrome.value.pendingReminder != null) {
+        if (_chrome.value.pendingTask != null || _chrome.value.pendingReminder != null) {
             saveReminder(fallback, close = false); return
         }
         if (_chrome.value.aiBusy) return
         _chrome.update { it.copy(aiBusy = true) }
         viewModelScope.launch {
             val proposal = try {
-                runCatching {
-                    assistant.smartAdd(text) ?: ai.offline.smartAdd(text, places.value.map { it.name })
-                }.getOrNull()?.let { p ->
+                val names = places.value.map { it.name }
+                // Rules first: they are instant and never invent a time. The model only weighs in
+                // on lines the rules leave as a plain reminder.
+                val rules = runCatching { ai.offline.smartAdd(text, names, useModel = false) }.getOrNull()
+                (rules ?: if (ai.isActive) runCatching { assistant.smartAdd(text) ?: ai.offline.smartAdd(text, names) }.getOrNull() else null)
+                    ?.let { p ->
                     val savedPlace = p.place?.let { name -> places.value.firstOrNull { it.name.equals(name, ignoreCase = true) } }
                     val found = p.place?.takeIf { savedPlace == null }
                         ?.let { runCatching { OpenStreetMapGeocodingService.resolveLocation(it) }.getOrNull() }
@@ -436,6 +440,7 @@ class PlannerViewModel(
                     val start = p.dueAt
                     val block = TaskBlockEntity(
                             title = p.title,
+                            category = CategoryClassifier.classify(p.title, p.place.orEmpty()),
                             dateString = Dates.format(start.toLocalDate()),
                             startTimeMinutes = start.hour * 60 + start.minute,
                             durationMinutes = p.durationMinutes,

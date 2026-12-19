@@ -1,5 +1,6 @@
 package com.example.domain.engine
 
+import com.example.domain.reminders.CategoryClassifier
 import com.example.data.local.TaskBlockEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -277,7 +278,7 @@ object IcsCalendarImporter {
                 TaskBlockEntity(
                     title = event.summary,
                     description = event.description,
-                    category = "Work",
+                    category = CategoryClassifier.classify(event.summary, event.location),
                     dateString = dateString,
                     startTimeMinutes = startTimeMinutes,
                     durationMinutes = durationMinutes,
