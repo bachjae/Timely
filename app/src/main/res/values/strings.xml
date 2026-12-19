@@ -1,4 +1,13 @@
 <resources>
     <string name="app_name">Timely</string>
     <string name="focus_service_description">Timely checks the app that opens and returns you to Home during your Focus rules. Screen contents are inaccessible. You can disable this service at any time.</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_next">Next up</string>
+    <string name="widget_today_description">Today’s blocks and due reminders with checkboxes</string>
+    <string name="widget_next_description">Your next block and when to leave</string>
+    <string name="widget_empty">Nothing left today</string>
+    <string name="widget_free">Free for now</string>
+    <string name="widget_add">Add</string>
+    <string name="widget_done">Mark %1$s done</string>
+    <string name="widget_undo">Mark %1$s not done</string>
 </resources>

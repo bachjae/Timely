@@ -35,7 +35,7 @@ data class FocusState(
 }
 
 /**
- * Pomodoro timer. The deadline is kept as a wall-clock time, so backgrounding the app and coming
+ * Pomodoro timer. The deadline is kept as an elapsed-realtime timestamp, so backgrounding the app and coming
  * back shows the right remaining time instead of a paused countdown.
  */
 class FocusViewModel(private val repository: PlannerRepository) : ViewModel() {
@@ -44,6 +44,7 @@ class FocusViewModel(private val repository: PlannerRepository) : ViewModel() {
     val state: StateFlow<FocusState> = _state.asStateFlow()
 
     private var endsAtMillis: Long = 0
+    private var pausedMillis = 0L
     private var ticker: Job? = null
 
     fun setMode(mode: FocusMode) {
@@ -65,19 +66,26 @@ class FocusViewModel(private val repository: PlannerRepository) : ViewModel() {
 
     fun start() {
         val s = _state.value
+        if (s.running) return
         // A finished interval starts again from its full length rather than ending at once.
         val seconds = if (s.remainingSeconds <= 0) s.totalSeconds else s.remainingSeconds
         // Monotonic clock: changing the phone's time must not end or stretch a session.
-        endsAtMillis = android.os.SystemClock.elapsedRealtime() + seconds * 1000L
+        endsAtMillis = android.os.SystemClock.elapsedRealtime() + (if (s.started) pausedMillis else seconds * 1000L)
         _state.update { it.copy(running = true, started = true, finished = false, remainingSeconds = seconds) }
         s.sound?.let { FocusAudioSynthesizer.startSound(viewModelScope, it) }
         tick()
     }
 
     fun pause() {
+        if (!_state.value.running) return
         ticker?.cancel()
+        pausedMillis = endsAtMillis - android.os.SystemClock.elapsedRealtime()
+        if (pausedMillis <= 0) {
+            finish()
+            return
+        }
         FocusAudioSynthesizer.stopSound()
-        _state.update { it.copy(running = false) }
+        _state.update { it.copy(running = false, remainingSeconds = ((pausedMillis + 999) / 1000).toInt()) }
     }
 
     fun reset() {
@@ -88,6 +96,8 @@ class FocusViewModel(private val repository: PlannerRepository) : ViewModel() {
 
     /** Ends the interval early, logging the focus time actually spent. */
     fun end() {
+        pause()
+        if (!_state.value.started) return
         val s = _state.value
         val elapsedMinutes = (s.totalSeconds - s.remainingSeconds) / 60
         if (s.mode == FocusMode.FOCUS) logFocus(elapsedMinutes)
@@ -145,6 +155,7 @@ class FocusViewModel(private val repository: PlannerRepository) : ViewModel() {
                 running = false,
                 started = false,
                 finished = true,
+                remainingSeconds = 0,
                 completedIntervals = if (it.mode == FocusMode.FOCUS) it.completedIntervals + 1 else it.completedIntervals
             )
         }

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.DirectionsBike
 import androidx.compose.material.icons.automirrored.rounded.DirectionsWalk
@@ -64,12 +67,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.DepartureEstimateEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.ai.ModelManager
 import com.example.domain.ai.TravelAdvisor
 import com.example.domain.time.Dates
 import com.example.domain.travel.TravelMode
 import com.example.domain.travel.TravelTargets
 import com.example.ui.components.Avatar
 import com.example.ui.components.ClockPhoto
+import com.example.ui.components.Mood
 import com.example.ui.components.GlassLevel
 import com.example.ui.components.IconAction
 import com.example.ui.components.SegmentedControl
@@ -87,6 +92,17 @@ import com.example.ui.viewmodel.Tab
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+/** Imported all-day events are stored as a 24 h block from midnight. */
+internal fun TaskBlockEntity.isAllDayBlock() = startTimeMinutes == 0 && durationMinutes >= 1440
+
+/**
+ * What the hero shows: the next timed block still ahead or under way. An all-day banner only
+ * leads when nothing timed is left, otherwise it would sit on top of every real appointment.
+ */
+internal fun heroBlock(todays: List<TaskBlockEntity>, minute: Int): TaskBlockEntity? =
+    todays.firstOrNull { !it.isCompleted && !it.isAllDayBlock() && it.startTimeMinutes + it.durationMinutes > minute }
+        ?: todays.firstOrNull { !it.isCompleted && it.isAllDayBlock() }
 
 private enum class TodaySegment(val label: String) { TIMELINE("Timeline"), REMINDERS("Reminders") }
 
@@ -147,6 +163,7 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
 
             when (segment) {
                 TodaySegment.TIMELINE -> {
+                    AiOffer(planner)
                     TravelBriefCard(planner)
                     Timeline(planner, focus, todays, backlog, departures, now)
                 }
@@ -161,8 +178,10 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
 @Composable
 private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, departures: Map<String, DepartureEstimateEntity>, now: Long) {
     val minute = Dates.nowMinutesOfDay()
-    val next = todays.firstOrNull { !it.isCompleted && it.startTimeMinutes + it.durationMinutes > minute }
-    val dep = next?.let { departures[TravelTargets.taskKey(it.id)] }
+    val next = heroBlock(todays, minute)
+    val nextAllDay = next?.isAllDayBlock() == true
+    // Once it has started you are there: no "Leave now" from a stale estimate.
+    val dep = next?.let { departures[TravelTargets.taskKey(it.id)] }?.takeIf { it.arrivalMillis > now }
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Card))
             .background(TimelyColors.Solid)
@@ -170,12 +189,16 @@ private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, dep
                 if (next == null) planner.newTask(Dates.today()) else planner.editTask(next)
             }
     ) {
-        ClockPhoto(Modifier.matchParentSize(), wide = true)
+        val mood = Mood.forNext(next, dep != null, minute, todays.isNotEmpty())
+        Crossfade(mood, Modifier.matchParentSize(), animationSpec = tween(600), label = "Hero photo") {
+            ClockPhoto(Modifier.fillMaxSize(), wide = true, mood = it)
+        }
         Column(Modifier.fillMaxWidth().heightIn(min = 168.dp).padding(Space.xl),
             verticalArrangement = Arrangement.SpaceBetween) {
             Text(
                 when {
                     next == null -> "Today"
+                    nextAllDay -> "All day"
                     next.startTimeMinutes <= minute -> "In progress"
                     else -> "Up next"
                 }, style = TimelyType.Label, color = TimelyColors.TextSecondary
@@ -186,7 +209,8 @@ private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, dep
                 color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (next != null) {
                 Text(
-                    "${Dates.formatTime(next.startTimeMinutes)} – ${Dates.formatTime(next.startTimeMinutes + next.durationMinutes)}",
+                    if (nextAllDay) "All day"
+                    else "${Dates.formatTime(next.startTimeMinutes)} – ${Dates.formatTime(next.startTimeMinutes + next.durationMinutes)}",
                     Modifier.fillMaxWidth(.55f), style = TimelyType.Label, color = Color.White
                 )
                 if (next.location.isNotBlank()) {
@@ -227,7 +251,10 @@ private fun WeekStrip(planner: PlannerViewModel, tasks: List<TaskBlockEntity>) {
                         planner.selectDate(Dates.format(day))
                         planner.setTab(Tab.CALENDAR)
                     }
-                    .semantics { contentDescription = day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")) }
+                    .semantics {
+                        contentDescription = day.format(DateTimeFormatter.ofPattern("EEEE d MMMM")) +
+                            (if (selected) ", today" else "") + (if (Dates.format(day) in busy) ", has plans" else "")
+                    }
                     .padding(vertical = Space.s),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -308,7 +335,7 @@ fun LeaveChip(dep: DepartureEstimateEntity, nowMillis: Long, large: Boolean = fa
             .then(if (urgent) Modifier.dropShadow(CircleShape, Shadow(radius = 16.dp, color = TimelyColors.AccentGlow)) else Modifier)
             .clip(CircleShape)
             .background(if (urgent) TimelyColors.Accent else TimelyColors.Raised)
-            .clickable(onClick = onNavigate)
+            .clickable(role = Role.Button, onClick = onNavigate)
             .heightIn(min = if (large) 40.dp else 32.dp)
             .padding(horizontal = Space.m),
         verticalAlignment = Alignment.CenterVertically
@@ -356,10 +383,13 @@ private fun Timeline(
         }
     }
     if (todays.isNotEmpty()) {
-        var cursor = settings?.dayStartMinutes ?: todays.first().startTimeMinutes
-        var nowDrawn = false
+        val allDay = todays.filter { it.isAllDayBlock() }
+        val timed = todays.filterNot { it.isAllDayBlock() }
+        var cursor = settings?.dayStartMinutes ?: timed.firstOrNull()?.startTimeMinutes ?: 0
+        var nowDrawn = timed.isEmpty()
         Column(Modifier.padding(top = Space.s)) {
-            for (task in todays) {
+            for (task in allDay) TimelineBlock(planner, focus, task, null, now, minute)
+            for (task in timed) {
                 if (!nowDrawn && minute < task.startTimeMinutes) {
                     if (minute >= cursor) NowLine(minute)
                     nowDrawn = true
@@ -429,6 +459,37 @@ private fun Timeline(
     }
 }
 
+/**
+ * Until the smart model is installed (or the offer is dismissed), say it exists. The 1.1
+ * release only offered it as a file import buried in Settings, so most people never saw it.
+ */
+@Composable
+private fun AiOffer(planner: PlannerViewModel) {
+    val state by planner.aiState.collectAsState()
+    val enabled by planner.aiEnabled.collectAsState()
+    var dismissed by remember { mutableStateOf(planner.ai.offerDismissed) }
+    // Someone who switched AI off has said no; an import in progress is already the answer.
+    if (dismissed || !enabled || state is ModelManager.State.Ready || state is ModelManager.State.Importing) return
+    Spacer(Modifier.height(Space.s))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Card)).background(TimelyColors.Solid)
+            .clickable(role = Role.Button) { planner.openProfile(true); planner.openProfilePage(ProfilePage.SETTINGS) }
+            .padding(start = Space.l, top = Space.m, bottom = Space.m, end = Space.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(22.dp), tint = TimelyColors.TextPrimary)
+        Column(Modifier.weight(1f).padding(horizontal = Space.m)) {
+            val downloading = state as? ModelManager.State.Downloading
+            Text(if (downloading != null) "Getting on-device AI… ${(downloading.fraction * 100).toInt()}%" else "Turn on smart AI",
+                style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
+            Text("Reads messy sentences and plans your day, all on this phone. Free, 1.6 GB on Wi-Fi.",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted)
+        }
+        if (state !is ModelManager.State.Downloading) TextAction("Get", planner.ai::download)
+        IconAction(Icons.Rounded.Close, "Hide", { planner.ai.offerDismissed = true; dismissed = true }, tint = TimelyColors.TextMuted)
+    }
+}
+
 @Composable
 private fun Shortcut(icon: ImageVector, title: String, detail: String, onClick: () -> Unit) {
     Row(
@@ -481,11 +542,16 @@ private fun TimelineBlock(
     now: Long,
     minute: Int
 ) {
-    val active = minute in task.startTimeMinutes until task.startTimeMinutes + task.durationMinutes && !task.isCompleted
+    val allDay = task.isAllDayBlock()
+    val active = !allDay && minute in task.startTimeMinutes until task.startTimeMinutes + task.durationMinutes && !task.isCompleted
     Row(Modifier.fillMaxWidth().padding(vertical = Space.xs)) {
         Column(Modifier.width(72.dp).padding(top = Space.m)) {
-            Text(Dates.formatTime(task.startTimeMinutes), style = TimelyType.MonoS, color = if (active) TimelyColors.TextPrimary else TimelyColors.TextMuted)
-            Text(Dates.formatDuration(task.durationMinutes), style = TimelyType.Caption, color = TimelyColors.TextDisabled)
+            if (allDay) {
+                Text("All day", style = TimelyType.MonoS, color = TimelyColors.TextMuted)
+            } else {
+                Text(Dates.formatTime(task.startTimeMinutes), style = TimelyType.MonoS, color = if (active) TimelyColors.TextPrimary else TimelyColors.TextMuted)
+                Text(Dates.formatDuration(task.durationMinutes), style = TimelyType.Caption, color = TimelyColors.TextDisabled)
+            }
         }
         Column(
             Modifier
@@ -520,7 +586,7 @@ private fun TimelineBlock(
                     }
                 }
             }
-            if (dep != null && !task.isCompleted) {
+            if (dep != null && !task.isCompleted && dep.arrivalMillis > now) {
                 Box(Modifier.padding(start = 12.dp, top = Space.xs)) {
                     LeaveChip(dep, now) { planner.requestNavigate(dep.toNavigate()) }
                 }

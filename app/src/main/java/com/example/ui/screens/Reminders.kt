@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.Role
+
+import androidx.compose.ui.semantics.semantics
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -87,14 +96,24 @@ fun dueLabel(r: ReminderEntity, zone: ZoneId = ZoneId.systemDefault()): String? 
     return if (r.isAllDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}"
 }
 
+/**
+ * What quick add understood, read before sending: "Event · Tomorrow 7:00–8:00 AM · Gym ·
+ * Exercise". Shows the category only once something else was understood, so plain text stays quiet.
+ */
 fun parsedLabel(result: QuickAddParser.Result): String? {
     if (!result.hasInterpretation) return null
     val parts = mutableListOf<String>()
+    // Blocks can't repeat yet, so a repeating line is saved as a reminder: say so.
+    if (result.isEvent && result.repeatRule == Repeat.NONE) parts += "Event"
     result.dueAt?.let { dt ->
         val day = Dates.relativeDay(dt.toLocalDate())
-        parts += if (result.isAllDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}"
+        val end = result.endAt?.takeIf { !result.isAllDay }?.let { "–${Dates.formatTime(it.toLocalTime())}" }.orEmpty()
+        parts += if (result.isAllDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}$end"
     }
+    if (result.dueAt == null) result.durationMinutes?.let { parts += Dates.formatDuration(it) }
+    result.place?.let { parts += it }
     if (result.repeatRule != Repeat.NONE) parts += Repeat.label(result.repeatRule, result.repeatDetail)
+    parts += result.category
     return parts.joinToString(" · ")
 }
 
@@ -108,6 +127,13 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
     var text by rememberSaveable { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
     val chrome by planner.chrome.collectAsState()
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(chrome.focusQuickAdd) {
+        if (chrome.focusQuickAdd) {
+            requester.requestFocus()
+            planner.quickAddFocused()
+        }
+    }
     val smart by planner.aiEnabled.collectAsState()
     val parsed = remember(text) { if (text.isBlank()) null else QuickAddParser.parse(text) }
 
@@ -119,7 +145,8 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
             dueAtMillis = p?.dueAt?.atZone(zone)?.toInstant()?.toEpochMilli(),
             isAllDay = p?.isAllDay ?: false,
             repeatRule = p?.repeatRule ?: Repeat.NONE,
-            repeatDetail = p?.repeatDetail ?: ""
+            repeatDetail = p?.repeatDetail ?: "",
+            placeName = p?.place.orEmpty()
         )
     }
 
@@ -147,8 +174,8 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                 if (text.isEmpty()) Text(
                     when {
                         chrome.aiBusy -> "Reading that on device…"
-                        smart -> "Add a reminder or event"
-                        else -> "Add a reminder"
+                        smart -> "Try “Gym tomorrow 7–8am”"
+                        else -> "Add a reminder or event"
                     },
                     style = TimelyType.Body, color = TimelyColors.TextMuted
                 )
@@ -169,32 +196,49 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                     visualTransformation = { androidx.compose.ui.text.input.TransformedText(highlighted, androidx.compose.ui.text.input.OffsetMapping.Identity) },
-                    modifier = Modifier.fillMaxWidth().onFocus { focused = it }
+                    modifier = Modifier.fillMaxWidth().focusRequester(requester).onFocus { focused = it }
+                        .semantics { contentDescription = "Quick add" }
                 )
             }
             Spacer(Modifier.width(Space.s))
+            val canSend = text.isNotBlank() && !chrome.aiBusy
+            // 48dp touch target around the 40dp visual circle.
             Box(
                 Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
-                    .background(if (text.isBlank()) TimelyColors.Raised else TimelyColors.Accent)
-                    .clickable(enabled = text.isNotBlank() && !chrome.aiBusy) { submit() },
+                    .clickable(enabled = canSend, role = Role.Button) { submit() }
+                    .semantics {
+                        contentDescription = if (chrome.aiBusy) "Reading your reminder" else "Add"
+                    },
                 contentAlignment = Alignment.Center
             ) {
-                if (chrome.aiBusy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = TimelyColors.Accent, strokeWidth = 2.dp)
-                } else {
-                    Icon(
-                        Icons.Rounded.ArrowUpward, "Add",
-                        tint = if (text.isBlank()) TimelyColors.TextDisabled else TimelyColors.Inverse,
-                        modifier = Modifier.size(20.dp)
-                    )
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape)
+                        .background(if (text.isBlank()) TimelyColors.Raised else TimelyColors.Accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (chrome.aiBusy) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = TimelyColors.Accent, strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            Icons.Rounded.ArrowUpward, null,
+                            tint = if (text.isBlank()) TimelyColors.TextDisabled else TimelyColors.Inverse,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
         val label = parsed?.let(::parsedLabel)
         AnimatedVisibility(label != null) {
-            Row(Modifier.padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.padding(top = Space.s).semantics {
+                    contentDescription = "Understood as ${label.orEmpty()}"
+                    liveRegion = LiveRegionMode.Polite
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Box(
                     Modifier.clip(CircleShape).border(1.dp, TimelyColors.Accent.copy(alpha = 0.5f), CircleShape)
                         .padding(horizontal = Space.m, vertical = Space.xs)
@@ -283,7 +327,7 @@ fun ReminderRow(planner: PlannerViewModel, r: ReminderEntity, overdue: Boolean) 
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
                 .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
-                .clickable { planner.editReminder(r) }
+                .clickable(onClickLabel = "Edit reminder", role = Role.Button) { planner.editReminder(r) }
                 .padding(start = Space.xs, end = Space.l, top = Space.s, bottom = Space.s),
             verticalAlignment = Alignment.CenterVertically
         ) {

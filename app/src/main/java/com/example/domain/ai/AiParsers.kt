@@ -70,8 +70,13 @@ object AiParsers {
     private fun Map<String, Any?>.str(key: String): String? =
         (this[key] as? String)?.trim()?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
 
+    // Moshi decodes untyped JSON numbers as Double. Never truncate a fractional
+    // value or use a rounded identifier outside the exact integer range.
+    private fun Number.exactInteger(): Long? = toDouble()
+        .takeIf { kotlin.math.abs(it) < 9007199254740992.0 && it % 1.0 == 0.0 }?.toLong()
+
     private fun Map<String, Any?>.int(key: String): Int? = when (val v = this[key]) {
-        is Number -> v.toInt()
+        is Number -> v.exactInteger()?.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt()
         is String -> v.trim().toIntOrNull()
         else -> null
     }
@@ -150,7 +155,7 @@ object AiParsers {
                 "yearly" -> repeat = Repeat.YEARLY
                 "weekly" -> {
                     repeat = Repeat.WEEKLY
-                    val days = (obj["days"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }?.filter { it in 1..7 }?.distinct()?.sorted()
+                    val days = (obj["days"] as? List<*>)?.mapNotNull { (it as? Number)?.exactInteger() }?.filter { it in 1L..7L }?.distinct()?.sorted()
                     repeatDetail = days?.joinToString(",").orEmpty()
                 }
             }
@@ -178,7 +183,7 @@ object AiParsers {
         val items = obj["plan"] as? List<*> ?: return null
         return items.mapNotNull { item ->
             val m = item as? Map<*, *> ?: return@mapNotNull null
-            val id = (m["id"] as? Number)?.toLong() ?: (m["id"] as? String)?.toLongOrNull() ?: return@mapNotNull null
+            val id = (m["id"] as? Number)?.exactInteger() ?: (m["id"] as? String)?.toLongOrNull() ?: return@mapNotNull null
             val start = parseTime(m["start"] as? String) ?: return@mapNotNull null
             PlanSlot(id, start.hour * 60 + start.minute)
         }

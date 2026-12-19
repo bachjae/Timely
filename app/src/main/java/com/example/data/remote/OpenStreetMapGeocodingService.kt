@@ -141,7 +141,26 @@ object OpenStreetMapGeocodingService {
         return first
     }
 
+    /**
+     * A place typed by name ("Nopa", "starbucks"): the match closest to [near] (where you are, or
+     * Home), and none at all if every match is over 100 km away, rather than a pin abroad.
+     */
+    suspend fun resolveNear(name: String, near: LatLng?): ResolvedLocation? {
+        // Without a position, only a full address is safe to look up; "Nopa" could be anywhere.
+        if (near == null) return if (name.any(Char::isDigit)) resolveLocation(name) else null
+        fun km(it: ResolvedLocation) = com.example.domain.location.Locations.distanceMeters(near, LatLng(it.latitude, it.longitude)) / 1000
+        return search(name, near, submit = true).matches.minByOrNull(::km)?.takeIf { km(it) <= 100 }
+    }
+
     data class Results(val matches: List<ResolvedLocation>, val unavailable: Boolean = false)
+
+    internal fun nearbyViewBox(point: LatLng): String {
+        val west = (point.longitude - 0.5).coerceAtLeast(-180.0)
+        val east = (point.longitude + 0.5).coerceAtMost(180.0)
+        val north = (point.latitude + 0.5).coerceAtMost(90.0)
+        val south = (point.latitude - 0.5).coerceAtLeast(-90.0)
+        return "$west,$north,$east,$south"
+    }
 
     suspend fun search(query: String, near: LatLng? = null, submit: Boolean = false): Results {
         val text = query.trim()
@@ -149,9 +168,7 @@ object OpenStreetMapGeocodingService {
         coordinateSearch(text)?.let { return Results(listOf(it)) }
         val suggestions = attempt { photon.suggest(text, 8, near?.latitude, near?.longitude).features.mapNotNull { it.resolve(text) } }
         if (!submit) return Results(suggestions.orEmpty(), suggestions == null)
-        val viewBox = near?.let {
-            "${it.longitude - 0.5},${it.latitude + 0.5},${it.longitude + 0.5},${it.latitude - 0.5}"
-        }
+        val viewBox = near?.let { nearbyViewBox(it) }
         val hits = attempt {
             limited { geocodingApi.searchPlace(query = text, limit = 8, viewBox = viewBox) }.mapNotNull { p ->
                 val lat = p.lat.toDoubleOrNull() ?: return@mapNotNull null

@@ -49,6 +49,8 @@ private suspend fun <T> ListenableFuture<T>.await(onCancel: () -> Unit): T =
 
 class LocalLlm(
     private val context: Context,
+    /** True when the installed model uses ChatML (Qwen) rather than Gemma's turn markers. */
+    private val chatMl: () -> Boolean = { false },
     private val modelFile: () -> File?
 ) : TextGenerator {
 
@@ -69,6 +71,15 @@ class LocalLlm(
         .setModelSuffix("<end_of_turn>\n")
         .setSystemPrefix("")
         .setSystemSuffix("")
+        .build()
+
+    private val chatMlTemplates: PromptTemplates = PromptTemplates.builder()
+        .setUserPrefix("<|im_start|>user\n")
+        .setUserSuffix("<|im_end|>\n")
+        .setModelPrefix("<|im_start|>assistant\n")
+        .setModelSuffix("<|im_end|>\n")
+        .setSystemPrefix("<|im_start|>system\n")
+        .setSystemSuffix("<|im_end|>\n")
         .build()
 
     private fun open(file: File): LlmInference? {
@@ -107,7 +118,7 @@ class LocalLlm(
                         .setTopK(20)
                         .setTopP(0.9f)
                         .setRandomSeed(7)
-                        .setPromptTemplates(gemmaTemplates)
+                        .setPromptTemplates(if (chatMl()) chatMlTemplates else gemmaTemplates)
                         .build()
                 )
             }.onFailure { Log.w(TAG, "Session failed", it) }.getOrNull() ?: return@withLock null

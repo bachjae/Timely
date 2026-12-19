@@ -32,8 +32,8 @@ object PlanVerifier {
         val byId = flexible.associateBy { it.id }
         // A fixed block also occupies its journey there and any buffer after it.
         val placed = fixed.map {
-            it.startTimeMinutes - it.travelTimeMinutes.coerceAtLeast(0) to
-                it.startTimeMinutes + it.durationMinutes + it.bufferMinutes.coerceAtLeast(0)
+            it.startTimeMinutes.toLong() - it.travelTimeMinutes.coerceAtLeast(0) to
+                it.startTimeMinutes.toLong() + it.durationMinutes + it.bufferMinutes.coerceAtLeast(0)
         }.toMutableList()
         val accepted = mutableListOf<TaskBlockEntity>()
         val used = mutableSetOf<Long>()
@@ -43,18 +43,18 @@ object PlanVerifier {
         for (slot in slots.sortedBy { it.startMinutes }) {
             val task = byId[slot.id]
             if (task == null || slot.id in used) { rejected++; continue }
-            val start = slot.startMinutes
+            val start = slot.startMinutes.toLong()
             val end = start + task.durationMinutes
             // A block with a journey needs that much free time before it, after whatever precedes it.
             val travel = if (task.travelTimeMinutes > 0) task.travelTimeMinutes else 0
             // Every block holds its journey before it and its buffer after it, as in the engine.
             val buffer = task.bufferMinutes.coerceAtLeast(0)
-            val ok = start >= floor + travel && end <= dayEndMinutes &&
+            val ok = task.durationMinutes > 0 && start - travel >= floor && end <= dayEndMinutes &&
                 placed.none { (s, e) -> start - travel < e && s < end + buffer }
             if (!ok) { rejected++; continue }
             placed += start - travel to end + buffer
             used += slot.id
-            accepted += task.copy(startTimeMinutes = start, isBacklog = false)
+            accepted += task.copy(startTimeMinutes = slot.startMinutes, isBacklog = false)
         }
         return Outcome(accepted, flexible.filter { it.id !in used }, rejected)
     }

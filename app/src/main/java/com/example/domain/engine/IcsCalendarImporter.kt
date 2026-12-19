@@ -1,5 +1,6 @@
 package com.example.domain.engine
 
+import com.example.domain.reminders.CategoryClassifier
 import com.example.data.local.TaskBlockEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -182,7 +183,7 @@ object IcsCalendarImporter {
             return
         }
         val excluded = fields.filter { it.name == "EXDATE" }.flatMap { f ->
-            f.value.split(',').map { f.copy(value = it).instant(f.rules(zone)).toEpochMilli() }
+            f.value.split(',').map { f.copy(value = it.trim()).run { instant(rules(zone)).toEpochMilli() } }
         }.toSet()
         val until = rule["UNTIL"]?.let {
             val limit = Field("", it, startField.zones)
@@ -196,10 +197,12 @@ object IcsCalendarImporter {
         val weekly = rule["FREQ"] == "WEEKLY"
         val days = if (weekly && "BYDAY" in rule) {
             val names = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+            val weekStart = names.indexOf(rule["WKST"]).coerceAtLeast(0)
+            val startIndex = (start.dayOfWeek.value - 1 - weekStart + 7) % 7
             rule.getValue("BYDAY").split(',').map {
                 val index = names.indexOf(it)
                 require(index >= 0)
-                index + 1 - start.dayOfWeek.value
+                (index - weekStart + 7) % 7 - startIndex
             }.distinct().sorted()
         } else listOf(0)
         val span = ChronoUnit.DAYS.between(start.toLocalDate(), field("DTEND")?.local()?.toLocalDate() ?: start.toLocalDate().plusDays(1))
@@ -277,7 +280,7 @@ object IcsCalendarImporter {
                 TaskBlockEntity(
                     title = event.summary,
                     description = event.description,
-                    category = "Work",
+                    category = CategoryClassifier.classify(event.summary, event.location),
                     dateString = dateString,
                     startTimeMinutes = startTimeMinutes,
                     durationMinutes = durationMinutes,

@@ -40,7 +40,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.travel.TravelTargets
 import com.example.domain.time.Dates
+import com.example.ui.components.Mood
+import com.example.ui.components.PhotoBanner
 import com.example.ui.components.GlassLevel
 import com.example.ui.components.IconAction
 import com.example.ui.components.SegmentedControl
@@ -73,7 +76,7 @@ fun CalendarScreen(planner: PlannerViewModel) {
 
     val zone = ZoneId.systemDefault()
     val byDate = remember(tasks) { tasks.filter { !it.isBacklog }.groupBy { it.dateString } }
-    val remindersByDate = remember(reminders) {
+    val remindersByDate = remember(reminders, zone) {
         reminders.filter { !it.isCompleted && it.dueAtMillis != null }
             .groupBy { Instant.ofEpochMilli(it.dueAtMillis!!).atZone(zone).toLocalDate().toString() }
     }
@@ -257,6 +260,7 @@ private fun DayHeader(selected: LocalDate, onSelect: (LocalDate) -> Unit) {
 @Composable
 private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, reminders: List<ReminderEntity>, hourly: Boolean) {
     if (tasks.isEmpty() && reminders.isEmpty()) {
+        PhotoBanner(Mood.CALENDAR, Modifier.padding(bottom = Space.s))
         Row(
             Modifier.fillMaxWidth().glass(RoundedCornerShape(Radii.Card), shadow = false)
                 .clickable { planner.newTask() }.padding(horizontal = Space.l, vertical = Space.s),
@@ -267,8 +271,28 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
         }
         return
     }
+    val departures by planner.departuresByKey.collectAsState()
+    val now by planner.now.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
         for (t in tasks) {
+            val dep = departures[TravelTargets.taskKey(t.id)]?.takeIf { !t.isCompleted && it.arrivalMillis > now }
+            if (dep != null) {
+                Row(Modifier.fillMaxWidth().padding(start = Space.l), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        calendarLeaveLabel(dep.departureMillis, t.dateString),
+                        Modifier.weight(1f), style = TimelyType.Caption, color = TimelyColors.TextSecondary
+                    )
+                    LeaveChip(dep, now) { planner.requestNavigate(dep.toNavigate()) }
+                }
+            } else if (!t.isCompleted && t.latitude != null && t.isLeaveRelevant()) {
+                Text(
+                    "Add Home or turn on location to see when to leave",
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.Field))
+                        .clickable { planner.openProfile(true); planner.openProfilePage(com.example.ui.viewmodel.ProfilePage.PLACES) }
+                        .heightIn(min = 48.dp).padding(start = Space.l, top = Space.s, bottom = Space.s),
+                    style = TimelyType.Caption, color = TimelyColors.TextMuted
+                )
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -283,7 +307,7 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
                 Column(Modifier.weight(1f)) {
                     Text(t.title, style = TimelyType.BodyStrong, color = if (t.isCompleted) TimelyColors.TextMuted else TimelyColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        "${Dates.formatTime(t.startTimeMinutes)} – ${Dates.formatTime(t.startTimeMinutes + t.durationMinutes)}" +
+                        calendarTimeLabel(t) +
                             if (t.location.isNotBlank()) " · ${t.location}" else "",
                         style = TimelyType.Caption, color = TimelyColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
@@ -292,4 +316,27 @@ private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, remi
         }
         for (r in reminders) ReminderRow(planner, r, overdue = false)
     }
+}
+
+/** Upcoming within the departure engine's week-long horizon. */
+private fun TaskBlockEntity.isLeaveRelevant(): Boolean {
+    val start = Dates.parseOrNull(dateString)?.atStartOfDay()?.plusMinutes(startTimeMinutes.toLong()) ?: return false
+    val now = java.time.LocalDateTime.now()
+    return start.isAfter(now) && start.isBefore(now.plusDays(7))
+}
+
+internal fun calendarLeaveLabel(millis: Long, taskDate: String, zone: ZoneId = ZoneId.systemDefault()): String {
+    val departure = Dates.toLocalDateTime(millis, zone)
+    val day = if (departure.toLocalDate().toString() == taskDate) ""
+        else departure.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault())) + ", "
+    return "Leave by $day${Dates.formatTime(departure.toLocalTime())}"
+}
+
+internal fun calendarTimeLabel(task: TaskBlockEntity): String {
+    if (task.calendarSource == "ICS_IMPORT" && task.startTimeMinutes == 0 && task.durationMinutes == 1440) {
+        return "All day"
+    }
+    val end = task.startTimeMinutes + task.durationMinutes
+    return "${Dates.formatTime(task.startTimeMinutes)} – ${Dates.formatTime(end)}" +
+        if (end >= 1440) " (+1 day)" else ""
 }

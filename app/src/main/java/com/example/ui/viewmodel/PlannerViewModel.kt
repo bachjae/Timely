@@ -14,7 +14,12 @@ import com.example.data.local.ReminderEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.OpenStreetMapGeocodingService
+import com.example.data.remote.LatLng
 import com.example.data.remote.ValhallaClient
+import com.example.domain.RETURN_TITLE
+import com.example.domain.isReturnLegOf
+import com.example.domain.travel.TravelMode
+import kotlin.math.roundToInt
 import com.example.data.repository.PlannerRepository
 import com.example.domain.ai.AiAssistant
 import com.example.domain.ai.ModelManager
@@ -25,6 +30,7 @@ import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.CsvExportManager
 import com.example.domain.engine.DeviceCalendarReader
 import com.example.domain.notifications.LeaveAlertWorker
+import com.example.domain.reminders.CategoryClassifier
 import com.example.domain.time.Dates
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -32,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -44,7 +51,7 @@ import kotlinx.coroutines.launch
 enum class Tab { TODAY, CALENDAR, MAP, FOCUS }
 
 enum class ReminderShortcut { TIME, PLACE, REPEAT, IMAGE, CHECKLIST }
-enum class ProfilePage { HABITS, INSIGHTS, EXPORT, SYNC, SETTINGS }
+enum class ProfilePage { HABITS, INSIGHTS, EXPORT, SYNC, SETTINGS, PLACES }
 
 /** A short confirmation with an optional Undo, shown above the composer for 6 seconds. */
 data class Toast(val message: String, val undo: (() -> Unit)? = null, val id: Long = System.nanoTime())
@@ -76,6 +83,7 @@ data class AutoSchedulePreview(
 }
 
 data class UiChrome(
+    val focusQuickAdd: Boolean = false,
     val tab: Tab = Tab.TODAY,
     val selectedDate: String = Dates.today(),
     val profileOpen: Boolean = false,
@@ -100,6 +108,7 @@ data class UiChrome(
     val pendingReminder: ReminderEntity? = null
 )
 
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class PlannerViewModel(
     application: Application,
     val repository: PlannerRepository
@@ -153,6 +162,12 @@ class PlannerViewModel(
             .state(null)
 
     init {
+        viewModelScope.launch {
+            combine(tasks, reminders, departures) { _, _, _ -> Unit }
+                .debounce(500L)
+                .collect { com.example.widget.TimelyWidgets.refresh(getApplication()) }
+        }
+
         // A held quick-add reading opens for review as soon as the user closes their editor.
         viewModelScope.launch {
             _chrome.collect { c ->
@@ -184,6 +199,9 @@ class PlannerViewModel(
     // --- Chrome ---
 
     fun showAlarms(open: Boolean) = _chrome.update { it.copy(alarmsOpen = open) }
+    fun requestQuickAdd() = _chrome.update { it.copy(tab = Tab.TODAY, focusQuickAdd = true) }
+    fun quickAddFocused() = _chrome.update { it.copy(focusQuickAdd = false) }
+
     fun setTab(tab: Tab) = _chrome.update { it.copy(tab = tab) }
     fun selectDate(date: String) = _chrome.update { it.copy(selectedDate = date) }
     fun openProfile(open: Boolean) = _chrome.update { it.copy(profileOpen = open, profilePage = if (open) it.profilePage else null) }
@@ -211,47 +229,110 @@ class PlannerViewModel(
         }
     }
 
-    fun saveTask(task: TaskBlockEntity) {
+    private var savingTask = false
+
+    fun saveTask(task: TaskBlockEntity, returnHome: Boolean? = null) {
+        if (savingTask) return
+        savingTask = true
+        val editor = _chrome.value.editingTask
         viewModelScope.launch {
-            if (task.id == 0L) repository.insertTask(task) else repository.updateTask(task)
+          try {
+            // Measured before anything is written, so a slow route can't leave a half-saved pair.
+            val homeTrip = if (returnHome == true) measureTripHome(task) else null
+            val id = if (task.id == 0L) repository.insertTask(task) else task.id.also { repository.updateTask(task) }
+            if (returnHome != null) syncReturnLeg(task.copy(id = id), returnHome, homeTrip)
             if (!task.isBacklog) repository.recalculateTravelBuffersForDate(task.dateString)
-            _chrome.update { it.copy(editingTask = null) }
+            _chrome.update { if (it.editingTask === editor) it.copy(editingTask = null) else it }
             toast(if (task.id == 0L) "Block added" else "Block updated")
             LeaveAlertWorker.enqueue(getApplication(), 0)
             refreshDeparturesNow()
+          } finally {
+            savingTask = false
+          }
         }
     }
 
+    /**
+     * The trip home after [event]: a short "Back home" block timed for arrival, so the leave
+     * alert lands as the event ends. Re-timed whenever the event moves; removed when turned off.
+     */
+    private fun homePlace() = places.value.firstOrNull { it.name.equals("Home", true) }
+
+    /** Minutes from [event]'s place to Home, or null when it can't be measured right now. */
+    private suspend fun measureTripHome(event: TaskBlockEntity): Int? {
+        val home = homePlace() ?: return null
+        val lat = event.latitude ?: return null
+        val lon = event.longitude ?: return null
+        val server = settings.value?.routingServerUrl ?: AppSettingsEntity.DEFAULT_ROUTING_URL
+        return runCatching {
+            ValhallaClient.route(server, LatLng(lat, lon), LatLng(home.latitude, home.longitude), TravelMode.from(event.travelMode))
+        }.getOrNull()?.let { (it.seconds / 60).roundToInt().coerceAtLeast(1) }
+    }
+
+    private suspend fun dropReturnLegs(eventId: Long): List<TaskBlockEntity> =
+        tasks.value.filter { it.isReturnLegOf(eventId) }.onEach {
+            repository.deleteTask(it)
+            repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(it.id))
+            LeaveAlertWorker.dismiss(getApplication(), com.example.domain.travel.TravelTargets.taskKey(it.id))
+        }
+
+    private suspend fun syncReturnLeg(event: TaskBlockEntity, wanted: Boolean, measuredMinutes: Int? = null) {
+        val existing = tasks.value.filter { it.isReturnLegOf(event.id) }
+        val home = homePlace()
+        val atHome = home != null && event.latitude == home.latitude && event.longitude == home.longitude
+        if (!wanted || home == null || atHome || event.latitude == null || event.longitude == null || event.isBacklog ||
+            event.calendarSource != "LOCAL") {
+            dropReturnLegs(event.id)
+            return
+        }
+        val mode = TravelMode.from(event.travelMode)
+        val travel = measuredMinutes ?: existing.firstOrNull()?.travelTimeMinutes ?: 20
+        val leaveAt = event.startTimeMinutes + event.durationMinutes
+        val date = Dates.parseOrNull(event.dateString)!!.atStartOfDay().plusMinutes((leaveAt + travel).toLong())
+        val leg = (existing.firstOrNull() ?: TaskBlockEntity(title = RETURN_TITLE, dateString = event.dateString, startTimeMinutes = 0, durationMinutes = 15)).copy(
+            title = RETURN_TITLE,
+            category = "Home",
+            dateString = Dates.format(date.toLocalDate()),
+            startTimeMinutes = date.hour * 60 + date.minute,
+            durationMinutes = 15,
+            isPinned = true,
+            parentTaskId = event.id,
+            location = home.name,
+            formattedAddress = home.address,
+            latitude = home.latitude,
+            longitude = home.longitude,
+            originLocation = event.location,
+            travelMode = mode.name,
+            travelTimeMinutes = travel,
+            leaveAlertMinutes = 0,
+            isCompleted = false
+        )
+        if (leg.id == 0L) repository.insertTask(leg) else repository.updateTask(leg)
+        existing.drop(1).forEach { repository.deleteTask(it) }
+    }
+
     fun deleteTask(task: TaskBlockEntity) {
+        val editor = _chrome.value.editingTask
         viewModelScope.launch {
+            val legs = dropReturnLegs(task.id)
             repository.deleteTask(task)
             repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(task.id))
-            _chrome.update { it.copy(editingTask = null) }
-            toast("Block deleted", undo = { viewModelScope.launch { repository.insertTask(task) } })
+            _chrome.update { if (it.editingTask === editor) it.copy(editingTask = null) else it }
+            toast("Block deleted", undo = { viewModelScope.launch { repository.insertTask(task); legs.forEach { repository.insertTask(it) }; refreshDeparturesNow() } })
         }
     }
 
     fun toggleTask(task: TaskBlockEntity) {
         viewModelScope.launch {
-            val done = !task.isCompleted
-            repository.updateTask(
-                task.copy(
-                    isCompleted = done,
-                    actualMinutesSpent = if (done && task.actualMinutesSpent == 0) task.durationMinutes else task.actualMinutesSpent
-                )
-            )
-            if (done) {
-                val key = com.example.domain.travel.TravelTargets.taskKey(task.id)
-                repository.clearDeparture(key)
-                LeaveAlertWorker.dismiss(getApplication(), key)
-            }
+            repository.toggleTask(task)
         }
     }
 
     fun moveToBacklog(task: TaskBlockEntity) {
         viewModelScope.launch {
             repository.updateTask(task.copy(isBacklog = true))
-            toast("Moved to Backlog", undo = { viewModelScope.launch { repository.updateTask(task) } })
+            val legs = dropReturnLegs(task.id)
+            toast("Moved to Backlog", undo = { viewModelScope.launch { repository.updateTask(task); legs.forEach { repository.insertTask(it) } } })
         }
     }
 
@@ -387,19 +468,26 @@ class PlannerViewModel(
      */
     fun quickAdd(text: String, fallback: ReminderEntity) {
         // One reading at a time; while an earlier one waits for review, save this one as typed.
-        if (!ai.isActive || _chrome.value.pendingTask != null || _chrome.value.pendingReminder != null) {
+        if (_chrome.value.pendingTask != null || _chrome.value.pendingReminder != null) {
             saveReminder(fallback, close = false); return
         }
         if (_chrome.value.aiBusy) return
         _chrome.update { it.copy(aiBusy = true) }
         viewModelScope.launch {
             val proposal = try {
-                runCatching {
-                    assistant.smartAdd(text) ?: ai.offline.smartAdd(text, places.value.map { it.name })
-                }.getOrNull()?.let { p ->
+                val names = places.value.map { it.name }
+                // Rules first: they are instant and never invent a time. The model only weighs in
+                // on lines the rules leave as a plain reminder.
+                val rules = runCatching { ai.offline.smartAdd(text, names, useModel = false) }.getOrNull()
+                (rules ?: if (ai.isActive) runCatching { assistant.smartAdd(text) ?: ai.offline.smartAdd(text, names) }.getOrNull() else null)
+                    ?.let { p ->
                     val savedPlace = p.place?.let { name -> places.value.firstOrNull { it.name.equals(name, ignoreCase = true) } }
-                    val found = p.place?.takeIf { savedPlace == null }
-                        ?.let { runCatching { OpenStreetMapGeocodingService.resolveLocation(it) }.getOrNull() }
+                    val found = p.place?.takeIf { savedPlace == null }?.let { name ->
+                        // Searched near you (or Home), so "Nopa" is the one in town, not abroad.
+                        val near = runCatching { com.example.domain.location.Locations.current(getApplication(), 2_500)?.point }.getOrNull()
+                            ?: homePlace()?.let { LatLng(it.latitude, it.longitude) }
+                        runCatching { OpenStreetMapGeocodingService.resolveNear(name, near) }.getOrNull()
+                    }
                     Triple(p, savedPlace, found)
                 }
             } finally {
@@ -436,6 +524,7 @@ class PlannerViewModel(
                     val start = p.dueAt
                     val block = TaskBlockEntity(
                             title = p.title,
+                            category = CategoryClassifier.classify(p.title, p.place.orEmpty()),
                             dateString = Dates.format(start.toLocalDate()),
                             startTimeMinutes = start.hour * 60 + start.minute,
                             durationMinutes = p.durationMinutes,
@@ -455,9 +544,10 @@ class PlannerViewModel(
     }
 
     fun saveReminder(reminder: ReminderEntity, announce: Boolean = true, close: Boolean = true) {
+        val editor = _chrome.value.editingReminder
         viewModelScope.launch {
             val id = repository.saveReminder(reminder)
-            if (close) _chrome.update { it.copy(editingReminder = null) }
+            if (close) _chrome.update { if (it.editingReminder === editor) it.copy(editingReminder = null) else it }
             if (announce && reminder.id == 0L) {
                 toast("Reminder added", undo = { viewModelScope.launch { repository.deleteReminder(id) } })
             }
@@ -476,9 +566,10 @@ class PlannerViewModel(
     }
 
     fun deleteReminder(reminder: ReminderEntity) {
+        val editor = _chrome.value.editingReminder
         viewModelScope.launch {
             repository.deleteReminder(reminder.id)
-            _chrome.update { it.copy(editingReminder = null) }
+            _chrome.update { if (it.editingReminder === editor) it.copy(editingReminder = null) else it }
             toast("Reminder deleted", undo = { viewModelScope.launch { repository.saveReminder(reminder.copy(id = 0)) } })
         }
     }
@@ -502,6 +593,12 @@ class PlannerViewModel(
     fun savePlace(name: String, address: String, lat: Double, lon: Double, id: Long = 0L) {
         viewModelScope.launch {
             repository.savePlace(SavedPlaceEntity(id = id, name = name, address = address, latitude = lat, longitude = lon))
+            if (name.equals("Home", true)) {
+                tasks.value.filter { it.title == RETURN_TITLE && it.parentTaskId != null && !it.isCompleted }
+                    .forEach { repository.updateTask(it.copy(latitude = lat, longitude = lon, formattedAddress = address)) }
+                repository.clearEstimatedDepartures()
+                refreshDeparturesNow()
+            }
             toast("Saved $name")
         }
     }
@@ -605,7 +702,7 @@ class PlannerViewModel(
                     productivityScore = if (todays.isEmpty()) 0 else todays.count { it.isCompleted } * 100 / todays.size
                 )
             )
-            returnToBacklog.forEach { repository.updateTask(it.copy(isBacklog = true)) }
+            returnToBacklog.forEach { repository.updateTask(it.copy(isBacklog = true)); dropReturnLegs(it.id) }
             _chrome.update { it.copy(wrapupOpen = false) }
         }
     }

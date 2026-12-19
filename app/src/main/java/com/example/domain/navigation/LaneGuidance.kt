@@ -28,8 +28,8 @@ enum class LaneDirection {
             "right" -> RIGHT
             "sharp right", "sharpright" -> SHARP_RIGHT
             "uturn", "u-turn", "u turn", "reverse" -> UTURN
-            "merge to left", "merge left", "merge_to_left" -> MERGE_LEFT
-            "merge to right", "merge right", "merge_to_right" -> MERGE_RIGHT
+            "merge to left", "merge left", "mergetoleft", "mergeleft" -> MERGE_LEFT
+            "merge to right", "merge right", "mergetoright", "mergeright" -> MERGE_RIGHT
             else -> UNKNOWN
         }
     }
@@ -48,7 +48,7 @@ object LaneGuidance {
                 recommended = active,
                 activeDirection = if (active) {
                     activeTurn
-                        ?: parsed.singleOrNull()
+                        ?: parsed.filterNot { it == LaneDirection.UNKNOWN }.singleOrNull()
                 } else null
             )
         }

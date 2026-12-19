@@ -25,19 +25,55 @@ object ReminderScheduler {
     private const val ALL_DAY_ALERT_MINUTES = 9 * 60
 
     fun sync(context: Context, reminder: ReminderEntity) {
-        cancel(context, reminder.id)
+        // Re-arming an overdue reminder (boot, time-zone change, checklist tick) must not dismiss
+        // the notification the user is still looking at. Once it is completed, or moved to a later
+        // time (edited, snoozed, a repeat advanced to its next occurrence), that alert is stale.
+        disarm(context, reminder.id)
+        val at = alertTimeMillis(reminder)
+        if (reminder.isCompleted || at == null || at > System.currentTimeMillis()) {
+            AppNotifications.cancel(context, AppNotifications.reminderNotificationId(reminder.id))
+        }
         if (reminder.isCompleted) return
         scheduleAlarm(context, reminder)
         registerGeofence(context, reminder)
     }
 
     fun cancel(context: Context, reminderId: Long) {
+        disarm(context, reminderId)
+        AppNotifications.cancel(context, AppNotifications.reminderNotificationId(reminderId))
+    }
+
+    private fun disarm(context: Context, reminderId: Long) {
         val alarms = context.getSystemService(AlarmManager::class.java)
         alarms.cancel(alarmIntent(context, reminderId))
         runCatching {
             LocationServices.getGeofencingClient(context).removeGeofences(listOf(geofenceId(reminderId)))
         }
-        AppNotifications.cancel(context, AppNotifications.reminderNotificationId(reminderId))
+    }
+
+    /** Longest a reminder can have been overdue at boot and still be worth announcing. */
+    const val MISSED_WINDOW_MILLIS = 24 * 60 * 60_000L
+    private const val FIRED_PREFS = "timely_reminder_fired"
+
+    /** Remember that the alert for this reminder's current alert time has been posted. */
+    fun markFired(context: Context, reminder: ReminderEntity) {
+        val at = alertTimeMillis(reminder) ?: return
+        context.getSharedPreferences(FIRED_PREFS, Context.MODE_PRIVATE).edit().putLong("r${reminder.id}", at).apply()
+    }
+
+    /** Open reminders whose alert time passed while the device was off and were never announced. */
+    fun missedReminders(reminders: List<ReminderEntity>, now: Long, firedAt: (Long) -> Long?): List<ReminderEntity> =
+        reminders.filter { r ->
+            val at = alertTimeMillis(r) ?: return@filter false
+            !r.isCompleted && at <= now && now - at <= MISSED_WINDOW_MILLIS && firedAt(r.id) != at
+        }
+
+    /** After a reboot, alarms that were due while off never rang: announce them now. */
+    fun postMissed(context: Context, reminders: List<ReminderEntity>, now: Long = System.currentTimeMillis()) {
+        val prefs = context.getSharedPreferences(FIRED_PREFS, Context.MODE_PRIVATE)
+        for (r in missedReminders(reminders, now) { id -> prefs.getLong("r$id", -1L).takeIf { it >= 0 } }) {
+            if (AppNotifications.postReminder(context, r.id, r.title, reminderBody(r))) markFired(context, r)
+        }
     }
 
     fun alertTimeMillis(reminder: ReminderEntity): Long? {

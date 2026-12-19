@@ -48,11 +48,11 @@ internal fun DaySetup(
             }
             DayBar(start, end)
             TimeControl("Starts") {
-                Stepper(start, onStart, 0..(end - 60), 30, Dates::formatTime)
+                Stepper(start, onStart, 0..(end - 60), 30, "start time") { Dates.formatTime(it) }
             }
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(TimelyColors.Divider))
             TimeControl("Ends") {
-                Stepper(end, onEnd, (start + 60)..1439, 30, Dates::formatTime)
+                Stepper(end, onEnd, (start + 60)..1439, 30, "end time") { Dates.formatTime(it) }
             }
         }
     }
@@ -60,7 +60,7 @@ internal fun DaySetup(
     GlassCard(Modifier.fillMaxWidth()) {
         Column {
             TimeControl("Arrive early by", minRowWidth = 280.dp) {
-                Stepper(buffer, onBuffer, 0..60, 5) { "$it min" }
+                Stepper(buffer, onBuffer, 0..60, 5, "arrive early") { "$it min" }
             }
             Spacer(Modifier.height(Space.s))
             Row(

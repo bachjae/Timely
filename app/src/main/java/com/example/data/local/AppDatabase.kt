@@ -16,7 +16,7 @@ import androidx.room.RoomDatabase
         SavedPlaceEntity::class,
         DepartureEstimateEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -44,7 +44,7 @@ abstract class AppDatabase : RoomDatabase() {
                 )
                     // v5 -> v6 keeps every task, habit, ritual and calendar; only the old mascot
                     // tables go. Anything older than v5 was never shipped outside demos.
-                    .addMigrations(Migrations.MIGRATION_5_6)
+                    .addMigrations(Migrations.MIGRATION_5_6, Migrations.MIGRATION_6_7)
                     .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4)
                     .build()
                     .also { INSTANCE = it }

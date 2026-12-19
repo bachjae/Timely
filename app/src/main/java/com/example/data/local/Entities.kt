@@ -10,7 +10,7 @@ data class TaskBlockEntity(
     val id: Long = 0,
     val title: String,
     val description: String = "",
-    val category: String = "Work", // "Essential", "Deep Work", "Work", "Health", "Exercise", "Home", "Relationship"
+    val category: String = "Essential", // "Essential", "Deep Work", "Work", "Health", "Exercise", "Home", "Relationship"
     val dateString: String, // "YYYY-MM-DD" e.g., "2026-08-20"
     val startTimeMinutes: Int, // 0 - 1440 (e.g. 540 = 9:00 AM)
     val durationMinutes: Int, // e.g. 60
@@ -162,11 +162,15 @@ data class ReminderEntity(
     val dueAtMillis: Long? = null,
     /** True when only the date matters (no time of day). */
     val isAllDay: Boolean = false,
-    /** NONE, DAILY, WEEKLY, MONTHLY, YEARLY, or EVERY_N_DAYS. */
+    /** NONE, DAILY, WEEKLY, MONTHLY, YEARLY, EVERY_N_DAYS, EVERY_N_WEEKS or EVERY_N_MONTHS (see Repeat). */
     val repeatRule: String = REPEAT_NONE,
     /** For WEEKLY: comma-separated ISO weekdays (1 = Monday). For EVERY_N_DAYS: N. */
     val repeatDetail: String = "",
     val repeatUntilMillis: Long? = null,
+    /** While a repeating reminder is snoozed: the due time it was snoozed from, so repeats stay on schedule. */
+    val repeatAnchorMillis: Long? = null,
+    /** Whether the reminder was all-day before that snooze. */
+    val repeatAnchorAllDay: Boolean = false,
     val placeName: String = "",
     val placeAddress: String = "",
     val placeLatitude: Double? = null,

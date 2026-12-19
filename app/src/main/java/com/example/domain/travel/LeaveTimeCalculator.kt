@@ -53,7 +53,7 @@ object LeaveTimeCalculator {
         zone: ZoneId = ZoneId.systemDefault()
     ): Plan {
         val rawMinutes = rawTravelSeconds / 60.0
-        val unadjustedDeparture = arrival.atZone(zone).minusSeconds((rawTravelSeconds + bufferMinutes * 60).toLong())
+        val unadjustedDeparture = arrival.atZone(zone).minusNanos(((rawTravelSeconds + bufferMinutes * 60.0) * 1e9).toLong())
         val rush = mode == TravelMode.DRIVING && !trafficAdjusted && isRushHour(unadjustedDeparture.toLocalDateTime())
         val travel = ceil(rawMinutes * (if (rush) RUSH_HOUR_FACTOR else 1.0) - 1e-9).toInt().coerceAtLeast(1)
         val departure = arrival.atZone(zone).minusMinutes((travel + bufferMinutes).toLong()).toLocalDateTime()
@@ -62,8 +62,8 @@ object LeaveTimeCalculator {
 
     /** Whole minutes until departure, rounded up so "Leave in 1 min" never shows at 0:59 late. */
     fun minutesUntilDeparture(plan: Plan, now: LocalDateTime): Int {
-        val seconds = Duration.between(now.atZone(plan.zone).toInstant(), plan.departureInstant).seconds
-        return if (seconds <= 0) (seconds / 60).toInt() else ceil(seconds / 60.0).toInt()
+        val remaining = Duration.between(now.atZone(plan.zone).toInstant(), plan.departureInstant)
+        return ceil((remaining.seconds + remaining.nano / 1e9) / 60.0).toInt()
     }
 
     fun stage(plan: Plan, now: LocalDateTime): Stage {

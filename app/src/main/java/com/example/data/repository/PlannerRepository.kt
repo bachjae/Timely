@@ -11,7 +11,9 @@ import com.example.data.local.HabitEntity
 import com.example.data.local.ReminderEntity
 import com.example.data.local.SavedPlaceEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.data.remote.LatLng
 import com.example.data.remote.ValhallaClient
+import com.example.domain.ai.PlanVerifier
 import com.example.domain.engine.AutoSchedulerEngine
 import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.DeviceCalendarReader
@@ -89,14 +91,37 @@ class PlannerRepository(
     suspend fun insertTasks(tasks: List<TaskBlockEntity>) =
         taskDao.insertTasks(tasks)
 
+    suspend fun toggleTask(task: TaskBlockEntity) {
+        val key = TravelTargets.taskKey(task.id)
+        val done = database.withTransaction {
+            val current = taskDao.getTaskById(task.id) ?: return@withTransaction false
+            val completing = !current.isCompleted
+            taskDao.updateTask(current.copy(
+                isCompleted = completing,
+                actualMinutesSpent = if (completing && current.actualMinutesSpent == 0) {
+                    current.durationMinutes
+                } else current.actualMinutesSpent
+            ))
+            if (completing) departureDao.delete(key)
+            completing
+        }
+        if (done) LeaveAlertWorker.dismiss(appContext, key)
+    }
+
     suspend fun updateTask(task: TaskBlockEntity) =
         taskDao.updateTask(task)
 
     suspend fun deleteTask(task: TaskBlockEntity) =
-        taskDao.deleteTask(task)
+        deleteTaskById(task.id)
 
-    suspend fun deleteTaskById(id: Long) =
-        taskDao.deleteTaskById(id)
+    suspend fun deleteTaskById(id: Long) {
+        val key = TravelTargets.taskKey(id)
+        database.withTransaction {
+            taskDao.deleteTaskById(id)
+            departureDao.delete(key)
+        }
+        LeaveAlertWorker.dismiss(appContext, key)
+    }
 
     suspend fun insertHabit(habit: HabitEntity): Long =
         habitDao.insertHabit(habit)
@@ -110,31 +135,27 @@ class PlannerRepository(
     suspend fun saveRitual(ritual: DailyRitualEntity) =
         ritualDao.insertOrUpdate(ritual)
 
-    suspend fun runAutoScheduleForDate(dateString: String) {
-        val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
-        val backlogTasks = taskDao.getBacklogTasks().firstOrNull() ?: emptyList()
+    suspend fun runAutoScheduleForDate(dateString: String) = database.withTransaction {
+        val inputs = taskDao.planInputs(dateString)
+        val (backlog, scheduled) = inputs.partition { it.isBacklog }
+        val fixed = scheduled.filter { PlanVerifier.isFixed(it) }.associateBy { it.id }
         val habits = habitDao.getAllHabits().firstOrNull() ?: emptyList()
         val settings = settingsDao.getSettings() ?: AppSettingsEntity()
 
         val autoScheduled = AutoSchedulerEngine.autoScheduleDay(
             dateString = dateString,
-            currentScheduled = currentTasks,
-            backlogTasks = backlogTasks,
+            currentScheduled = scheduled.map { if (it.id in fixed) it.copy(isPinned = true) else it },
+            backlogTasks = backlog.map { it.copy(dateString = dateString) },
             habits = habits,
             allowSplitting = true,
             dayStartMinutes = settings.dayStartMinutes,
             dayEndMinutes = settings.dayEndMinutes
         )
 
-        // Delete old schedule for this date and re-insert updated items
-        taskDao.deleteTasksForDate(dateString)
-        taskDao.insertTasks(autoScheduled)
+        taskDao.insertTasks(autoScheduled.filter { it.id !in fixed })
+        Unit
     }
 
-    /**
-     * Writes an accepted auto-schedule preview. Only the blocks the planner was given ([replaced])
-     * may be removed, so rows it never saw (completed backlog items dated that day) survive.
-     */
     /** What [applyPlan] changed, so [undoPlan] can put back exactly that and nothing else. */
     data class AppliedPlan(
         /** Rows as they were before, for every input the plan changed or removed. */
@@ -192,18 +213,25 @@ class PlannerRepository(
         taskDao.insertTasks(result)
     }
 
-    suspend fun recalculateTravelBuffersForDate(dateString: String) {
-        val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
-        val adjusted = AutoSchedulerEngine.insertTravelBuffers(currentTasks)
-        taskDao.insertTasks(adjusted)
-    }
+    suspend fun recalculateTravelBuffersForDate(dateString: String) =
+        rewriteDay(dateString) { AutoSchedulerEngine.insertTravelBuffers(it) }
 
-    suspend fun shiftDelayedEvent(delayedTaskId: Long, extendedMinutes: Int, dateString: String) {
-        val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
-        val shifted = AutoSchedulerEngine.shiftScheduleForDelayedEvent(delayedTaskId, extendedMinutes, currentTasks)
-        val withBuffers = AutoSchedulerEngine.insertTravelBuffers(shifted)
-        taskDao.insertTasks(withBuffers)
-    }
+    suspend fun shiftDelayedEvent(delayedTaskId: Long, extendedMinutes: Int, dateString: String) =
+        rewriteDay(dateString) {
+            AutoSchedulerEngine.insertTravelBuffers(AutoSchedulerEngine.shiftScheduleForDelayedEvent(delayedTaskId, extendedMinutes, it))
+        }
+
+    /**
+     * Reads a day's blocks, changes them and writes back only the ones that changed, in one
+     * transaction: a tick, a delete or a move made meanwhile is never overwritten by a stale copy.
+     */
+    private suspend fun rewriteDay(dateString: String, change: (List<TaskBlockEntity>) -> List<TaskBlockEntity>) =
+        database.withTransaction {
+            val before = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
+            val byId = before.associateBy { it.id }
+            val changed = change(before).filter { it.id != 0L && byId[it.id] != null && byId[it.id] != it }
+            if (changed.isNotEmpty()) taskDao.insertTasks(changed)
+        }
 
     // --- Connected calendars ---
 
@@ -256,7 +284,15 @@ class PlannerRepository(
     suspend fun getReminder(id: Long): ReminderEntity? = reminderDao.getById(id)
 
     /** Saves and arms the reminder's alarm and geofence. Returns its id. */
-    suspend fun saveReminder(reminder: ReminderEntity): Long {
+    suspend fun saveReminder(input: ReminderEntity): Long {
+        // A new due time or rule set in the editor replaces any snooze anchor.
+        val stored = if (input.id == 0L) null else reminderDao.getById(input.id)
+        val rescheduled = stored == null || stored.dueAtMillis != input.dueAtMillis || stored.repeatRule != input.repeatRule
+        val reminder = if (!rescheduled) input else input.copy(
+            repeatAnchorMillis = null,
+            repeatAnchorAllDay = false,
+            repeatDetail = Repeat.anchoredDetail(input.repeatRule, input.repeatDetail, input.dueAtMillis?.let { Dates.toLocalDateTime(it) })
+        )
         val id = reminderDao.upsert(reminder)
         val saved = reminder.copy(id = if (reminder.id == 0L) id else reminder.id)
         ReminderScheduler.sync(appContext, saved)
@@ -269,50 +305,76 @@ class PlannerRepository(
      * way a recurring reminder should behave.
      */
     suspend fun completeReminder(id: Long) {
-        val r = reminderDao.getById(id) ?: return
-        val due = r.dueAtMillis
-        val next = if (due != null && r.repeatRule != Repeat.NONE) {
-            Repeat.next(
-                Dates.toLocalDateTime(due), r.repeatRule, r.repeatDetail,
-                r.repeatUntilMillis?.let { Dates.toLocalDateTime(it) }
-            )
-        } else null
-        val updated = if (next != null) {
-            r.copy(
-                dueAtMillis = next.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
-                checklist = r.checklist.lines().joinToString("\n") { it.removePrefix("[x] ") }
-            )
-        } else {
-            r.copy(isCompleted = true, completedAtMillis = System.currentTimeMillis())
-        }
-        reminderDao.upsert(updated)
-        ReminderScheduler.sync(appContext, updated)
-        departureDao.delete(TravelTargets.reminderKey(id))
+        val saved = database.withTransaction {
+            val r = reminderDao.getById(id)?.takeUnless { it.isCompleted } ?: return@withTransaction null
+            val due = r.dueAtMillis
+            var detail = r.repeatDetail
+            // The next occurrence still ahead: a daily reminder done 5 days late skips the missed days.
+            val next = if (due != null && r.repeatRule != Repeat.NONE) {
+                val until = r.repeatUntilMillis?.let { Dates.toLocalDateTime(it) }
+                val now = java.time.LocalDateTime.now()
+                // Repeats continue from the scheduled time, not from a snoozed one.
+                val from = Dates.toLocalDateTime(r.repeatAnchorMillis ?: due)
+                // Older reminders on the 29th-31st have no day saved: keep the one they're on.
+                if (r.repeatDetail.isBlank() || (r.repeatRule == Repeat.EVERY_N_MONTHS && ':' !in r.repeatDetail)) {
+                    detail = Repeat.anchoredDetail(r.repeatRule, r.repeatDetail, from)
+                }
+                var n = Repeat.next(from, r.repeatRule, detail, until)
+                var guard = 0
+                while (n != null && !n.isAfter(now) && guard++ < 1_000_000) n = Repeat.next(n, r.repeatRule, detail, until)
+                n
+            } else null
+            val updated = if (next != null) {
+                r.copy(
+                    dueAtMillis = next.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    repeatAnchorMillis = null,
+                    repeatAnchorAllDay = false,
+                    isAllDay = if (r.repeatAnchorMillis != null) r.repeatAnchorAllDay else r.isAllDay,
+                    repeatDetail = detail,
+                    checklist = r.checklist.lines().joinToString("\n") { it.removePrefix("[x] ") }
+                )
+            } else {
+                r.copy(isCompleted = true, completedAtMillis = System.currentTimeMillis(), repeatAnchorMillis = null, repeatAnchorAllDay = false)
+            }
+            reminderDao.upsert(updated)
+            departureDao.delete(TravelTargets.reminderKey(id))
+            updated
+        } ?: return
+        ReminderScheduler.sync(appContext, saved)
         LeaveAlertWorker.dismiss(appContext, TravelTargets.reminderKey(id))
     }
 
     suspend fun reopenReminder(id: Long) {
-        val r = reminderDao.getById(id) ?: return
-        val updated = r.copy(isCompleted = false, completedAtMillis = null)
-        reminderDao.upsert(updated)
+        val updated = database.withTransaction {
+            val r = reminderDao.getById(id) ?: return@withTransaction null
+            r.copy(isCompleted = false, completedAtMillis = null).also { reminderDao.upsert(it) }
+        } ?: return
         ReminderScheduler.sync(appContext, updated)
     }
 
     suspend fun snoozeReminder(id: Long, minutes: Int) {
-        val r = reminderDao.getById(id) ?: return
-        val updated = r.copy(
-            dueAtMillis = System.currentTimeMillis() + minutes * 60_000L,
-            isAllDay = false,
-            isCompleted = false
-        )
-        reminderDao.upsert(updated)
+        val updated = database.withTransaction {
+            val r = reminderDao.getById(id) ?: return@withTransaction null
+            r.copy(
+                dueAtMillis = System.currentTimeMillis() + minutes * 60_000L,
+                repeatAnchorMillis = if (r.repeatRule != Repeat.NONE) r.repeatAnchorMillis ?: r.dueAtMillis else null,
+                repeatAnchorAllDay = if (r.repeatRule == Repeat.NONE) false else if (r.repeatAnchorMillis != null) r.repeatAnchorAllDay else r.isAllDay,
+                isAllDay = false,
+                isCompleted = false,
+                completedAtMillis = null
+            ).also { reminderDao.upsert(it) }
+        } ?: return
         ReminderScheduler.sync(appContext, updated)
     }
 
     suspend fun deleteReminder(id: Long) {
+        val key = TravelTargets.reminderKey(id)
+        database.withTransaction {
+            reminderDao.deleteById(id)
+            departureDao.delete(key)
+        }
         ReminderScheduler.cancel(appContext, id)
-        reminderDao.deleteById(id)
-        departureDao.delete(TravelTargets.reminderKey(id))
+        LeaveAlertWorker.dismiss(appContext, key)
     }
 
     suspend fun rearmAllReminders() {
@@ -350,14 +412,17 @@ class PlannerRepository(
         val nowMillis = System.currentTimeMillis()
         val tasks = taskDao.getAllTasks().firstOrNull().orEmpty()
         val reminders = reminderDao.getOpen()
-        val targets = TravelTargets.from(tasks, reminders, settings.leaveBufferMinutes, now)
+        // A week ahead, so the calendar can show "Leave by" on coming days too. Only the next
+        // few hours are re-measured on every pass; later trips keep their first measurement.
+        val targets = TravelTargets.from(tasks, reminders, settings.leaveBufferMinutes, now, horizonHours = 7 * 24)
+        val home = placeDao.getAll().firstOrNull { it.name.equals("Home", true) }?.let { LatLng(it.latitude, it.longitude) }
 
         val previous = departureDao.getAll().associateBy { it.targetKey }
         val fix = if (allowNetwork) Locations.current(appContext) else null
         val engine = DepartureEngine(route = { from, to, mode ->
             if (allowNetwork) ValhallaClient.route(settings.routingServerUrl, from, to, mode) else null
         })
-        val fresh = engine.refresh(targets, previous, fix, now, nowMillis)
+        val fresh = engine.refresh(targets, previous, fix, now, nowMillis, home)
 
         val keep = fresh.map { it.targetKey }.toSet()
         previous.keys.filter { it !in keep }.forEach { departureDao.delete(it) }
@@ -366,4 +431,6 @@ class PlannerRepository(
     }
 
     suspend fun clearDeparture(targetKey: String) = departureDao.delete(targetKey)
+
+    suspend fun clearEstimatedDepartures() = departureDao.deleteEstimated()
 }

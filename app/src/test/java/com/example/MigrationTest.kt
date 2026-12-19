@@ -37,7 +37,7 @@ class MigrationTest {
         }
 
         val room = Room.databaseBuilder(context, AppDatabase::class.java, file.absolutePath)
-            .addMigrations(Migrations.MIGRATION_5_6)
+            .addMigrations(Migrations.MIGRATION_5_6, Migrations.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 

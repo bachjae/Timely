@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon mark: a dial whose two hands form a tick. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Dial ring, inside the 66 dp safe zone. -->
+    <path
+        android:pathData="M54,31a23,23 0,1 1,0 46a23,23 0,1 1,0 -46z"
+        android:strokeWidth="3.4"
+        android:strokeColor="#FFF8F8F8"
+        android:fillColor="#00000000" />
+    <!-- Hour marks at 12, 3, 6 and 9. -->
+    <path
+        android:pathData="M54,35.5v3.5M72.5,54h-3.5M54,72.5v-3.5M35.5,54h3.5"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeColor="#99F8F8F8"
+        android:fillColor="#00000000" />
+    <!-- Hour hand (short arm of the tick) and minute hand (long arm), meeting at the pivot. -->
+    <path
+        android:pathData="M45.5,51L53,58.5L66.5,43"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#FFF8F8F8"
+        android:fillColor="#00000000" />
+</vector>

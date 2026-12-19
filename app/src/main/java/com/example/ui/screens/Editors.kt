@@ -48,6 +48,8 @@ import com.example.LocalPermissions
 import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.LatLng
+import com.example.domain.isReturnLegOf
+import com.example.domain.reminders.CategoryClassifier
 import com.example.domain.location.Locations
 import com.example.domain.reminders.Repeat
 import com.example.domain.time.Dates
@@ -141,7 +143,8 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, sho
             isAllDay = hasDate && allDay,
             repeatRule = if (hasDate) repeat else Repeat.NONE,
             repeatDetail = if (hasDate) repeatDetail else "",
-            placeName = if (placePoint != null) placeName else "",
+            // A place that couldn't be found on the map keeps its name, without an arrival alert.
+            placeName = placeName.trim(),
             placeAddress = if (placePoint != null) placeAddress else "",
             placeLatitude = placePoint?.latitude,
             placeLongitude = placePoint?.longitude,
@@ -186,10 +189,16 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, sho
                 modifier = Modifier.bringIntoViewRequester(repeatRequest),
                 horizontalArrangement = Arrangement.spacedBy(Space.xs)
             ) {
-                listOf(Repeat.NONE to "Never", Repeat.DAILY to "Daily", Repeat.WEEKLY to "Weekly", Repeat.MONTHLY to "Monthly", Repeat.YEARLY to "Yearly").forEach { (rule, label) ->
+                val basic = listOf(Repeat.NONE to "Never", Repeat.DAILY to "Daily", Repeat.WEEKLY to "Weekly", Repeat.MONTHLY to "Monthly", Repeat.YEARLY to "Yearly")
+                // A repeat typed in quick add ("every other week") keeps its own chip, so it isn't lost.
+                if (basic.none { it.first == repeat }) TimelyChip(Repeat.label(repeat, repeatDetail), selected = true, onClick = {})
+                basic.forEach { (rule, label) ->
                     TimelyChip(label, selected = repeat == rule, onClick = {
-                        repeat = rule
-                        repeatDetail = if (rule == Repeat.WEEKLY) date.dayOfWeek.value.toString() else ""
+                        // Tapping the rule already chosen keeps its picked weekdays.
+                        if (repeat != rule) {
+                            repeat = rule
+                            repeatDetail = if (rule == Repeat.WEEKLY) date.dayOfWeek.value.toString() else ""
+                        }
                     })
                 }
             }
@@ -238,15 +247,16 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity, sho
         checklist.forEachIndexed { i, line ->
             val done = line.startsWith("[x] ")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconAction(if (done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, if (done) "Uncheck" else "Check", {
+                IconAction(if (done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, (if (done) "Uncheck " else "Check ") + line.removePrefix("[x] "), {
                     checklist[i] = if (done) line.removePrefix("[x] ") else "[x] $line"
                 }, size = 20.dp)
                 Text(line.removePrefix("[x] "), style = TimelyType.Body, color = if (done) TimelyColors.TextMuted else TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
-                IconAction(Icons.Rounded.Close, "Remove item", { checklist.removeAt(i) }, tint = TimelyColors.TextMuted, size = 18.dp)
+                IconAction(Icons.Rounded.Close, "Remove " + line.removePrefix("[x] "), { checklist.removeAt(i) }, tint = TimelyColors.TextMuted, size = 18.dp)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TimelyField(newItem, { newItem = it }, "", Modifier.weight(1f), placeholder = "Add item", requestFocus = shortcut == ReminderShortcut.CHECKLIST)
+            TimelyField(newItem, { newItem = it }, "", Modifier.weight(1f), placeholder = "Add item", requestFocus = shortcut == ReminderShortcut.CHECKLIST,
+                onDone = { if (newItem.isNotBlank()) { checklist.add(newItem.trim()); newItem = "" } })
             IconAction(Icons.Rounded.Add, "Add item", { if (newItem.isNotBlank()) { checklist.add(newItem.trim()); newItem = "" } })
         }
 
@@ -302,6 +312,8 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     var title by rememberSaveable(original) { mutableStateOf(original.title) }
     var notes by rememberSaveable(original) { mutableStateOf(original.notes) }
     var category by rememberSaveable(original) { mutableStateOf(original.category) }
+    // New blocks follow the title ("gym" -> Exercise) until a category is picked by hand.
+    var categoryPicked by rememberSaveable(original) { mutableStateOf(original.id != 0L) }
     var date by rememberSaveable(original) {
         mutableStateOf(Dates.parseOrNull(original.dateString)?.takeIf { !original.isBacklog } ?: LocalDate.now())
     }
@@ -309,13 +321,23 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     var duration by rememberSaveable(original) { mutableStateOf(original.durationMinutes) }
     var pinned by rememberSaveable(original) { mutableStateOf(original.isPinned) }
     var location by rememberSaveable(original) { mutableStateOf(original.location) }
+    LaunchedEffect(title, location) {
+        if (!categoryPicked && title.isNotBlank()) category = CategoryClassifier.classify(title, location)
+    }
     var point by rememberSaveable(original, stateSaver = LatLngSaver) { mutableStateOf(if (original.latitude != null && original.longitude != null) LatLng(original.latitude, original.longitude) else null) }
     var address by rememberSaveable(original) { mutableStateOf(original.formattedAddress.orEmpty()) }
     var mode by rememberSaveable(original) { mutableStateOf(TravelMode.from(original.travelMode)) }
+    val tasks by planner.tasks.collectAsState()
+    var returnHome by rememberSaveable(original) { mutableStateOf(original.id != 0L && tasks.any { it.isReturnLegOf(original.id) }) }
     var buffer by rememberSaveable(original) { mutableStateOf(original.leaveAlertMinutes) }
     var pickDate by rememberSaveable(original) { mutableStateOf(false) }
     var pickTime by rememberSaveable(original) { mutableStateOf(false) }
     val isCalendar = original.calendarSource != "LOCAL"
+    val home = places.firstOrNull { it.name.equals("Home", true) }
+    // Not for Home itself (by name or by point), nor for calendar imports, which are
+    // replaced on every sync.
+    val atHome = location.equals("Home", true) ||
+        (home != null && point?.latitude == home.latitude && point?.longitude == home.longitude)
 
     fun build() = original.copy(
         title = title.trim(), notes = notes.trim(), category = category,
@@ -338,7 +360,7 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
                     }
                 }
                 PrimaryButton("Save", {
-                    planner.saveTask(build())
+                    planner.saveTask(build(), returnHome = returnHome && point != null && !atHome)
                     if (point != null && !Locations.hasPrecise(context)) permissions.location()
                     permissions.notifications()
                 }, Modifier.weight(1f), enabled = title.isNotBlank())
@@ -356,13 +378,13 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
         PickerRow("Starts", Dates.formatTime(start), { pickTime = true })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Duration", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-            Stepper(duration, { duration = it }, 5..600, 5, Dates::formatDuration)
+            Stepper(duration, { duration = it }, 5..600, 5, "duration", Dates::formatDuration)
         }
         ToggleRow("Pin to this time", pinned, { pinned = it }, supporting = "Auto-plan won't move it")
 
         Text("Category", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.s, bottom = Space.xs))
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            categories.forEach { c -> TimelyChip(c, selected = category == c, onClick = { category = c }) }
+            categories.forEach { c -> TimelyChip(c, selected = category == c, onClick = { category = c; categoryPicked = true }) }
         }
 
         Divider()
@@ -370,7 +392,7 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
         PlaceSearchField(
             "Location", location,
             places.map { PickedPlace(it.name, it.address, LatLng(it.latitude, it.longitude)) },
-            onPick = { location = it.name; address = it.address; point = it.point },
+            onPick = { location = it.name; address = it.address; point = it.point; if (it.name.equals("Home", true)) returnHome = false },
             onClear = { point = null; location = ""; address = "" }
         )
         if (point != null) {
@@ -381,7 +403,18 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
                     Text("Arrive early by", style = TimelyType.Body, color = TimelyColors.TextSecondary)
                     Text("Leave alerts include this buffer", style = TimelyType.Caption, color = TimelyColors.TextMuted)
                 }
-                Stepper(buffer, { buffer = it }, 0..60, 5) { "$it min" }
+                Stepper(buffer, { buffer = it }, 0..60, 5, "buffer") { "$it min" }
+            }
+            if (!atHome && original.calendarSource == "LOCAL") {
+                ToggleRow(
+                    "Head home after", returnHome, { on ->
+                        if (on && home == null) {
+                            planner.toast("Add your home address first")
+                            planner.openProfile(true); planner.openProfilePage(com.example.ui.viewmodel.ProfilePage.PLACES)
+                        } else returnHome = on
+                    },
+                    supporting = if (home == null) "Add Home in You › Places" else "Adds the trip home and tells you when to leave"
+                )
             }
         }
 

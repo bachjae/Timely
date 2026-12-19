@@ -34,6 +34,14 @@ object Migrations {
         }
     }
 
+    /** v6 -> v7: reminders remember the due time a snooze moved them from. */
+    val MIGRATION_6_7 = object : Migration(6, 7) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `reminders` ADD COLUMN `repeatAnchorMillis` INTEGER")
+            db.execSQL("ALTER TABLE `reminders` ADD COLUMN `repeatAnchorAllDay` INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
     // Copied from Room's generated schema for v6, so the migrated database validates exactly.
     internal const val CREATE_SETTINGS_V6 = "CREATE TABLE IF NOT EXISTS `app_settings` (`id` INTEGER NOT NULL, `dayStartMinutes` INTEGER NOT NULL, `dayEndMinutes` INTEGER NOT NULL, `defaultFocusMinutes` INTEGER NOT NULL, `notificationsEnabled` INTEGER NOT NULL, `taskRemindersEnabled` INTEGER NOT NULL, `reminderLeadMinutes` INTEGER NOT NULL, `autoSyncCalendarsEnabled` INTEGER NOT NULL, `privacyMaskingEnabled` INTEGER NOT NULL, `onboardingCompleted` INTEGER NOT NULL, `leaveBufferMinutes` INTEGER NOT NULL DEFAULT 10, `routingServerUrl` TEXT NOT NULL DEFAULT 'https://valhalla1.openstreetmap.de', `displayName` TEXT NOT NULL DEFAULT '', `lastKickoffPromptDate` TEXT NOT NULL DEFAULT '', `lastWrapupPromptDate` TEXT NOT NULL DEFAULT '', PRIMARY KEY(`id`))"
     internal const val CREATE_REMINDERS_V6 = "CREATE TABLE IF NOT EXISTS `reminders` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `notes` TEXT NOT NULL, `dueAtMillis` INTEGER, `isAllDay` INTEGER NOT NULL, `repeatRule` TEXT NOT NULL, `repeatDetail` TEXT NOT NULL, `repeatUntilMillis` INTEGER, `placeName` TEXT NOT NULL, `placeAddress` TEXT NOT NULL, `placeLatitude` REAL, `placeLongitude` REAL, `placeTrigger` TEXT NOT NULL, `placeRadiusMeters` INTEGER NOT NULL, `imageUri` TEXT NOT NULL, `checklist` TEXT NOT NULL, `isCompleted` INTEGER NOT NULL, `completedAtMillis` INTEGER, `createdAtMillis` INTEGER NOT NULL)"
