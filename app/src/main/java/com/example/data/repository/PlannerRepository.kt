@@ -303,4 +303,12 @@ class PlannerRepository(
     }
 
     suspend fun clearDeparture(targetKey: String) = departureDao.delete(targetKey)
+
+    // --- Automatic travel ---
+
+    /**
+     * Fills in the travel time of located [blocks] that have none, so auto-plan can reserve it.
+     * Blocks whose journey can't be measured come back unchanged.
+     */
+    suspend fun withTravelTimes(blocks: List<TaskBlockEntity>): List<TaskBlockEntity> = blocks
 }

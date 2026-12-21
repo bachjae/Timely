@@ -66,7 +66,11 @@ class Permissions(
     val notifications: () -> Unit,
     val calendar: () -> Unit,
     val location: () -> Unit,
-    val backgroundLocation: () -> Unit
+    val backgroundLocation: () -> Unit,
+    /** Timely's own page in system settings, for a permission that was permanently denied. */
+    val openAppSettings: () -> Unit = {},
+    /** The system Location switch. */
+    val openLocationSettings: () -> Unit = {}
 )
 
 val LocalPermissions = staticCompositionLocalOf { Permissions({}, {}, {}, {}) }

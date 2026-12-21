@@ -65,7 +65,9 @@ data class AutoSchedulePreview(
     val moves: List<Pair<TaskBlockEntity?, TaskBlockEntity>>,
     val unplaced: Int,
     /** Set when the on-device model proposed the plan, e.g. "AI placed 4 · 1 rejected by checks". */
-    val aiNote: String? = null
+    val aiNote: String? = null,
+    /** The journeys this plan leaves time for, in order. */
+    val legs: List<com.example.domain.travel.TravelLeg> = emptyList()
 )
 
 data class UiChrome(
