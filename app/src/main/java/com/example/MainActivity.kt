@@ -1,9 +1,12 @@
 package com.example
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -66,7 +69,11 @@ class Permissions(
     val notifications: () -> Unit,
     val calendar: () -> Unit,
     val location: () -> Unit,
-    val backgroundLocation: () -> Unit
+    val backgroundLocation: () -> Unit,
+    /** Timely's own page in system settings, for a permission that was permanently denied. */
+    val openAppSettings: () -> Unit = {},
+    /** The system Location switch. */
+    val openLocationSettings: () -> Unit = {}
 )
 
 val LocalPermissions = staticCompositionLocalOf { Permissions({}, {}, {}, {}) }
@@ -85,8 +92,15 @@ class MainActivity : ComponentActivity() {
     private val calendarPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         planner.scanDeviceCalendars()
     }
-    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        map.locate()
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        // An empty result means the request was interrupted, not answered.
+        if (result.isNotEmpty()) {
+            map.onPermissionResult(
+                granted = result.values.any { it },
+                canAskAgain = shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                    shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+        }
         planner.refreshDeparturesNow()
         LeaveAlertWorker.enqueue(applicationContext, 0)
     }
@@ -103,7 +117,9 @@ class MainActivity : ComponentActivity() {
         AppNotifications.ensureChannels(applicationContext)
         BackgroundWork.schedule(applicationContext)
         LeaveAlertWorker.enqueue(applicationContext, 0)
-        handleIntent(intent)
+        // A recreated activity, or one reopened from Recents, carries an intent already acted on.
+        val replayed = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!replayed) handleIntent(intent)
 
         val permissions = Permissions(
             notifications = {
@@ -115,7 +131,9 @@ class MainActivity : ComponentActivity() {
             },
             backgroundLocation = {
                 if (Build.VERSION.SDK_INT >= 29) backgroundLocationPermission.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-            }
+            },
+            openAppSettings = { runCatching { startActivity(appSettingsIntent(this)) } },
+            openLocationSettings = { runCatching { startActivity(locationSettingsIntent()) } }
         )
 
         setContent {
@@ -141,19 +159,32 @@ class MainActivity : ComponentActivity() {
     /** "Navigate" from a leave alert opens the map on that destination. */
     private fun handleIntent(intent: Intent?) {
         if (intent?.getStringExtra(AppNotifications.EXTRA_ACTION) == AppNotifications.ACTION_NAVIGATE) {
-            planner.requestNavigate(
-                NavigateRequest(
-                    latitude = intent.getDoubleExtra(AppNotifications.EXTRA_LAT, 0.0),
-                    longitude = intent.getDoubleExtra(AppNotifications.EXTRA_LON, 0.0),
-                    name = intent.getStringExtra(AppNotifications.EXTRA_NAME).orEmpty(),
-                    mode = intent.getStringExtra(AppNotifications.EXTRA_MODE) ?: "DRIVING",
-                    startNow = intent.getBooleanExtra(AppNotifications.EXTRA_START_NOW, false),
-                    targetKey = intent.getStringExtra(AppNotifications.EXTRA_TARGET_KEY)
-                )
-            )
+            navigateRequestFrom(intent)?.let(planner::requestNavigate)
             intent.removeExtra(AppNotifications.EXTRA_ACTION)
         }
     }
+}
+
+fun appSettingsIntent(context: Context): Intent =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+
+fun locationSettingsIntent(): Intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+
+/** The directions a notification asks for, or null when it carries no usable destination. */
+fun navigateRequestFrom(intent: Intent): NavigateRequest? {
+    if (intent.getStringExtra(AppNotifications.EXTRA_ACTION) != AppNotifications.ACTION_NAVIGATE) return null
+    val latitude = intent.getDoubleExtra(AppNotifications.EXTRA_LAT, 0.0)
+    val longitude = intent.getDoubleExtra(AppNotifications.EXTRA_LON, 0.0)
+    if (latitude == 0.0 && longitude == 0.0) return null
+    if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return null
+    return NavigateRequest(
+        latitude = latitude,
+        longitude = longitude,
+        name = intent.getStringExtra(AppNotifications.EXTRA_NAME).orEmpty(),
+        mode = intent.getStringExtra(AppNotifications.EXTRA_MODE) ?: "DRIVING",
+        startNow = intent.getBooleanExtra(AppNotifications.EXTRA_START_NOW, false),
+        targetKey = intent.getStringExtra(AppNotifications.EXTRA_TARGET_KEY)
+    )
 }
 
 @Composable
@@ -195,7 +226,18 @@ fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewMode
         }
     }
 
-    BackHandler(enabled = chrome.tab != Tab.TODAY && !navigating && mapUi.preview == null) { planner.setTab(Tab.TODAY) }
+    // A minimised trip leaves the Map tab; opening the Map again brings guidance back.
+    LaunchedEffect(chrome.tab) { if (chrome.tab == Tab.MAP) map.minimize(false) }
+
+    // Back steps out of guidance, then out of a route preview, then back to Today. It never
+    // drops a trip in progress.
+    val previewOpen = chrome.tab == Tab.MAP && mapUi.preview != null && mapUi.guidance == null
+    BackHandler(enabled = chrome.tab != Tab.TODAY && !navigating && !previewOpen) { planner.setTab(Tab.TODAY) }
+    BackHandler(enabled = previewOpen) { map.closePreview() }
+    BackHandler(enabled = navigating) {
+        map.minimize(true)
+        planner.setTab(Tab.TODAY)
+    }
 
     CompositionLocalProvider(LocalBackdrop provides backdrop) {
         Box(Modifier.fillMaxSize()) {
@@ -214,7 +256,8 @@ fun TimelyApp(planner: PlannerViewModel, focus: FocusViewModel, map: MapViewMode
                 }
             }
 
-            if (!navigating && mapUi.preview == null) {
+            // The dock stays away from a preview and full-screen guidance, not from a minimised trip.
+            if (!navigating && (mapUi.preview == null || mapUi.guidance != null)) {
                 Column(Modifier.align(Alignment.BottomCenter)) {
                     ToastBar(chrome.toast, planner::clearToast)
                     BottomDock(chrome.tab, planner::setTab)

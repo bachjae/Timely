@@ -4,6 +4,13 @@ import android.app.Application
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
+import com.example.ui.screens.SettingsPage
+import com.example.ui.screens.SyncPage
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -76,9 +83,15 @@ abstract class ScreenshotTest {
     fun seed() = runBlocking {
         com.example.ui.components.LiquidGlassConfig.shaders = false
         app = ApplicationProvider.getApplicationContext()
-        repo = PlannerRepository(AppDatabase.getDatabase(app), app)
-        repo.saveSettings(AppSettingsEntity(onboardingCompleted = true, displayName = "Jae", dayStartMinutes = 480, dayEndMinutes = 1320))
+        repo = PlannerRepository(AppDatabase.getDatabase(app), app, offlineTravel())
         val today = Dates.today()
+        repo.saveSettings(
+            AppSettingsEntity(
+                onboardingCompleted = true, displayName = "Jae", dayStartMinutes = 480, dayEndMinutes = 1320,
+                // Already offered today, or the kickoff or wrap-up sheet opens over Today.
+                lastKickoffPromptDate = today, lastWrapupPromptDate = today
+            )
+        )
         val now = Dates.nowMinutesOfDay().coerceIn(600, 1200)
         val designId = repo.insertTask(TaskBlockEntity(title = "Design review", dateString = today, startTimeMinutes = now + 40, durationMinutes = 60, category = "Work", location = "North Studio", latitude = 51.52, longitude = -0.09, travelTimeMinutes = 20))
         repo.insertTask(TaskBlockEntity(title = "Review project brief", dateString = today, startTimeMinutes = now - 20, durationMinutes = 45, category = "Deep Work"))
@@ -117,7 +130,7 @@ abstract class ScreenshotTest {
     }
 
     /** The real onboarding flow, advanced to [step] by tapping Continue as a user would. */
-    protected fun shootOnboarding(step: Int) {
+    protected fun shootOnboarding(step: Int, name: String = "0_onboarding_${step + 1}") {
         val planner = PlannerViewModel(app, repo)
         compose.setContent {
             TimelyTheme {
@@ -132,7 +145,24 @@ abstract class ScreenshotTest {
         }
         compose.mainClock.advanceTimeBy(1000)
         compose.waitForIdle()
-        compose.onRoot().captureRoboImage("build/screenshots/0_onboarding_${step + 1}.png")
+        compose.onRoot().captureRoboImage("build/screenshots/$name.png")
+    }
+
+    /** One page of the profile sheet, on the sheet's own background and padding. */
+    internal fun shootPage(name: String, page: @Composable (PlannerViewModel) -> Unit) {
+        val planner = PlannerViewModel(app, repo)
+        compose.setContent {
+            TimelyTheme {
+                CompositionLocalProvider(LocalPermissions provides Permissions({}, {}, {}, {})) {
+                    Box(Modifier.fillMaxSize().background(TimelyColors.Glass3Fallback)) {
+                        Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) { page(planner) }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/screenshots/$name.png")
     }
 
     protected fun shootNavigation() {
@@ -173,8 +203,19 @@ class NavigationScreenshot : ScreenshotTest() { @Test fun navigation() = shootNa
 class FocusScreenshot : ScreenshotTest() { @Test fun focus() = shoot("4_focus", Tab.FOCUS) }
 class OnboardingWelcomeScreenshot : ScreenshotTest() { @Test fun welcome() = shootOnboarding(0) }
 class OnboardingDayScreenshot : ScreenshotTest() { @Test fun day() = shootOnboarding(1) }
-class OnboardingPermissionsScreenshot : ScreenshotTest() { @Test fun permissions() = shootOnboarding(2) }
-class OnboardingAiScreenshot : ScreenshotTest() { @Test fun ai() = shootOnboarding(3) }
+class OnboardingWorkScreenshot : ScreenshotTest() { @Test fun work() = shootOnboarding(2) }
+class OnboardingPermissionsScreenshot : ScreenshotTest() { @Test fun permissions() = shootOnboarding(3) }
+class OnboardingAiScreenshot : ScreenshotTest() { @Test fun ai() = shootOnboarding(4) }
+
+/** A small phone, where the seven day chips have to wrap. */
+@Config(sdk = [34], qualifiers = "w360dp-h720dp-xhdpi")
+class OnboardingWorkSmallScreenshot : ScreenshotTest() { @Test fun work() = shootOnboarding(2, "0_onboarding_3_small") }
+
+/** Tall enough to show the whole Settings and Calendars pages at once. */
+@Config(sdk = [34], qualifiers = "w412dp-h1900dp-xhdpi")
+class SettingsScreenshot : ScreenshotTest() { @Test fun settings() = shootPage("5_settings") { SettingsPage(it) } }
+@Config(sdk = [34], qualifiers = "w412dp-h892dp-xhdpi")
+class CalendarsScreenshot : ScreenshotTest() { @Test fun calendars() = shootPage("5_calendars") { SyncPage(it) } }
 
 /**
  * Stand-in for MapLibre (no GL in Robolectric), drawn in the app's dark map style: city blocks,

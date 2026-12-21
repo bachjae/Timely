@@ -46,6 +46,7 @@ Wide open, before step 1? **`/family-meeting`** widens the options, then hand th
 | Postgres and Supabase | `family-ledger` |
 | Work while you're away | `mom-is-out` |
 | Pursue a long goal with subagents | `eldest-child` |
+| Throw 21 subagents at one big task | `army` |
 | Make a new skill | `extra-classes` |
 | Design or redesign UI | `not-good-enough`, `look-presentable` |
 | Polish details the way a design engineer would | `practice-until-perfect` |

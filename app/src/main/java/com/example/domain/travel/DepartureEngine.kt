@@ -7,6 +7,7 @@ import com.example.data.remote.LatLng
 import com.example.data.remote.RouteSummary
 import com.example.domain.location.Fix
 import com.example.domain.time.Dates
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -20,7 +21,15 @@ data class TravelTarget(
     val arrival: LocalDateTime,
     val bufferMinutes: Int,
     /** A travel time the user set or that was measured earlier; 0 when unknown. */
-    val knownTravelMinutes: Int
+    val knownTravelMinutes: Int,
+    /** Public transit: never routed, only a typed time is known. */
+    val transit: Boolean = false,
+    /** False when the user won't be setting off for this from where they are now. */
+    val useFix: Boolean = true,
+    /** The user typed [knownTravelMinutes]: it wins over any route. */
+    val knownIsUser: Boolean = false,
+    /** [knownTravelMinutes] came from a router, so the rush-hour factor still applies to it. */
+    val knownIsRaw: Boolean = false
 )
 
 object TravelTargets {
@@ -49,7 +58,12 @@ object TravelTargets {
                     mode = TravelMode.from(t.travelMode),
                     arrival = date.atStartOfDay().plusMinutes(t.startTimeMinutes.toLong()),
                     bufferMinutes = t.leaveAlertMinutes.takeIf { it >= 0 } ?: defaultBufferMinutes,
-                    knownTravelMinutes = t.travelTimeMinutes
+                    knownTravelMinutes = t.travelTimeMinutes,
+                    transit = t.travelMode.equals("TRANSIT", ignoreCase = true),
+                    useFix = !startsElsewhere(t, date, tasks, now),
+                    knownIsUser = t.travelSource == TravelSource.USER.name,
+                    knownIsRaw = t.travelSource == TravelSource.MEASURED.name ||
+                        t.travelSource == TravelSource.ESTIMATED.name
                 )
             }
         val fromReminders = reminders.asSequence()
@@ -73,6 +87,31 @@ object TravelTargets {
             .filter { it.arrival.isAfter(now) && !it.arrival.isAfter(horizon) }
             .sortedBy { it.arrival }
             .toList()
+    }
+
+    /**
+     * True when the journey to [t] doesn't start where the user is now: an earlier block that
+     * hasn't finished is somewhere else, or [t] is on a later day and far off with a time to go by.
+     */
+    private fun startsElsewhere(
+        t: TaskBlockEntity, date: LocalDate, tasks: List<TaskBlockEntity>, now: LocalDateTime
+    ): Boolean {
+        val arrival = date.atStartOfDay().plusMinutes(t.startTimeMinutes.toLong())
+        if (date.isAfter(now.toLocalDate()) && t.travelTimeMinutes > 0 &&
+            arrival.isAfter(now.plusHours(DepartureEngine.LIVE_WINDOW_HOURS))
+        ) return true
+        val previous = tasks
+            .filter {
+                it.id != t.id && !it.isBacklog && it.dateString == t.dateString &&
+                    it.startTimeMinutes < t.startTimeMinutes && TravelPlanner.isLocated(it)
+            }
+            .maxByOrNull { it.startTimeMinutes } ?: return false
+        if (previous.isCompleted) return false
+        val end = date.atStartOfDay().plusMinutes((previous.startTimeMinutes + previous.durationMinutes).toLong())
+        return end.isAfter(now) && !TravelPlanner.samePlace(
+            TravelPlanner.placeName(previous), TravelPlanner.pointOf(previous),
+            TravelPlanner.placeName(t), TravelPlanner.pointOf(t)
+        )
     }
 }
 
@@ -104,26 +143,37 @@ class DepartureEngine(
     ): List<DepartureEstimateEntity> {
         val usableFix = fix?.takeIf { nowMillis - it.timeMillis <= MAX_FIX_AGE_MS }
         return targets.mapNotNull { target ->
-            val prior = previous[target.key]?.takeIf { it.arrivalMillis == target.arrival.toMillis() }
+            // A stored estimate only stands for the same arrival, place and way of getting there.
+            val prior = previous[target.key]?.takeIf {
+                it.arrivalMillis == target.arrival.toMillis() &&
+                    it.destinationLatitude == target.destination.latitude &&
+                    it.destinationLongitude == target.destination.longitude &&
+                    it.travelMode == target.modeName
+            }
+            val known = target.knownTravelMinutes
+            val routable = !target.transit && !(target.knownIsUser && known > 0) && target.useFix
             val withinLiveWindow = !target.arrival.isAfter(now.plusHours(LIVE_WINDOW_HOURS))
-            val measured = if (usableFix != null && (withinLiveWindow || prior == null)) {
+            val measured = if (usableFix != null && routable && (withinLiveWindow || prior == null)) {
                 route(usableFix.point, target.destination, target.mode)
             } else null
 
             when {
                 measured != null -> estimate(target, measured.seconds, isLive = true, nowMillis)
-                prior != null -> prior.copy(
+                // Not measuring now: show the same time as the schedule does.
+                known > 0 ->
+                    estimate(target, known * 60.0, isLive = false, nowMillis, trafficAdjusted = !target.knownIsRaw)
+                prior != null && !target.transit && target.useFix -> prior.copy(
                     title = target.title,
                     bufferMinutes = target.bufferMinutes,
                     departureMillis = target.arrival.minusMinutes((prior.travelMinutes + target.bufferMinutes).toLong()).toMillis(),
                     isLive = false
                 )
-                target.knownTravelMinutes > 0 ->
-                    estimate(target, target.knownTravelMinutes * 60.0, isLive = false, nowMillis, trafficAdjusted = true)
                 else -> null
             }
         }
     }
+
+    private val TravelTarget.modeName: String get() = if (transit) "TRANSIT" else mode.name
 
     private fun estimate(
         target: TravelTarget,
@@ -139,7 +189,7 @@ class DepartureEngine(
             destinationName = target.destinationName,
             destinationLatitude = target.destination.latitude,
             destinationLongitude = target.destination.longitude,
-            travelMode = target.mode.name,
+            travelMode = target.modeName,
             arrivalMillis = target.arrival.toMillis(),
             departureMillis = plan.departure.toMillis(),
             travelMinutes = plan.travelMinutes,

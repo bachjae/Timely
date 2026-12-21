@@ -176,7 +176,9 @@ fun PlaceSearchField(
     initial: String,
     saved: List<PickedPlace>,
     onPick: (PickedPlace) -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    /** Every typed change that isn't blank, so a caller can keep a place that was never picked from the list. */
+    onType: (String) -> Unit = {}
 ) {
     var query by remember { mutableStateOf(initial) }
     var results by remember { mutableStateOf<List<PickedPlace>>(emptyList()) }
@@ -189,7 +191,12 @@ fun PlaceSearchField(
         }
     }
     TimelyField(
-        query, { query = it; editing = true; if (it.isBlank()) onClear() }, label,
+        query, {
+            if (it != query) {
+                query = it; editing = true
+                if (it.isBlank()) onClear() else onType(it)
+            }
+        }, label,
         placeholder = "Search address or place",
         leading = { Icon(Icons.Rounded.Search, null, tint = TimelyColors.TextMuted, modifier = Modifier.size(20.dp)) }
     )

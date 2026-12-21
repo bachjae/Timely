@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.displayTitle
 import com.example.domain.engine.FocusAudioSynthesizer
 import com.example.domain.time.Dates
 import com.example.ui.components.GlassLevel
@@ -70,6 +71,10 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
     val tasks by planner.tasks.collectAsState()
     var soundSheet by remember { mutableStateOf(false) }
     var taskSheet by remember { mutableStateOf(false) }
+    val settings by planner.settings.collectAsState()
+    val mask = settings?.privacyMaskingEnabled == true
+    // The stored row, so a rename shows and a deleted block doesn't linger.
+    val linked = state.linkedTask?.let { link -> tasks.firstOrNull { it.id == link.id } }
 
     Column(
         Modifier
@@ -101,9 +106,9 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             Spacer(Modifier.width(Space.m))
             Column(Modifier.weight(1f)) {
                 Text("Working on", style = TimelyType.Caption, color = TimelyColors.TextMuted)
-                Text(state.linkedTask?.title ?: "Pick a task", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(linked?.displayTitle(mask) ?: "Pick a task", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (state.linkedTask != null) IconAction(Icons.Rounded.LinkOff, "Unlink task", { focus.link(null) }, tint = TimelyColors.TextMuted)
+            if (linked != null) IconAction(Icons.Rounded.LinkOff, "Unlink task", { focus.link(null) }, tint = TimelyColors.TextMuted)
         }
 
         Spacer(Modifier.height(Space.x3))
@@ -179,7 +184,7 @@ fun FocusScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             if (candidates.isEmpty()) Text("No open tasks today.", style = TimelyType.Body, color = TimelyColors.TextMuted, modifier = Modifier.padding(vertical = Space.l))
             candidates.forEach { t ->
                 ListRow(
-                    t.title,
+                    t.displayTitle(mask),
                     supporting = if (t.isBacklog) "Backlog" else "${Dates.formatTime(t.startTimeMinutes)} · ${Dates.formatDuration(t.durationMinutes)}",
                     onClick = { focus.link(t); taskSheet = false }
                 )

@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.time.Dates
+import com.example.domain.travel.TravelLeg
+import com.example.domain.travel.TravelSource
 import com.example.ui.components.IconAction
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.SecondaryButton
@@ -34,11 +36,39 @@ import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.AutoSchedulePreview
 import com.example.ui.viewmodel.PlannerViewModel
 
+internal enum class Ritual { KICKOFF, WRAPUP }
+
+/**
+ * Which ritual fits this time of day: the kickoff inside the day, the wrap-up after it ends.
+ * A day whose end isn't after its start runs past midnight.
+ */
+internal fun ritualDue(dayStart: Int, dayEnd: Int, now: Int): Ritual? = when {
+    dayEnd <= dayStart -> if (now >= dayStart || now < dayEnd) Ritual.KICKOFF else Ritual.WRAPUP
+    now >= dayEnd -> Ritual.WRAPUP
+    now >= dayStart -> Ritual.KICKOFF
+    else -> null
+}
+
+/** The date the current day started on: yesterday for an overnight day until the next one begins. */
+internal fun ritualDate(dayStart: Int, dayEnd: Int, now: Int, today: java.time.LocalDate): java.time.LocalDate =
+    if (dayEnd <= dayStart && now < dayStart) today.minusDays(1) else today
+
+@Composable
+private fun rememberRitualDay(planner: PlannerViewModel): String {
+    val settings by planner.settings.collectAsState()
+    val s = settings ?: return Dates.today()
+    return Dates.format(ritualDate(s.dayStartMinutes, s.dayEndMinutes, Dates.nowMinutesOfDay(), java.time.LocalDate.now()))
+}
+
+/** Scheduled blocks of one day, without all-day calendar entries, which aren't time spent. */
+private fun blocksOn(tasks: List<TaskBlockEntity>, date: String) = tasks.filter {
+    it.dateString == date && !it.isBacklog && !(it.calendarSource != "LOCAL" && it.durationMinutes >= 1440)
+}
+
 @Composable
 fun KickoffDialog(planner: PlannerViewModel) {
     val tasks by planner.tasks.collectAsState()
-    val today = Dates.today()
-    val todays = tasks.filter { it.dateString == today && !it.isBacklog }
+    val todays = blocksOn(tasks, rememberRitualDay(planner))
     val backlog = tasks.count { it.isBacklog && !it.isCompleted }
     var intention by remember { mutableStateOf("") }
     var review by remember { mutableStateOf(backlog > 0) }
@@ -60,14 +90,15 @@ fun KickoffDialog(planner: PlannerViewModel) {
 @Composable
 fun WrapupDialog(planner: PlannerViewModel) {
     val tasks by planner.tasks.collectAsState()
-    val today = Dates.today()
-    val todays = tasks.filter { it.dateString == today && !it.isBacklog }
-    val open = todays.filter { !it.isCompleted }
-    val toBacklog = remember { mutableStateListOf<TaskBlockEntity>().apply { addAll(open) } }
+    val todays = blocksOn(tasks, rememberRitualDay(planner))
+    // Imported events belong to their calendar, so they aren't offered for the Backlog.
+    val open = todays.filter { !it.isCompleted && it.calendarSource == "LOCAL" }
+    // Kept by id, so a block that changes while the dialog is open stays ticked.
+    val keep = remember { mutableStateListOf<Long>() }
     var reflection by remember { mutableStateOf("") }
     TimelyDialog(
         "Wrap up", { planner.setWrapupOpen(false) }, "Done",
-        { planner.completeWrapup(reflection.trim(), toBacklog.toList()) }
+        { planner.completeWrapup(reflection.trim(), open.filterNot { it.id in keep }) }
     ) {
         Text(
             "${todays.count { it.isCompleted }} of ${todays.size} done · " +
@@ -77,10 +108,10 @@ fun WrapupDialog(planner: PlannerViewModel) {
         if (open.isNotEmpty()) {
             Text("Move to Backlog", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.m))
             open.forEach { t ->
-                val on = t in toBacklog
+                val on = t.id !in keep
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconAction(if (on) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, t.title, {
-                        if (on) toBacklog.remove(t) else toBacklog.add(t)
+                        if (on) keep.add(t.id) else keep.remove(t.id)
                     })
                     Text(t.title, style = TimelyType.Body, color = TimelyColors.TextPrimary)
                 }
@@ -89,6 +120,26 @@ fun WrapupDialog(planner: PlannerViewModel) {
         Spacer(Modifier.height(Space.s))
         TimelyField(reflection, { reflection = it }, "Reflection", placeholder = "One line about today", singleLine = false)
     }
+}
+
+/** One journey in the auto-plan preview, e.g. "Drive to North Studio, 20 min, leave 9:10 AM". */
+internal fun legLine(leg: TravelLeg): String {
+    val place = leg.destinationName.substringBefore(',').ifBlank { leg.targetTitle }
+    val minutes = leg.travelMinutes
+    val line = if (minutes == null) {
+        "Check travel time to $place"
+    } else {
+        val verb = when (leg.travelMode) {
+            "WALKING" -> "Walk"
+            "CYCLING" -> "Cycle"
+            "TRANSIT" -> "Transit"
+            else -> "Drive"
+        }
+        "$verb to $place, ${Dates.formatDuration(minutes)}" +
+            (leg.leaveMinutes?.let { ", leave ${Dates.formatTime(it)}" } ?: "") +
+            (if (leg.source == TravelSource.ESTIMATED) ", est." else "")
+    }
+    return leg.problem?.let { "$line · $it" } ?: line
 }
 
 @Composable
@@ -104,8 +155,10 @@ fun AutoSchedulePreviewSheet(planner: PlannerViewModel, preview: AutoSchedulePre
     ) {
         Text(
             when {
+                preview.moves.isEmpty() && preview.unplaced > 0 -> "${preview.unplaced} won't fit"
                 preview.moves.isEmpty() -> "Nothing to move. Your day already fits."
-                else -> "${preview.moves.size} changes" + if (preview.unplaced > 0) " · ${preview.unplaced} won't fit" else ""
+                else -> (if (preview.moves.size == 1) "1 change" else "${preview.moves.size} changes") +
+                    if (preview.unplaced > 0) " · ${preview.unplaced} won't fit" else ""
             },
             style = TimelyType.Body, color = TimelyColors.TextSecondary
         )
@@ -128,6 +181,15 @@ fun AutoSchedulePreviewSheet(planner: PlannerViewModel, preview: AutoSchedulePre
                     )
                 }
                 Text(Dates.formatTime(after.startTimeMinutes), style = TimelyType.MonoS, color = TimelyColors.TextPrimary)
+            }
+        }
+        if (preview.legs.isNotEmpty()) {
+            Text("Travel", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.m))
+            preview.legs.forEach { leg ->
+                Text(
+                    legLine(leg), style = TimelyType.Body, color = TimelyColors.TextSecondary,
+                    modifier = Modifier.padding(vertical = Space.xs)
+                )
             }
         }
     }

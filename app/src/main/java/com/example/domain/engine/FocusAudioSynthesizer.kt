@@ -28,7 +28,6 @@ object FocusAudioSynthesizer {
     fun startSound(scope: CoroutineScope, soundType: SoundType) {
         stopSound()
         currentType = soundType
-        isPlaying = true
 
         val sampleRate = 44100
         val bufferSize = AudioTrack.getMinBufferSize(
@@ -36,9 +35,11 @@ object FocusAudioSynthesizer {
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
+        // Negative means the device can't play this format.
+        if (bufferSize <= 0) return
 
         try {
-            audioTrack = AudioTrack.Builder()
+            val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -56,9 +57,11 @@ object FocusAudioSynthesizer {
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
 
-            audioTrack?.play()
+            audioTrack = track
+            track.play()
+            isPlaying = true
 
-            synthJob = scope.launch(Dispatchers.Default) {
+            val job = scope.launch(Dispatchers.Default) {
                 val shortBuffer = ShortArray(bufferSize)
                 var phase1 = 0.0
                 var phase2 = 0.0
@@ -66,9 +69,9 @@ object FocusAudioSynthesizer {
                 var b1 = 0.0
                 var b2 = 0.0
 
-                while (isActive && isPlaying) {
+                while (isActive) {
                     for (i in shortBuffer.indices) {
-                        val sampleValue: Double = when (currentType) {
+                        val sampleValue: Double = when (soundType) {
                             SoundType.PINK_NOISE -> {
                                 val white = Random.nextDouble(-1.0, 1.0)
                                 b0 = 0.99765 * b0 + white * 0.0990460
@@ -105,26 +108,34 @@ object FocusAudioSynthesizer {
                         val clamped = sampleValue.coerceIn(-1.0, 1.0)
                         shortBuffer[i] = (clamped * 32767.0).toInt().toShort()
                     }
-                    audioTrack?.write(shortBuffer, 0, shortBuffer.size)
+                    if (track.write(shortBuffer, 0, shortBuffer.size) < 0) break
                 }
             }
+            // Released only once the writer has finished (or never started), never under it.
+            job.invokeOnCompletion { runCatching { track.release() } }
+            synthJob = job
         } catch (e: Exception) {
             e.printStackTrace()
+            stopSound()
         }
     }
 
     fun stopSound() {
         isPlaying = false
-        synthJob?.cancel()
+        val job = synthJob
+        val track = audioTrack
         synthJob = null
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.release()
-        } catch (e: Exception) {
-            // Ignore
-        }
         audioTrack = null
+        job?.cancel()
+        try {
+            // Pausing also unblocks a write in progress.
+            track?.pause()
+            track?.flush()
+        } catch (e: Exception) {
+            // Already released.
+        }
+        // No writer was started, so nothing else will release it.
+        if (job == null) runCatching { track?.release() }
     }
 
     fun isCurrentlyPlaying(): Boolean = isPlaying

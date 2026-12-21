@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.LocalPermissions
+import com.example.domain.schedule.WorkHours
 import com.example.ui.components.IconAction
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.glass
@@ -40,19 +41,24 @@ import com.example.ui.screens.onboarding.AiSetup
 import com.example.ui.screens.onboarding.DaySetup
 import com.example.ui.screens.onboarding.PermissionSetup
 import com.example.ui.screens.onboarding.WelcomePreview
+import com.example.ui.screens.onboarding.WorkSetup
+import com.example.ui.screens.onboarding.clampWorkToDay
 import com.example.ui.theme.Radii
 import com.example.ui.theme.Space
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.PlannerViewModel
 
-private const val StepCount = 4
+private const val StepCount = 5
 
 @Composable
 fun OnboardingScreen(planner: PlannerViewModel) {
     var step by rememberSaveable { mutableIntStateOf(0) }
-    var dayStart by rememberSaveable { mutableIntStateOf(480) }
-    var dayEnd by rememberSaveable { mutableIntStateOf(1290) }
+    var dayStart by rememberSaveable { mutableIntStateOf(420) }
+    var dayEnd by rememberSaveable { mutableIntStateOf(1320) }
+    var workStart by rememberSaveable { mutableIntStateOf(540) }
+    var workEnd by rememberSaveable { mutableIntStateOf(1020) }
+    var workDays by rememberSaveable { mutableStateOf("1,2,3,4,5") }
     var buffer by rememberSaveable { mutableIntStateOf(10) }
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
     var askedLocation by rememberSaveable { mutableStateOf(false) }
@@ -66,7 +72,10 @@ fun OnboardingScreen(planner: PlannerViewModel) {
     }
     val finish = {
         focus.clearFocus()
-        planner.finishOnboarding(dayStart, dayEnd, buffer)
+        val days = WorkHours.parseDays(workDays)
+        // With no work days the stored hours are unused, so leave them as they are.
+        val (from, to) = if (days.isEmpty()) workStart to workEnd else clampWorkToDay(dayStart, dayEnd, workStart, workEnd)
+        planner.finishOnboarding(dayStart, dayEnd, buffer, WorkHours(from, to, days))
     }
     BackHandler(enabled = step > 0, onBack = back)
 
@@ -106,12 +115,17 @@ fun OnboardingScreen(planner: PlannerViewModel) {
                             )
                         }
                         1 -> DaySetup(dayStart, dayEnd, buffer, { dayStart = it }, { dayEnd = it }, { buffer = it })
-                        2 -> PermissionSetup(
+                        2 -> WorkSetup(
+                            dayStart, dayEnd, workStart, workEnd, WorkHours.parseDays(workDays),
+                            onHours = { from, to -> workStart = from; workEnd = to },
+                            onDays = { workDays = WorkHours.formatDays(it) }
+                        )
+                        3 -> PermissionSetup(
                             askedNotifications, askedLocation, compactHeight,
                             onNotifications = { askedNotifications = true; permissions.notifications() },
                             onLocation = { askedLocation = true; permissions.location() }
                         )
-                        3 -> AiSetup(planner, token, { token = it }, onSkip = finish)
+                        4 -> AiSetup(planner, token, { token = it }, onSkip = finish)
                     }
                 }
             }

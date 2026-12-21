@@ -81,6 +81,10 @@ interface AppSettingsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(settings: AppSettingsEntity)
+
+    /** First-run defaults. Never overwrites settings saved in the meantime. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(settings: AppSettingsEntity)
 }
 
 @Dao

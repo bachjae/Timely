@@ -39,7 +39,10 @@ data class TaskBlockEntity(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val formattedAddress: String? = null,
-    val distanceKm: Double? = null
+    val distanceKm: Double? = null,
+    /** Where [travelTimeMinutes] came from: a [com.example.domain.travel.TravelSource] name, or "" when unknown. */
+    @ColumnInfo(defaultValue = "")
+    val travelSource: String = ""
 )
 
 @Entity(tableName = "habits")
@@ -114,10 +117,10 @@ data class CalendarSubscriptionEntity(
 data class AppSettingsEntity(
     @PrimaryKey
     val id: Int = 0,
-    /** Earliest minute-of-day the auto-scheduler may place a block. */
-    val dayStartMinutes: Int = 480, // 8:00 AM
-    /** Latest minute-of-day the auto-scheduler may place a block. */
-    val dayEndMinutes: Int = 1290, // 9:30 PM
+    /** When the user's day starts. The auto-scheduler places nothing earlier. */
+    val dayStartMinutes: Int = 420, // 7:00 AM
+    /** When the user's day ends. The auto-scheduler places nothing later. */
+    val dayEndMinutes: Int = 1320, // 10:00 PM
     val defaultFocusMinutes: Int = 25,
     /** Master switch for every local notification Timely posts. */
     val notificationsEnabled: Boolean = true,
@@ -141,7 +144,18 @@ data class AppSettingsEntity(
     @ColumnInfo(defaultValue = "")
     val lastKickoffPromptDate: String = "",
     @ColumnInfo(defaultValue = "")
-    val lastWrapupPromptDate: String = ""
+    val lastWrapupPromptDate: String = "",
+    /** Working hours, inside the day. Read them through [com.example.domain.schedule.workHours]. */
+    @ColumnInfo(defaultValue = "540")
+    val workStartMinutes: Int = 540, // 9:00 AM
+    @ColumnInfo(defaultValue = "1020")
+    val workEndMinutes: Int = 1020, // 5:00 PM
+    /** ISO weekdays worked, comma-separated (1 = Monday). Empty means no fixed work hours. */
+    @ColumnInfo(defaultValue = "1,2,3,4,5")
+    val workDays: String = "1,2,3,4,5",
+    /** Work out journeys between located blocks and show them on the schedule. */
+    @ColumnInfo(defaultValue = "1")
+    val autoTravelEnabled: Boolean = true
 ) {
     companion object {
         const val DEFAULT_ROUTING_URL = "https://valhalla1.openstreetmap.de"

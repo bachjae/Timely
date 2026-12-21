@@ -1,28 +1,11 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material3.HorizontalDivider
@@ -30,242 +13,44 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import com.example.LocalPermissions
-import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.data.remote.LatLng
 import com.example.domain.location.Locations
-import com.example.domain.reminders.Repeat
 import com.example.domain.time.Dates
+import com.example.domain.travel.LeaveTimeCalculator
 import com.example.domain.travel.TravelMode
+import com.example.domain.travel.TravelTargets
 import com.example.ui.components.IconAction
 import com.example.ui.components.PrimaryButton
-import com.example.ui.components.SecondaryButton
 import com.example.ui.components.SegmentedControl
 import com.example.ui.components.Stepper
+import com.example.ui.components.TextAction
 import com.example.ui.components.TimelyChip
 import com.example.ui.components.TimelySheet
 import com.example.ui.components.ToggleRow
-import com.example.ui.theme.Radii
 import com.example.ui.theme.Space
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.PlannerViewModel
-import java.time.DayOfWeek
-import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.ZoneId
-import java.time.format.TextStyle
-import java.util.Locale
 
 @Composable
 private fun Divider() = HorizontalDivider(Modifier.padding(vertical = Space.s), color = TimelyColors.Divider)
 
-// ---------------------------------------------------------------- Reminder editor
-
-@Composable
-fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
-    val zone = ZoneId.systemDefault()
-    val context = LocalContext.current
-    val permissions = LocalPermissions.current
-    val places by planner.places.collectAsState()
-
-    var title by remember { mutableStateOf(original.title) }
-    var notes by remember { mutableStateOf(original.notes) }
-    val initialDue = original.dueAtMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime() }
-    var hasDate by remember { mutableStateOf(initialDue != null) }
-    var date by remember { mutableStateOf(initialDue?.toLocalDate() ?: LocalDate.now()) }
-    var allDay by remember { mutableStateOf(original.isAllDay) }
-    var time by remember {
-        mutableStateOf(initialDue?.toLocalTime() ?: LocalTime.now().plusHours(1).withMinute(0).withSecond(0).withNano(0))
-    }
-    var repeat by remember { mutableStateOf(original.repeatRule) }
-    var repeatDetail by remember { mutableStateOf(original.repeatDetail) }
-    var placeName by remember { mutableStateOf(original.placeName) }
-    var placeAddress by remember { mutableStateOf(original.placeAddress) }
-    var placePoint by remember {
-        mutableStateOf(if (original.placeLatitude != null && original.placeLongitude != null) LatLng(original.placeLatitude, original.placeLongitude) else null)
-    }
-    var trigger by remember { mutableStateOf(original.placeTrigger) }
-    var imageUri by remember { mutableStateOf(original.imageUri) }
-    val checklist = remember { mutableStateListOf<String>().apply { addAll(original.checklist.lines().filter { it.isNotBlank() }) } }
-    var newItem by remember { mutableStateOf("") }
-    var pickDate by remember { mutableStateOf(false) }
-    var pickTime by remember { mutableStateOf(false) }
-
-    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        if (uri != null) {
-            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            imageUri = uri.toString()
-        }
-    }
-
-    fun build(): ReminderEntity {
-        val due = if (hasDate) LocalDateTime.of(date, if (allDay) LocalTime.of(9, 0) else time).atZone(zone).toInstant().toEpochMilli() else null
-        val items = checklist.toMutableList().apply { if (newItem.isNotBlank()) add(newItem.trim()) }
-        return original.copy(
-            title = title.trim(),
-            notes = notes.trim(),
-            dueAtMillis = due,
-            isAllDay = hasDate && allDay,
-            repeatRule = if (hasDate) repeat else Repeat.NONE,
-            repeatDetail = if (hasDate) repeatDetail else "",
-            placeName = if (placePoint != null) placeName else "",
-            placeAddress = if (placePoint != null) placeAddress else "",
-            placeLatitude = placePoint?.latitude,
-            placeLongitude = placePoint?.longitude,
-            placeTrigger = if (placePoint != null) trigger else ReminderEntity.TRIGGER_NONE,
-            imageUri = imageUri,
-            checklist = items.joinToString("\n")
-        )
-    }
-
-    TimelySheet(
-        title = if (original.id == 0L) "New reminder" else "Reminder",
-        onDismiss = { planner.editReminder(null) },
-        footer = {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
-                if (original.id != 0L) {
-                    IconAction(Icons.Rounded.Delete, "Delete reminder", { planner.deleteReminder(original); planner.editReminder(null) })
-                }
-                PrimaryButton("Save", {
-                    val r = build()
-                    planner.saveReminder(r)
-                    planner.editReminder(null)
-                    if (r.placeTrigger != ReminderEntity.TRIGGER_NONE && !Locations.hasBackground(context)) {
-                        if (!Locations.hasPrecise(context)) permissions.location() else permissions.backgroundLocation()
-                    }
-                    permissions.notifications()
-                }, Modifier.weight(1f), enabled = title.isNotBlank())
-            }
-        }
-    ) {
-        TimelyField(title, { title = it }, "Title", placeholder = "What to remember")
-        TimelyField(notes, { notes = it }, "Notes", placeholder = "Optional", singleLine = false)
-
-        Divider()
-        ToggleRow("Date & time", hasDate, { hasDate = it })
-        if (hasDate) {
-            PickerRow("Date", formatDate(date), { pickDate = true })
-            ToggleRow("All day", allDay, { allDay = it })
-            if (!allDay) PickerRow("Time", Dates.formatTime(time), { pickTime = true })
-            Text("Repeat", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.s, bottom = Space.xs))
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                listOf(Repeat.NONE to "Never", Repeat.DAILY to "Daily", Repeat.WEEKLY to "Weekly", Repeat.MONTHLY to "Monthly", Repeat.YEARLY to "Yearly").forEach { (rule, label) ->
-                    TimelyChip(label, selected = repeat == rule, onClick = {
-                        repeat = rule
-                        repeatDetail = if (rule == Repeat.WEEKLY) date.dayOfWeek.value.toString() else ""
-                    })
-                }
-            }
-            if (repeat == Repeat.WEEKLY) {
-                val days = repeatDetail.split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
-                Row(Modifier.fillMaxWidth().padding(top = Space.s), horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    DayOfWeek.entries.forEach { d ->
-                        val on = d.value in days
-                        TimelyChip(d.getDisplayName(TextStyle.NARROW, Locale.getDefault()), Modifier.weight(1f), selected = on, onClick = {
-                            val next = if (on) days - d.value else days + d.value
-                            repeatDetail = next.ifEmpty { setOf(date.dayOfWeek.value) }.sorted().joinToString(",")
-                        })
-                    }
-                }
-            }
-        }
-
-        Divider()
-        Text("Place", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-        PlaceSearchField(
-            "Remind me at a place", placeName,
-            places.map { PickedPlace(it.name, it.address, LatLng(it.latitude, it.longitude)) },
-            onPick = {
-                placeName = it.name; placeAddress = it.address; placePoint = it.point
-                if (trigger == ReminderEntity.TRIGGER_NONE) trigger = ReminderEntity.TRIGGER_ARRIVE
-            },
-            onClear = { placePoint = null; placeName = ""; placeAddress = "" }
-        )
-        if (placePoint != null) {
-            SegmentedControl(
-                listOf(ReminderEntity.TRIGGER_ARRIVE, ReminderEntity.TRIGGER_LEAVE), trigger.takeIf { it != ReminderEntity.TRIGGER_NONE } ?: ReminderEntity.TRIGGER_ARRIVE,
-                { if (it == ReminderEntity.TRIGGER_ARRIVE) "When I arrive" else "When I leave" }, { trigger = it },
-                Modifier.fillMaxWidth().padding(top = Space.s)
-            )
-            if (hasDate && !allDay) {
-                Text(
-                    "You'll also get “Leave in 15 min” and “Leave now” alerts to arrive by ${Dates.formatTime(time)}.",
-                    style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.s)
-                )
-            }
-        }
-
-        Divider()
-        Text("Checklist", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-        checklist.forEachIndexed { i, line ->
-            val done = line.startsWith("[x] ")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconAction(if (done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank, if (done) "Uncheck" else "Check", {
-                    checklist[i] = if (done) line.removePrefix("[x] ") else "[x] $line"
-                }, size = 20.dp)
-                Text(line.removePrefix("[x] "), style = TimelyType.Body, color = if (done) TimelyColors.TextMuted else TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
-                IconAction(Icons.Rounded.Close, "Remove item", { checklist.removeAt(i) }, tint = TimelyColors.TextMuted, size = 18.dp)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TimelyField(newItem, { newItem = it }, "", Modifier.weight(1f), placeholder = "Add item")
-            IconAction(Icons.Rounded.Add, "Add item", { if (newItem.isNotBlank()) { checklist.add(newItem.trim()); newItem = "" } })
-        }
-
-        Divider()
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Image", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
-            if (imageUri.isNotBlank()) com.example.ui.components.TextAction("Remove", { imageUri = "" })
-            com.example.ui.components.TextAction(if (imageUri.isBlank()) "Attach" else "Change", {
-                imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            })
-        }
-        if (imageUri.isNotBlank()) ReminderImage(imageUri)
-    }
-
-    if (pickDate) DatePickerSheet(date, { pickDate = false }) { date = it }
-    if (pickTime) TimePickerSheet(time, { pickTime = false }) { time = it }
-}
-
-@Composable
-private fun ReminderImage(uri: String) {
-    val context = LocalContext.current
-    val bitmap = remember(uri) {
-        runCatching {
-            context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream ->
-                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-                android.graphics.BitmapFactory.decodeStream(stream, null, opts)
-            }
-        }.getOrNull()
-    }
-    if (bitmap != null) {
-        Image(
-            bitmap.asImageBitmap(), "Attached image",
-            Modifier.fillMaxWidth().heightIn(max = 220.dp).padding(top = Space.s).clip(RoundedCornerShape(Radii.Card)),
-            contentScale = ContentScale.Crop
-        )
-    }
-}
-
-// ---------------------------------------------------------------- Task editor
-
 private val categories = listOf("Deep Work", "Work", "Essential", "Health", "Exercise", "Home", "Relationship")
+
+private val travelModes = listOf("DRIVING", "WALKING", "CYCLING", "TRANSIT")
+
+private fun travelModeLabel(mode: String) = if (mode == "TRANSIT") "Transit" else TravelMode.from(mode).label
 
 @Composable
 fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
@@ -282,18 +67,33 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
     var location by remember { mutableStateOf(original.location) }
     var point by remember { mutableStateOf(if (original.latitude != null && original.longitude != null) LatLng(original.latitude, original.longitude) else null) }
     var address by remember { mutableStateOf(original.formattedAddress.orEmpty()) }
-    var mode by remember { mutableStateOf(TravelMode.from(original.travelMode)) }
+    var mode by remember { mutableStateOf(travelModes.firstOrNull { it.equals(original.travelMode, ignoreCase = true) } ?: "DRIVING") }
+    var keepInBacklog by remember { mutableStateOf(original.isBacklog) }
+    var travelMinutes by remember { mutableStateOf(original.travelTimeMinutes) }
+    var travelSource by remember { mutableStateOf(original.travelSource) }
+    val departures by planner.departuresByKey.collectAsState()
+    val settings by planner.settings.collectAsState()
     var buffer by remember { mutableStateOf(original.leaveAlertMinutes) }
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }
     val isCalendar = original.calendarSource != "LOCAL"
+
+    val originalPoint = if (original.latitude != null && original.longitude != null) LatLng(original.latitude, original.longitude) else null
+    val hasPlace = location.isNotBlank() || point != null
+    // A time looked up for another place or mode is wrong now; a typed one is the user's to keep.
+    val stale = travelSource != "USER" && (location.trim() != original.location.trim() || point != originalPoint ||
+        !mode.equals(original.travelMode, ignoreCase = true))
+    val shownMinutes = if (hasPlace && !stale) travelMinutes else 0
 
     fun build() = original.copy(
         title = title.trim(), notes = notes.trim(), category = category,
         dateString = Dates.format(date), startTimeMinutes = start, durationMinutes = duration,
         isPinned = pinned, location = if (point != null) location else location.trim(),
         latitude = point?.latitude, longitude = point?.longitude, formattedAddress = address.ifBlank { null },
-        travelMode = mode.name, leaveAlertMinutes = buffer, isBacklog = false
+        travelMode = mode, leaveAlertMinutes = buffer, isBacklog = keepInBacklog,
+        travelTimeMinutes = shownMinutes, travelSource = if (shownMinutes > 0) travelSource else "",
+        originLocation = if (hasPlace) original.originLocation else "",
+        distanceKm = if (hasPlace && !stale) original.distanceKm else null
     )
 
     TimelySheet(
@@ -303,7 +103,9 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
                 if (original.id != 0L) {
                     IconAction(Icons.Rounded.Delete, "Delete block", { planner.deleteTask(original) })
-                    IconAction(Icons.Rounded.Inbox, "Move to backlog", { planner.moveToBacklog(original); planner.editTask(null) })
+                    if (!original.isBacklog) {
+                        IconAction(Icons.Rounded.Inbox, "Move to backlog", { planner.moveToBacklog(original); planner.editTask(null) })
+                    }
                 }
                 PrimaryButton("Save", {
                     planner.saveTask(build())
@@ -321,7 +123,10 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
         PickerRow("Starts", Dates.formatTime(start), { pickTime = true })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Duration", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-            Stepper(duration, { duration = it }, 5..600, 5, Dates::formatDuration)
+            Stepper(duration, { duration = it }, 5..maxOf(600, original.durationMinutes), 5, format = Dates::formatDuration)
+        }
+        if (original.isBacklog) {
+            ToggleRow("Keep in Backlog", keepInBacklog, { keepInBacklog = it }, supporting = "Off puts it on the schedule")
         }
         ToggleRow("Pin to this time", pinned, { pinned = it }, supporting = "Auto-plan won't move it")
 
@@ -336,11 +141,66 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
             "Location", location,
             places.map { PickedPlace(it.name, it.address, LatLng(it.latitude, it.longitude)) },
             onPick = { location = it.name; address = it.address; point = it.point },
-            onClear = { point = null; location = ""; address = "" }
+            onClear = { point = null; location = ""; address = "" },
+            onType = { typed ->
+                // Keep what was typed even if no search result is picked; no coordinates are made up.
+                location = typed
+                val unchanged = typed == original.location
+                point = if (unchanged) originalPoint else null
+                address = if (unchanged) original.formattedAddress.orEmpty() else ""
+            }
         )
-        if (point != null) {
+        if (hasPlace) {
             Text("Get there by", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.s, bottom = Space.xs))
-            SegmentedControl(TravelMode.entries, mode, { it.label }, { mode = it }, Modifier.fillMaxWidth())
+            SegmentedControl(travelModes, mode, ::travelModeLabel, { mode = it }, Modifier.fillMaxWidth())
+
+            val status = when {
+                shownMinutes <= 0 -> "Not measured yet"
+                travelSource == "USER" -> "$shownMinutes min · your time"
+                travelSource == "MEASURED" -> "$shownMinutes min · measured"
+                else -> "$shownMinutes min · estimate"
+            }
+            Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Travel time", style = TimelyType.Body, color = TimelyColors.TextSecondary)
+                    Text(status, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
+                }
+                if (travelSource == "USER" && shownMinutes > 0) {
+                    TextAction(if (mode == "TRANSIT") "Clear" else "Measure instead", { travelMinutes = 0; travelSource = "" })
+                }
+            }
+            if (mode == "TRANSIT") {
+                Text("Transit can't be looked up: type it", style = TimelyType.Caption, color = TimelyColors.TextMuted)
+            }
+            TimelyField(
+                if (shownMinutes > 0 && travelSource == "USER") shownMinutes.toString() else "",
+                { typed ->
+                    travelMinutes = typed.filter(Char::isDigit).take(3).toIntOrNull() ?: 0
+                    travelSource = if (travelMinutes > 0) "USER" else ""
+                },
+                "Your own time (minutes)", placeholder = "Optional", keyboardType = KeyboardType.Number
+            )
+            if (shownMinutes > 0) {
+                // The same sum as the timeline and the alert, including a live measurement if there is one.
+                val arrival = date.atStartOfDay().plusMinutes(start.toLong())
+                val plan = LeaveTimeCalculator.plan(
+                    arrival, shownMinutes * 60.0, TravelMode.from(mode), buffer,
+                    trafficAdjusted = travelSource == "USER" || mode == "TRANSIT"
+                )
+                val live = departures[TravelTargets.taskKey(original.id)]?.takeIf {
+                    original.id != 0L && !stale && it.isLive && travelSource != "USER" &&
+                        it.arrivalMillis == Dates.toMillis(Dates.format(date), start)
+                }
+                val leave = live?.let { Dates.toLocalDateTime(it.departureMillis - (buffer - original.leaveAlertMinutes) * 60_000L) }
+                    ?: arrival.minusMinutes((plan.travelMinutes + buffer).toLong())
+                Text(
+                    "Leave ${Dates.formatTime(leave.toLocalTime())}" + if (leave.toLocalDate() < date) " the day before" else "",
+                    style = TimelyType.Label, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.xs)
+                )
+            }
+            if (settings?.autoTravelEnabled == false) {
+                Text("Automatic travel is off", style = TimelyType.Caption, color = TimelyColors.TextMuted)
+            }
             Row(Modifier.padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Arrive early by", style = TimelyType.Body, color = TimelyColors.TextSecondary)

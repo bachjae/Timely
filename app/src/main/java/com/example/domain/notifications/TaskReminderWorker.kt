@@ -18,48 +18,52 @@ class TaskReminderWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        val context = applicationContext
-        val repository = PlannerRepository(AppDatabase.getDatabase(context), context.applicationContext)
-        val settings = repository.getSettingsOnce()
-
-        if (!settings.notificationsEnabled || !settings.taskRemindersEnabled) return Result.success()
-        if (!AppNotifications.canPost(context)) return Result.success()
-
-        val today = Dates.today()
-        val nowMinutes = Dates.nowMinutesOfDay()
-        val todayTasks = (repository.getAllTasks().firstOrNull() ?: emptyList())
-            .filter { it.dateString == today && !it.isBacklog }
-
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        // Yesterday's keys are dead weight; the date prefix makes them easy to drop.
-        val notified = prefs.getStringSet(KEY_NOTIFIED, emptySet())
-            .orEmpty()
-            .filter { it.startsWith("$today:") }
-            .toMutableSet()
-
-        val due = ScheduleReminderPlanner.dueReminders(
-            tasks = todayTasks,
-            nowMinutes = nowMinutes,
-            leadMinutes = settings.reminderLeadMinutes,
-            alreadyNotified = notified
-        )
-
-        for (reminder in due) {
-            AppNotifications.postScheduleReminder(
-                context = context,
-                taskId = reminder.task.id,
-                title = reminder.title,
-                message = reminder.message
-            )
-            notified += reminder.dedupeKey
-        }
-
-        prefs.edit().putStringSet(KEY_NOTIFIED, notified).apply()
+        post(applicationContext)
         return Result.success()
     }
 
     companion object {
         private const val PREFS = "timely_reminders"
         private const val KEY_NOTIFIED = "notified_keys"
+
+        /** The worker's whole job, callable without WorkManager. */
+        internal suspend fun post(context: Context) {
+            val repository = PlannerRepository(AppDatabase.getDatabase(context), context.applicationContext)
+            val settings = repository.getSettingsOnce()
+
+            if (!settings.notificationsEnabled || !settings.taskRemindersEnabled) return
+            if (!AppNotifications.canPost(context)) return
+
+            val today = Dates.today()
+            val nowMinutes = Dates.nowMinutesOfDay()
+            val todayTasks = (repository.getAllTasks().firstOrNull() ?: emptyList())
+                .filter { it.dateString == today && !it.isBacklog }
+
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            // Yesterday's keys are dead weight; the date prefix makes them easy to drop.
+            val notified = prefs.getStringSet(KEY_NOTIFIED, emptySet())
+                .orEmpty()
+                .filter { it.startsWith("$today:") }
+                .toMutableSet()
+
+            val due = ScheduleReminderPlanner.dueReminders(
+                tasks = todayTasks,
+                nowMinutes = nowMinutes,
+                leadMinutes = settings.reminderLeadMinutes,
+                alreadyNotified = notified
+            )
+
+            for (reminder in due) {
+                AppNotifications.postScheduleReminder(
+                    context = context,
+                    taskId = reminder.task.id,
+                    title = reminder.title,
+                    message = reminder.message
+                )
+                notified += reminder.dedupeKey
+            }
+
+            prefs.edit().putStringSet(KEY_NOTIFIED, notified).apply()
+        }
     }
 }

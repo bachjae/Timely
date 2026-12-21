@@ -401,11 +401,15 @@ fun GlassCard(
 
 /** -/+ stepper for minutes. */
 @Composable
-fun Stepper(value: Int, onChange: (Int) -> Unit, range: IntRange, step: Int, format: (Int) -> String) {
+fun Stepper(
+    value: Int, onChange: (Int) -> Unit, range: IntRange, step: Int,
+    canDecrease: Boolean = value > range.first, canIncrease: Boolean = value < range.last,
+    format: (Int) -> String
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconAction(Icons.Rounded.Remove, "Decrease", { onChange((value - step).coerceIn(range)) }, enabled = value > range.first)
+        IconAction(Icons.Rounded.Remove, "Decrease", { onChange((value - step).coerceIn(range)) }, enabled = canDecrease)
         Text(format(value), style = TimelyType.MonoS, color = TimelyColors.TextPrimary, modifier = Modifier.widthIn(min = 64.dp), textAlign = TextAlign.Center)
-        IconAction(Icons.Rounded.Add, "Increase", { onChange((value + step).coerceIn(range)) }, enabled = value < range.last)
+        IconAction(Icons.Rounded.Add, "Increase", { onChange((value + step).coerceIn(range)) }, enabled = canIncrease)
     }
 }
 

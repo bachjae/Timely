@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class MigrationTest {
 
-    @Test fun `v5 database migrates to v6 without losing data`() = runBlocking {
+    @Test fun `v5 database migrates to the latest version without losing data`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val file = context.getDatabasePath("migration-test.db").apply { parentFile?.mkdirs(); delete() }
 
@@ -37,7 +37,7 @@ class MigrationTest {
         }
 
         val room = Room.databaseBuilder(context, AppDatabase::class.java, file.absolutePath)
-            .addMigrations(Migrations.MIGRATION_5_6)
+            .addMigrations(Migrations.MIGRATION_5_6, Migrations.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 
@@ -47,6 +47,9 @@ class MigrationTest {
         val settings = room.appSettingsDao().getSettings()!!
         assertEquals(420, settings.dayStartMinutes)
         assertEquals(50, settings.defaultFocusMinutes)
+        assertEquals(540, settings.workStartMinutes)
+        assertEquals("1,2,3,4,5", settings.workDays)
+        assertEquals(true, settings.autoTravelEnabled)
         assertEquals(10, settings.leaveBufferMinutes)
         assertEquals("https://valhalla1.openstreetmap.de", settings.routingServerUrl)
 

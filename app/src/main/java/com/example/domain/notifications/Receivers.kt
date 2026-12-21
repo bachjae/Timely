@@ -7,12 +7,14 @@ import android.content.Intent
 import com.example.data.local.AppDatabase
 import com.example.data.local.ReminderEntity
 import com.example.data.repository.PlannerRepository
+import com.example.domain.reminders.Repeat
 import com.example.domain.time.Dates
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -23,7 +25,14 @@ private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private fun BroadcastReceiver.async(block: suspend () -> Unit) {
     val pending = goAsync()
     receiverScope.launch {
-        try { block() } finally { pending.finish() }
+        try {
+            block()
+        } catch (e: Exception) {
+            // A failure here must not take the whole app down from the background.
+            android.util.Log.w("TimelyReceivers", "Broadcast handling failed", e)
+        } finally {
+            pending.finish()
+        }
     }
 }
 
@@ -50,7 +59,13 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         async {
             val reminder = repository(context).getReminder(id) ?: return@async
             if (reminder.isCompleted) return@async
-            AppNotifications.postReminder(context, id, reminder.title, reminderBody(reminder))
+            val occurrence = intent.getLongExtra(ReminderScheduler.EXTRA_OCCURRENCE, -1L).takeIf { it >= 0 }
+            val shown = if (occurrence != null && reminder.repeatRule != Repeat.NONE) {
+                reminder.copy(dueAtMillis = occurrence)
+            } else reminder
+            AppNotifications.postReminder(context, id, reminder.title, reminderBody(shown))
+            ReminderScheduler.markDelivered(context, id, occurrence ?: System.currentTimeMillis())
+            if (reminder.repeatRule != Repeat.NONE) ReminderScheduler.arm(context, reminder)
         }
     }
 }
@@ -90,7 +105,13 @@ class ReminderActionReceiver : BroadcastReceiver() {
             val repo = repository(context)
             when (intent.action) {
                 ACTION_COMPLETE -> repo.completeReminder(id)
-                ACTION_SNOOZE -> repo.snoozeReminder(id, minutes = 10)
+                ACTION_SNOOZE -> {
+                    val reminder = repo.getReminder(id)
+                    // Moving a repeating reminder's time would shift every later occurrence.
+                    if (reminder != null && reminder.repeatRule != Repeat.NONE) {
+                        ReminderScheduler.snooze(context, reminder, System.currentTimeMillis() + 10 * 60_000L)
+                    } else repo.snoozeReminder(id, minutes = 10)
+                }
             }
             AppNotifications.cancel(context, AppNotifications.reminderNotificationId(id))
         }
@@ -114,9 +135,21 @@ class ReminderActionReceiver : BroadcastReceiver() {
 class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         async {
-            repository(context).rearmAllReminders()
+            val repo = repository(context)
+            repo.rearmAllReminders()
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED) postMissed(context, repo)
             BackgroundWork.schedule(context)
             LeaveAlertWorker.enqueue(context, delayMinutes = 0)
+        }
+    }
+
+    /** Alarms that fell due while the phone was off never fire, so post them once now. */
+    private suspend fun postMissed(context: Context, repo: PlannerRepository) {
+        for (reminder in repo.observeReminders().first()) {
+            val at = ReminderScheduler.missedAlertMillis(context, reminder) ?: continue
+            val body = reminderBody(reminder.copy(dueAtMillis = at))
+            AppNotifications.postReminder(context, reminder.id, reminder.title, body)
+            ReminderScheduler.markDelivered(context, reminder.id, at)
         }
     }
 }

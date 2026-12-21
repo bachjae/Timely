@@ -3,6 +3,9 @@ package com.example.domain.ai
 import com.example.data.local.DepartureEstimateEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.time.Dates
+import com.example.domain.travel.LeaveTimeCalculator
+import com.example.domain.travel.TravelMode
+import com.example.domain.travel.TravelSource
 import com.example.domain.travel.TravelTargets
 
 /**
@@ -25,6 +28,7 @@ object TravelAdvisor {
     private fun modeWord(mode: String) = when (mode.uppercase()) {
         "WALKING" -> "walk"
         "CYCLING" -> "ride"
+        "TRANSIT" -> "transit trip"
         else -> "drive"
     }
 
@@ -36,23 +40,47 @@ object TravelAdvisor {
     ): List<Fact> {
         val ordered = todays.filter { !it.isBacklog }.sortedBy { it.startTimeMinutes }
         val out = mutableListOf<Fact>()
-        ordered.forEachIndexed { i, t ->
-            if (t.isCompleted || t.startTimeMinutes <= nowMinutes) return@forEachIndexed
+        ordered.forEach { t ->
+            if (t.isCompleted || t.startTimeMinutes <= nowMinutes) return@forEach
             val dep = departures[TravelTargets.taskKey(t.id)]
-            val travel = dep?.travelMinutes ?: t.travelTimeMinutes
-            if (travel <= 0) return@forEachIndexed
-            val leave = dep?.let { Dates.toLocalDateTime(it.departureMillis).toLocalTime().let { lt -> lt.hour * 60 + lt.minute } }
-                ?: (t.startTimeMinutes - travel - bufferMinutes)
+            val stored = if (dep == null) plannedTravel(t, bufferMinutes) else null
+            val travel = dep?.travelMinutes ?: stored?.first ?: return@forEach
+            if (travel <= 0) return@forEach
+            val leave = dep?.let { d ->
+                // Against the block's own day, so a departure the evening before comes out negative.
+                val arrival = Dates.toLocalDateTime(d.arrivalMillis)
+                val departure = Dates.toLocalDateTime(d.departureMillis)
+                t.startTimeMinutes - java.time.Duration.between(departure, arrival).toMinutes().toInt()
+            } ?: stored!!.second
             if (leave < nowMinutes) out += Fact.Late(t.title, nowMinutes - leave)
             else out += Fact.Leave(t.title, leave, travel, dep?.travelMode ?: t.travelMode, dep?.isLive == true)
 
-            val prev = ordered.getOrNull(i - 1)
-            if (prev != null && !prev.isCompleted) {
+            val prev = ordered
+                .filter { it !== t && !it.isCompleted && it.startTimeMinutes < t.startTimeMinutes }
+                .maxByOrNull { it.startTimeMinutes + it.durationMinutes }
+            if (prev != null) {
                 val short = prev.startTimeMinutes + prev.durationMinutes + travel - t.startTimeMinutes
                 if (short > 0) out += Fact.Tight(prev.title, t.title, short)
             }
         }
         return out
+    }
+
+    /** Travel minutes and leave minute from the block's own stored time, as the schedule shows them. */
+    private fun plannedTravel(t: TaskBlockEntity, defaultBuffer: Int): Pair<Int, Int>? {
+        if (t.travelTimeMinutes <= 0) return null
+        val buffer = t.leaveAlertMinutes.takeIf { it >= 0 } ?: defaultBuffer
+        val date = Dates.parseOrNull(t.dateString) ?: return t.travelTimeMinutes to
+            (t.startTimeMinutes - t.travelTimeMinutes - buffer)
+        val plan = LeaveTimeCalculator.plan(
+            date.atStartOfDay().plusMinutes(t.startTimeMinutes.toLong()),
+            t.travelTimeMinutes * 60.0,
+            TravelMode.from(t.travelMode),
+            buffer,
+            trafficAdjusted = t.travelSource != TravelSource.MEASURED.name &&
+                t.travelSource != TravelSource.ESTIMATED.name || t.travelMode.equals("TRANSIT", ignoreCase = true)
+        )
+        return plan.travelMinutes to (t.startTimeMinutes - plan.travelMinutes - buffer)
     }
 
     fun describe(fact: Fact): String = when (fact) {

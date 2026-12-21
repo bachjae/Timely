@@ -28,7 +28,10 @@ class ModelManager private constructor(private val context: Context) {
 
     sealed interface State {
         data object NotDownloaded : State
-        data class Downloading(val bytes: Long, val total: Long) : State {
+        /** [waiting] means queued, not transferring: no Wi‑Fi yet, or between retries. */
+        data class Downloading(
+            val bytes: Long, val total: Long, val waiting: Boolean = false, val retrying: Boolean = false
+        ) : State {
             val fraction: Float get() = if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f) else 0f
         }
         data class Importing(val bytes: Long) : State
@@ -52,14 +55,13 @@ class ModelManager private constructor(private val context: Context) {
         runCatching { WorkManager.getInstance(context) }.getOrNull()?.let { work -> scope.launch {
             work.getWorkInfosForUniqueWorkFlow(WORK_NAME).collect { infos ->
                 val info = infos.firstOrNull() ?: return@collect
-                _state.value = when (info.state) {
-                    WorkInfo.State.RUNNING, WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED -> State.Downloading(
-                        info.progress.getLong(ModelDownloadWorker.KEY_BYTES, partFile().length()),
-                        info.progress.getLong(ModelDownloadWorker.KEY_TOTAL, 0L)
-                    )
-                    WorkInfo.State.FAILED -> State.Failed(info.outputData.getString(ModelDownloadWorker.KEY_ERROR) ?: "Download failed")
-                    else -> currentFileState()
-                }
+                _state.value = stateFor(
+                    info.state, info.runAttemptCount,
+                    info.progress.getLong(ModelDownloadWorker.KEY_BYTES, partFile().length()),
+                    info.progress.getLong(ModelDownloadWorker.KEY_TOTAL, 0L),
+                    info.outputData.getString(ModelDownloadWorker.KEY_ERROR),
+                    currentFileState()
+                )
             }
         } }
     }
@@ -70,6 +72,9 @@ class ModelManager private constructor(private val context: Context) {
     fun readyFile(): File? = modelFile.takeIf { it.isFile && it.length() >= MIN_BYTES }
 
     private fun currentFileState(): State = readyFile()?.let { State.Ready(it.length()) } ?: State.NotDownloaded
+
+    /** Bytes of an interrupted download that "Resume" will continue from. */
+    val partialBytes: Long get() = partFile().length()
 
     /** True when Smart add, Plan my day and Travel advice should use the model. */
     val isActive: Boolean get() = _enabled.value && _state.value is State.Ready
@@ -89,14 +94,19 @@ class ModelManager private constructor(private val context: Context) {
         if (!on) llm.close()
     }
 
-    fun download() {
+    fun download(freeBytes: Long? = null) {
         modelFile.parentFile?.mkdirs()
+        val free = freeBytes ?: modelFile.parentFile!!.usableSpace
+        spaceProblem(free, EXPECTED_BYTES - partFile().length())?.let {
+            _state.value = State.Failed(it)
+            return
+        }
         val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresStorageNotLow(true).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
             .setInputData(workDataOf(ModelDownloadWorker.KEY_URL to modelUrl))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
-        _state.value = State.Downloading(partFile().length(), 0)
+        _state.value = State.Downloading(partFile().length(), 0, waiting = true)
     }
 
     fun cancelDownload() {
@@ -109,6 +119,8 @@ class ModelManager private constructor(private val context: Context) {
         llm.close()
         modelFile.delete()
         partFile().delete()
+        File(modelFile.parentFile, "$FILE_NAME.import").delete()
+        forgetFinishedDownloads()
         _state.value = State.NotDownloaded
     }
 
@@ -117,6 +129,7 @@ class ModelManager private constructor(private val context: Context) {
         llm.close()
         val dir = modelFile.parentFile!!.apply { mkdirs() }
         val tmp = File(dir, "$FILE_NAME.import")
+        var copyError: String? = null
         val ok = runCatching {
             context.contentResolver.openInputStream(uri)!!.use { input ->
                 tmp.outputStream().use { out ->
@@ -133,16 +146,25 @@ class ModelManager private constructor(private val context: Context) {
                 }
             }
             tmp.length() >= MIN_BYTES && looksLikeTaskBundle(tmp)
-        }.getOrDefault(false)
+        }.getOrElse {
+            copyError = "Couldn't copy the file. Check there is enough free space"
+            false
+        }
         if (ok) {
             modelFile.delete()
             tmp.renameTo(modelFile)
+            forgetFinishedDownloads()
             _state.value = currentFileState()
         } else {
             tmp.delete()
-            _state.value = State.Failed("That file isn't a Gemma .task model")
+            _state.value = State.Failed(copyError ?: "That file isn't a Gemma .task model")
         }
         ok
+    }
+
+    /** Stops an old failed download from reappearing as the status after the next start. */
+    private fun forgetFinishedDownloads() {
+        runCatching { WorkManager.getInstance(context).pruneWork() }
     }
 
     companion object {
@@ -150,6 +172,34 @@ class ModelManager private constructor(private val context: Context) {
         const val DEFAULT_URL = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task"
         /** The int4 model is ~530 MB; anything far smaller is an error page or a truncated file. */
         const val MIN_BYTES = 200L * 1024 * 1024
+        /** Roughly the published file, used only to check there is room before starting. */
+        private const val EXPECTED_BYTES = 560L * 1000 * 1000
+        /** Left free for the phone after the model is stored. */
+        private const val SPARE_BYTES = 100L * 1000 * 1000
+
+        internal fun spaceProblem(freeBytes: Long, neededBytes: Long): String? {
+            val needed = neededBytes.coerceAtLeast(0) + SPARE_BYTES
+            return if (freeBytes >= needed) null
+            else "Not enough free space: needs about ${needed / 1_000_000} MB, ${freeBytes / 1_000_000} MB free"
+        }
+
+        /** MediaPipe's model runtime is 64-bit only. */
+        fun unsupportedReason(abis: Array<out String> = android.os.Build.SUPPORTED_ABIS.orEmpty()): String? =
+            if (abis.isNotEmpty() && abis.none { it == "arm64-v8a" || it == "x86_64" }) {
+                "This phone can't run on-device AI: it needs a 64-bit processor. Quick add still works without it."
+            } else null
+
+        internal fun stateFor(
+            work: WorkInfo.State, attempts: Int, bytes: Long, total: Long, error: String?, onDisk: State
+        ): State = when (work) {
+            WorkInfo.State.RUNNING -> State.Downloading(bytes, total)
+            WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED ->
+                State.Downloading(bytes, total, waiting = true, retrying = attempts > 0)
+            // A model imported after a failed download wins over the stale failure.
+            WorkInfo.State.FAILED -> onDisk as? State.Ready ?: State.Failed(error ?: "Download failed")
+            else -> onDisk
+        }
+
         internal const val WORK_NAME = "gemma-download"
         private const val PREFS = "on_device_ai"
         private const val KEY_URL = "url"
