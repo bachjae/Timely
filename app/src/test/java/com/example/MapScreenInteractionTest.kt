@@ -23,7 +23,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -348,7 +347,7 @@ class MapScreenInteractionTest {
         h.show()
         h.longPress(mapThere)
         h.settle()
-        shows("5 Elm Road")
+        compose.onNodeWithText("5 Elm Road").assertIsDisplayed()
         shows("Directions")
         assertEquals(mapThere, h.controller!!.selected)
     }
@@ -411,7 +410,6 @@ class MapScreenInteractionTest {
         previewStudio()
         click("Start")
         shows("Navigation couldn't start")
-        compose.onNodeWithText("Try again").performScrollTo()
         click("Try again")
         assertEquals(2, attempts)
         assertNotNull(h.map.ui.value.guidance)

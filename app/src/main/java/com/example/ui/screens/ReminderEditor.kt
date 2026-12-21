@@ -217,7 +217,9 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
                 placeName = it.name; placeAddress = it.address; placePoint = it.point
                 if (trigger == ReminderEntity.TRIGGER_NONE) trigger = ReminderEntity.TRIGGER_ARRIVE
             },
-            onClear = { placePoint = null; placeName = ""; placeAddress = "" }
+            onClear = { placePoint = null; placeName = ""; placeAddress = "" },
+            // Typed text no longer matches the picked pin, so the pin goes with it.
+            onType = { placePoint = null; placeName = it.trim(); placeAddress = "" }
         )
         if (placePoint == null && placeName.isNotBlank()) {
             Text(

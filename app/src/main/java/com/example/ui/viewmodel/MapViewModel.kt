@@ -286,12 +286,14 @@ class MapViewModel(
         if (locateJob?.isActive == true) return
         userLocating = true
         update()
+        val started = System.currentTimeMillis()
         locateJob = viewModelScope.launch {
             val fix = currentFix()
             userLocating = false
             if (fix != null) accept(fix)
             val held = _ui.value.fix
-            lastAttemptFailed = held == null || !isRecent(held)
+            // Success is a recent answer, or a position that arrived while we waited.
+            lastAttemptFailed = (fix == null || !isRecent(fix)) && (held == null || held.timeMillis < started)
             update()
             if (held != null) {
                 centredOnFix = true

@@ -147,12 +147,6 @@ class PlannerRepository(
         }
     }
 
-    suspend fun recalculateTravelBuffersForDate(dateString: String) {
-        val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
-        val adjusted = AutoSchedulerEngine.insertTravelBuffers(currentTasks)
-        taskDao.insertTasks(adjusted)
-    }
-
     suspend fun shiftDelayedEvent(delayedTaskId: Long, extendedMinutes: Int, dateString: String) {
         val currentTasks = taskDao.getTasksForDate(dateString).firstOrNull() ?: emptyList()
         val shifted = AutoSchedulerEngine.shiftScheduleForDelayedEvent(delayedTaskId, extendedMinutes, currentTasks)
@@ -422,11 +416,16 @@ class PlannerRepository(
         }
     }
 
-    private suspend fun measureTravel(date: String, fix: suspend () -> Fix?) = measureLock.withLock {
+    // Off the caller's thread, so the shared lock is always released, even if its screen goes away.
+    private suspend fun measureTravel(date: String, fix: suspend () -> Fix?) = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        measureLock.withLock { measureLocked(date, fix) }
+    }
+
+    private suspend fun measureLocked(date: String, fix: suspend () -> Fix?) {
         val settings = getSettingsOnce()
-        if (!settings.autoTravelEnabled) return@withLock
+        if (!settings.autoTravelEnabled) return
         val rows = taskDao.getTasksForDate(date).first().filter { !it.isBacklog }
-        if (rows.none { TravelPlanner.isLocated(it) && !it.isCompleted }) return@withLock
+        if (rows.none { TravelPlanner.isLocated(it) && !it.isCompleted }) return
         val places = placeDao.observeAll().first()
         walkDay(
             date, rows.map { IndexedValue(it.id.toInt(), it) }, places, settings,

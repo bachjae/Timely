@@ -68,8 +68,8 @@ abstract class TravelScreenshotTest {
                     title = title, dateString = today, startTimeMinutes = start, durationMinutes = length,
                     location = place, latitude = lat, longitude = lon
                 )
-            repo.insertTask(block("Design review", 720, 60, "North Studio", 51.52, -0.09))
-            repo.insertTask(block("Lunch with Sam", 810, 45, "Elm Café", 51.55, -0.05))
+            repo.insertTask(block("Design review", 720, 60, "North Studio", 51.52, -0.09).copy(travelTimeMinutes = 20, originLocation = "Home", travelSource = "MEASURED"))
+            repo.insertTask(block("Lunch with Sam", 810, 45, "Elm Café", 51.55, -0.05).copy(travelTimeMinutes = 20, originLocation = "North Studio", travelSource = "MEASURED"))
             repo.insertTask(block("Dentist", 900, 30, "Harley Street"))
         }
         val planner = PlannerViewModel(app, repo)

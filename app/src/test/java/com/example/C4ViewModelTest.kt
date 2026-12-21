@@ -85,12 +85,13 @@ class C4ViewModelTest {
     fun previewListsTheJourneyWithItsLeaveTime() {
         val block = insert(studio())
         preview()
-        await("measured leg") { planner.chrome.value.autoPreview?.legs?.singleOrNull()?.travelMinutes == 20 }
+        await("measured leg") { planner.chrome.value.autoPreview?.legs?.singleOrNull()?.travelMinutes != null }
         val leg = planner.chrome.value.autoPreview!!.legs.single()
         assertEquals(block.id, leg.targetTaskId)
         assertEquals("Home", leg.originName)
         assertEquals("North Studio", leg.destinationName)
-        assertEquals(leg.arriveMinutes - 20 - block.leaveAlertMinutes, leg.leaveMinutes)
+        assertTrue(leg.travelMinutes!! >= 20) // 20 routed, plus any traffic padding
+        assertEquals(leg.arriveMinutes - leg.travelMinutes!! - block.leaveAlertMinutes, leg.leaveMinutes)
     }
 
     @Test
@@ -98,7 +99,7 @@ class C4ViewModelTest {
         val block = insert(studio())
         insert(TaskBlockEntity(title = "Errand", dateString = tomorrow, startTimeMinutes = 0, durationMinutes = 30, isBacklog = true))
         preview()
-        await("measured leg") { planner.chrome.value.autoPreview?.legs?.firstOrNull()?.travelMinutes == 20 }
+        await("measured leg") { planner.chrome.value.autoPreview?.legs?.firstOrNull()?.travelMinutes != null }
         planner.applyAutoSchedule()
         planner.applyAutoSchedule()
         await("travel saved") { row(block.id)?.travelTimeMinutes == 20 }

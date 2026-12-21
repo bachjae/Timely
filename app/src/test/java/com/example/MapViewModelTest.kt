@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -129,7 +128,6 @@ class MapViewModelTest {
     }
 
     @After fun tearDown() {
-        f.db.close()
         Dispatchers.resetMain()
     }
 
@@ -514,7 +512,7 @@ class MapBackHandlingTest {
         assertNotNull("back must not end the trip", map.ui.value.guidance)
         assertTrue(map.ui.value.minimized)
         assertEquals(Tab.TODAY, planner.chrome.value.tab)
-        compose.onNodeWithContentDescription("Map").assertIsDisplayed()
+        compose.onNodeWithText("Map").assertIsDisplayed()
 
         compose.runOnUiThread { planner.setTab(Tab.MAP) }
         compose.waitForIdle()

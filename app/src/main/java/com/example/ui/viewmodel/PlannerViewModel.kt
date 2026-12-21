@@ -597,8 +597,8 @@ class PlannerViewModel(
     }
 
     private suspend fun afterQuickEvent(date: String) {
-        repository.recalculateTravelBuffersForDate(date)
         LeaveAlertWorker.enqueue(getApplication(), 0)
+        runCatching { repository.measureTravel(date) }
         refreshDeparturesNow()
     }
 
