@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -135,7 +136,8 @@ class PlannerViewModel(
         combine(tasks, departuresByKey, now, settings) { all, deps, nowMillis, s ->
             val today = Dates.today()
             val minute = Dates.toLocalDateTime(nowMillis).toLocalTime().let { it.hour * 60 + it.minute } / 5 * 5
-            TravelAdvisor.facts(all.filter { it.dateString == today }, deps, minute, s?.leaveBufferMinutes ?: 10)
+            if (s?.autoTravelEnabled == false) emptyList()
+            else TravelAdvisor.facts(all.filter { it.dateString == today }, deps, minute, s?.leaveBufferMinutes ?: 10)
         }
             .distinctUntilChanged()
             .combine(combine(ai.state, ai.enabled) { st, on -> on && st is ModelManager.State.Ready }.distinctUntilChanged()) { f, on -> f to on }
@@ -174,6 +176,44 @@ class PlannerViewModel(
         viewModelScope.launch { runCatching { repository.refreshDepartures() } }
     }
 
+    // --- Automatic travel ---
+
+    /** The last position the travel engine got, for "from here" journeys. */
+    val travelPosition: StateFlow<com.example.data.remote.LatLng?>
+        get() = repository.lastPosition
+
+    /** Measures and saves the travel times of [date]'s located blocks. */
+    fun measureTravel(date: String) {
+        viewModelScope.launch { runCatching { repository.measureTravel(date) } }
+    }
+
+    /** Sets the one place called "Home", which journeys start from. */
+    fun setHome(name: String, address: String, lat: Double, lon: Double) {
+        viewModelScope.launch {
+            val home = com.example.domain.travel.TravelPlanner.HOME
+            repository.observePlaces().first().filter { it.name.equals(home, ignoreCase = true) }
+                .forEach { repository.deletePlace(it.id) }
+            repository.savePlace(
+                SavedPlaceEntity(name = home, address = address.ifBlank { name }, latitude = lat, longitude = lon)
+            )
+            // Times measured from the old Home are no longer true.
+            repository.getAllTasks().first()
+                .filter { it.originLocation.equals(home, ignoreCase = true) && it.travelSource != "USER" }
+                .forEach { repository.updateTask(it.copy(travelTimeMinutes = 0, originLocation = "", travelSource = "")) }
+            toast("Home saved")
+            runCatching { repository.measureTravel(Dates.today()) }
+            refreshDeparturesNow()
+        }
+    }
+
+    fun setAutoTravel(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateSettings { it.copy(autoTravelEnabled = enabled) }
+            refreshDeparturesNow()
+            runCatching { repository.measureTravel(Dates.today()) }
+        }
+    }
+
     // --- Schedule blocks ---
 
     fun editTask(task: TaskBlockEntity?) = _chrome.update { it.copy(editingTask = task) }
@@ -184,17 +224,31 @@ class PlannerViewModel(
             ((now + 14) / 15) * 15
         }
         _chrome.update {
-            it.copy(editingTask = TaskBlockEntity(title = "", dateString = date, startTimeMinutes = start.coerceAtMost(1425), durationMinutes = 30))
+            it.copy(
+                editingTask = TaskBlockEntity(
+                    title = "", dateString = date, startTimeMinutes = start.coerceAtMost(1425), durationMinutes = 30,
+                    leaveAlertMinutes = settings.value?.leaveBufferMinutes ?: 10
+                )
+            )
         }
     }
 
     fun saveTask(task: TaskBlockEntity) {
         viewModelScope.launch {
-            if (task.id == 0L) repository.insertTask(task) else repository.updateTask(task)
-            if (!task.isBacklog) repository.recalculateTravelBuffersForDate(task.dateString)
+            val old = if (task.id == 0L) null else repository.getAllTasks().first().firstOrNull { it.id == task.id }
+            // A measured time belongs to one route: moving the place or changing the mode voids it.
+            val stale = old != null && task.travelSource != "USER" &&
+                (old.location != task.location || old.latitude != task.latitude ||
+                    old.longitude != task.longitude || old.travelMode != task.travelMode)
+            val saved = if (stale) task.copy(travelTimeMinutes = 0, originLocation = "", travelSource = "") else task
+            if (saved.id == 0L) repository.insertTask(saved) else repository.updateTask(saved)
             _chrome.update { it.copy(editingTask = null) }
             toast(if (task.id == 0L) "Block added" else "Block updated")
             LeaveAlertWorker.enqueue(getApplication(), 0)
+            if (!saved.isBacklog) runCatching { repository.measureTravel(saved.dateString) }
+            if (old != null && !old.isBacklog && (saved.isBacklog || old.dateString != saved.dateString)) {
+                runCatching { repository.measureTravel(old.dateString) }
+            }
             refreshDeparturesNow()
         }
     }
@@ -202,10 +256,23 @@ class PlannerViewModel(
     fun deleteTask(task: TaskBlockEntity) {
         viewModelScope.launch {
             repository.deleteTask(task)
-            repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(task.id))
+            clearTravelAlert(task.id)
             _chrome.update { it.copy(editingTask = null) }
-            toast("Block deleted", undo = { viewModelScope.launch { repository.insertTask(task) } })
+            toast("Block deleted", undo = {
+                viewModelScope.launch {
+                    repository.insertTask(task)
+                    if (!task.isBacklog) runCatching { repository.measureTravel(task.dateString) }
+                    refreshDeparturesNow()
+                }
+            })
+            if (!task.isBacklog) runCatching { repository.measureTravel(task.dateString) }
         }
+    }
+
+    private suspend fun clearTravelAlert(taskId: Long) {
+        val key = com.example.domain.travel.TravelTargets.taskKey(taskId)
+        repository.clearDeparture(key)
+        LeaveAlertWorker.dismiss(getApplication(), key)
     }
 
     fun toggleTask(task: TaskBlockEntity) {
@@ -228,7 +295,9 @@ class PlannerViewModel(
     fun moveToBacklog(task: TaskBlockEntity) {
         viewModelScope.launch {
             repository.updateTask(task.copy(isBacklog = true))
+            clearTravelAlert(task.id)
             toast("Moved to Backlog")
+            if (!task.isBacklog) runCatching { repository.measureTravel(task.dateString) }
         }
     }
 
@@ -289,20 +358,54 @@ class PlannerViewModel(
                 }
             }
             val unplaced = backlog.count { b -> result.none { it.id == b.id && !it.isBacklog } }
-            _chrome.update { it.copy(autoPreview = AutoSchedulePreview(date, result, moves, unplaced, aiNote)) }
+            val preview = AutoSchedulePreview(date, result, moves, unplaced, aiNote, previewLegs(date, result))
+            _chrome.update { it.copy(autoPreview = preview) }
+            if (settings.value?.autoTravelEnabled != false) measurePreview(preview)
+        }
+    }
+
+    private fun previewLegs(date: String, result: List<TaskBlockEntity>): List<com.example.domain.travel.TravelLeg> {
+        val s = settings.value
+        if (s?.autoTravelEnabled == false) return emptyList()
+        return com.example.domain.travel.TravelPlanner.legs(
+            date,
+            result.filterNot { it.isBacklog }.map { it.copy(dateString = date) },
+            com.example.domain.travel.TravelPlanner.homeOf(places.value),
+            travelPosition.value,
+            Dates.today(),
+            Dates.nowMinutesOfDay(),
+            s?.leaveBufferMinutes ?: 10
+        )
+    }
+
+    /** Measures the previewed day's journeys and updates the preview, if it is still the one on screen. */
+    private fun measurePreview(preview: AutoSchedulePreview) {
+        viewModelScope.launch {
+            val day = preview.result.filterNot { it.isBacklog }.map { it.copy(dateString = preview.date) }
+            val measured = runCatching { repository.withTravelTimes(day) }.getOrNull()
+            if (measured == null || measured.size != day.size) return@launch
+            // Merged by position, not id: new pieces all have id 0.
+            val next = measured.iterator()
+            val result = preview.result.map { if (it.isBacklog) it else next.next() }
+            val updated = preview.copy(result = result, legs = previewLegs(preview.date, result))
+            _chrome.update { if (it.autoPreview === preview) it.copy(autoPreview = updated) else it }
         }
     }
 
     fun applyAutoSchedule() {
         val preview = _chrome.value.autoPreview ?: return
+        // Cleared before launching so a second tap can't add the same rows again.
+        _chrome.update { it.copy(autoPreview = null) }
         viewModelScope.launch {
             repository.applySchedule(preview.date, preview.result)
-            _chrome.update { it.copy(autoPreview = null) }
             val placed = preview.moves.size
             toast(
                 if (preview.unplaced > 0) "$placed blocks fit. ${preview.unplaced} stay in Backlog."
                 else "$placed blocks fit."
             )
+            LeaveAlertWorker.enqueue(getApplication(), 0)
+            runCatching { repository.measureTravel(preview.date) }
+            refreshDeparturesNow()
         }
     }
 

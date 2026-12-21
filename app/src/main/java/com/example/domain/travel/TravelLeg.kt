@@ -24,7 +24,10 @@ data class TravelLeg(
     val arriveMinutes: Int,
     /** Null when nobody has measured or entered it: show "Check travel time", never a guess. */
     val travelMinutes: Int?,
-    /** When to leave, in minutes of the day, before any safety buffer. Null when unknown. */
+    /**
+     * When to leave, in minutes of the day: the start less the travel time and the arrive-early
+     * buffer (negative means the previous day). Null when unknown.
+     */
     val leaveMinutes: Int?,
     val source: TravelSource?,
     /** Why there is no time, or why the journey doesn't fit. */
