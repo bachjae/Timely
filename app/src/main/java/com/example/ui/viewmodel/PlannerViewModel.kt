@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -232,28 +234,53 @@ class PlannerViewModel(
         }
     }
 
+    private var previewJob: Job? = null
+
     fun previewAutoSchedule() {
-        viewModelScope.launch {
+        previewJob?.cancel()
+        previewJob = viewModelScope.launch {
             val date = _chrome.value.selectedDate
-            val s = settings.value ?: AppSettingsEntity()
-            val current = tasks.value.filter { it.dateString == date && !it.isBacklog }
-            val backlog = tasks.value.filter { it.isBacklog }
+            val today = Dates.today()
+            if (date < today) {
+                toast("That day has already passed")
+                return@launch
+            }
+            val s = settings.value ?: repository.getSettingsOnce()
+            var current = tasks.value.filter { it.dateString == date && !it.isBacklog }
+            var backlog = tasks.value.filter { it.isBacklog }
+            // Journeys are timed first, so the plan leaves room for them.
+            if (s.autoTravelEnabled) {
+                val located = (current + backlog).filter {
+                    !PlanVerifier.isFixed(it) && (it.location.isNotBlank() || it.latitude != null)
+                }
+                if (located.isNotEmpty()) {
+                    val timed = runCatching { repository.withTravelTimes(located) }.getOrDefault(located).associateBy { it.id }
+                    current = current.map { timed[it.id] ?: it }
+                    backlog = backlog.map { timed[it.id] ?: it }
+                }
+            }
+            val workHours = com.example.domain.schedule.WorkHours(
+                s.workStartMinutes, s.workEndMinutes, com.example.domain.schedule.WorkHours.parseDays(s.workDays)
+            )
+            val earliest = if (date == today) ((Dates.nowMinutesOfDay() + 4) / 5) * 5 else s.dayStartMinutes
             if (ai.isActive) {
                 val fixed = current.filter(PlanVerifier::isFixed)
-                val flexible = (current.filterNot(PlanVerifier::isFixed) + backlog.filter { !it.isCompleted })
-                    .map { it.copy(dateString = date) }
-                val earliest = if (date == Dates.today()) ((Dates.nowMinutesOfDay() + 4) / 5) * 5 else s.dayStartMinutes
-                _chrome.update { it.copy(aiBusy = true) }
-                val plan = runCatching {
-                    assistant.planDay(date, fixed, flexible, habits.value, s.dayStartMinutes, s.dayEndMinutes, earliest)
-                }.getOrNull()
-                _chrome.update { it.copy(aiBusy = false) }
+                val flexible = current.filterNot(PlanVerifier::isFixed) + backlog.filter { !it.isCompleted }
+                val plan = try {
+                    _chrome.update { it.copy(aiBusy = true) }
+                    runCatching {
+                        assistant.planDay(date, fixed, flexible, habits.value, s.dayStartMinutes, s.dayEndMinutes, earliest, workHours)
+                    }.getOrNull()
+                } finally {
+                    _chrome.update { it.copy(aiBusy = false) }
+                }
+                if (!isActive) return@launch
                 if (plan != null) {
                     val note = buildString {
                         append("Planned on device · ${plan.aiPlaced} placed by AI")
                         if (plan.rejected > 0) append(" · ${plan.rejected} failed checks")
                     }
-                    showPreview(date, current, backlog, plan.result, note)
+                    offerPlan(date, current, backlog, plan.result, note)
                     return@launch
                 }
             }
@@ -264,10 +291,29 @@ class PlannerViewModel(
                 habits = habits.value,
                 allowSplitting = true,
                 dayStartMinutes = s.dayStartMinutes,
-                dayEndMinutes = s.dayEndMinutes
+                dayEndMinutes = s.dayEndMinutes,
+                workHours = workHours,
+                earliestMinutes = earliest
             )
-            showPreview(date, current, backlog, result, null)
+            offerPlan(date, current, backlog, result, null)
         }
+    }
+
+    /**
+     * Shows the preview. Backlog items already ticked off aren't "unplaced", but Apply replaces
+     * the day's rows with the result, so they are put back into it.
+     */
+    private fun offerPlan(
+        date: String,
+        current: List<TaskBlockEntity>,
+        backlog: List<TaskBlockEntity>,
+        result: List<TaskBlockEntity>,
+        aiNote: String?
+    ) {
+        val done = backlog.filter { it.isCompleted }
+        val doneIds = done.map { it.id }.toSet()
+        showPreview(date, current, backlog - done.toSet(), result.filterNot { it.id in doneIds }, aiNote)
+        _chrome.update { c -> c.copy(autoPreview = c.autoPreview?.let { it.copy(result = it.result + done) }) }
     }
 
     private fun showPreview(
@@ -444,14 +490,9 @@ class PlannerViewModel(
             val dates = habit.completedDatesCsv.split(",").filter { it.isNotBlank() }
             val done = today in dates
             val updated = if (done) dates - today else dates + today
-            val streak = if (!done) habit.currentStreak + 1 else (habit.currentStreak - 1).coerceAtLeast(0)
-            repository.updateHabit(
-                habit.copy(
-                    completedDatesCsv = updated.joinToString(","),
-                    currentStreak = streak,
-                    bestStreak = maxOf(habit.bestStreak, streak)
-                )
-            )
+            val csv = updated.joinToString(",")
+            val streak = com.example.domain.schedule.HabitStreaks.of(csv)
+            repository.updateHabit(habit.copy(completedDatesCsv = csv, currentStreak = streak.current, bestStreak = streak.best))
         }
     }
 
@@ -471,62 +512,79 @@ class PlannerViewModel(
 
     // --- Daily rituals ---
 
+    private var ritualJob: Job? = null
+
     /**
      * Decides whether to offer "Plan your day" or "Wrap up your day" on opening Today. Each is
-     * offered once per day, never over another sheet.
+     * offered once per day, never over another sheet. Waits for settings and rituals to load.
      */
     fun maybeOfferRitual() {
-        val s = settings.value ?: return
-        val c = _chrome.value
-        if (c.editingTask != null || c.editingReminder != null || c.profileOpen) return
-        val today = Dates.today()
-        val now = Dates.nowMinutesOfDay()
-        val ritual = rituals.value.firstOrNull { it.dateString == today }
-        viewModelScope.launch {
-            when {
-                now in s.dayStartMinutes until s.dayEndMinutes &&
-                    s.lastKickoffPromptDate != today && ritual?.morningKickoffCompleted != true -> {
-                    repository.updateSettings { it.copy(lastKickoffPromptDate = today) }
-                    _chrome.update { it.copy(kickoffOpen = true) }
-                }
-                now >= s.dayEndMinutes && s.lastWrapupPromptDate != today && ritual?.eveningWrapupCompleted != true -> {
-                    repository.updateSettings { it.copy(lastWrapupPromptDate = today) }
-                    _chrome.update { it.copy(wrapupOpen = true) }
-                }
+        if (ritualJob?.isActive == true) return
+        ritualJob = viewModelScope.launch {
+            val s = repository.observeSettings().filterNotNull().first()
+            val all = repository.getAllRituals().first()
+            val c = _chrome.value
+            if (c.editingTask != null || c.editingReminder != null || c.profileOpen || c.autoPreview != null) return@launch
+            val now = Dates.nowMinutesOfDay()
+            val due = com.example.ui.screens.ritualDue(s.dayStartMinutes, s.dayEndMinutes, now) ?: return@launch
+            val day = ritualDay(s, now)
+            val ritual = all.firstOrNull { it.dateString == day }
+            when (due) {
+                com.example.ui.screens.Ritual.KICKOFF ->
+                    if (s.lastKickoffPromptDate != day && ritual?.morningKickoffCompleted != true) {
+                        saveSettingsChange { it.copy(lastKickoffPromptDate = day) }
+                        _chrome.update { it.copy(kickoffOpen = true) }
+                    }
+                com.example.ui.screens.Ritual.WRAPUP ->
+                    if (s.lastWrapupPromptDate != day && ritual?.eveningWrapupCompleted != true) {
+                        saveSettingsChange { it.copy(lastWrapupPromptDate = day) }
+                        _chrome.update { it.copy(wrapupOpen = true) }
+                    }
             }
         }
     }
+
+    private fun ritualDay(s: AppSettingsEntity?, now: Int = Dates.nowMinutesOfDay()): String =
+        if (s == null) Dates.today()
+        else Dates.format(com.example.ui.screens.ritualDate(s.dayStartMinutes, s.dayEndMinutes, now, java.time.LocalDate.now()))
 
     fun setKickoffOpen(open: Boolean) = _chrome.update { it.copy(kickoffOpen = open) }
     fun setWrapupOpen(open: Boolean) = _chrome.update { it.copy(wrapupOpen = open) }
 
     fun completeKickoff(intention: String, review: Boolean) {
         viewModelScope.launch {
-            val today = Dates.today()
-            val current = rituals.value.firstOrNull { it.dateString == today } ?: DailyRitualEntity(dateString = today)
+            val day = ritualDay(settings.value)
+            val current = repository.getAllRituals().first().firstOrNull { it.dateString == day } ?: DailyRitualEntity(dateString = day)
             repository.saveRitual(current.copy(morningKickoffCompleted = true, morningNotes = intention))
-            _chrome.update { it.copy(kickoffOpen = false, selectedDate = today) }
+            _chrome.update { it.copy(kickoffOpen = false, selectedDate = Dates.today()) }
             if (review) previewAutoSchedule()
         }
     }
 
     fun completeWrapup(reflection: String, returnToBacklog: List<TaskBlockEntity>) {
         viewModelScope.launch {
-            val today = Dates.today()
-            val todays = tasks.value.filter { it.dateString == today && !it.isBacklog }
+            val day = ritualDay(settings.value)
+            // Read the rows fresh: they may have changed while the dialog was open.
+            val stored = repository.getTasksForDate(day).first()
+            val todays = stored.filter {
+                !it.isBacklog && !(it.calendarSource != "LOCAL" && it.durationMinutes >= 1440)
+            }
             val focusActual = todays.filter { it.isCompleted }.sumOf { it.actualMinutesSpent }
             val focusPlanned = todays.sumOf { it.durationMinutes }
-            val current = rituals.value.firstOrNull { it.dateString == today } ?: DailyRitualEntity(dateString = today)
+            val current = repository.getAllRituals().first().firstOrNull { it.dateString == day } ?: DailyRitualEntity(dateString = day)
             repository.saveRitual(
                 current.copy(
                     eveningWrapupCompleted = true,
                     eveningReflection = reflection,
                     actualFocusMinutes = focusActual,
                     plannedFocusMinutes = focusPlanned,
+                    meetingMinutes = todays.filter { it.isMeeting }.sumOf { it.durationMinutes },
                     productivityScore = if (todays.isEmpty()) 0 else todays.count { it.isCompleted } * 100 / todays.size
                 )
             )
-            returnToBacklog.forEach { repository.updateTask(it.copy(isBacklog = true)) }
+            val ids = returnToBacklog.map { it.id }.toSet()
+            stored.filter { it.id in ids && !it.isCompleted && it.calendarSource == "LOCAL" }
+                .forEach { repository.updateTask(it.copy(isBacklog = true, isPinned = false)) }
             _chrome.update { it.copy(wrapupOpen = false) }
         }
     }
@@ -537,7 +595,9 @@ class PlannerViewModel(
 
     fun scanDeviceCalendars() {
         viewModelScope.launch {
-            val found = repository.listDeviceCalendars()
+            val found = runCatching { repository.listDeviceCalendars() }
+                .onFailure { toast("Couldn't read the phone's calendars.") }
+                .getOrDefault(emptyList())
             _chrome.update { it.copy(deviceCalendars = found, deviceCalendarsScanned = true) }
         }
     }
@@ -568,7 +628,15 @@ class PlannerViewModel(
     private fun syncing(block: suspend () -> Unit) {
         viewModelScope.launch {
             _chrome.update { it.copy(isSyncing = true) }
-            try { block() } finally { _chrome.update { it.copy(isSyncing = false) } }
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast("Calendar sync failed")
+            } finally {
+                _chrome.update { it.copy(isSyncing = false) }
+            }
         }
     }
 
@@ -587,19 +655,45 @@ class PlannerViewModel(
 
     // --- Settings ---
 
+    private val settingsLock = kotlinx.coroutines.sync.Mutex()
+
+    /** One read-modify-write at a time, so quick successive changes don't overwrite each other. */
+    private suspend fun saveSettingsChange(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+        settingsLock.lock()
+        try {
+            repository.updateSettings(transform)
+        } finally {
+            settingsLock.unlock()
+        }
+    }
+
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
         viewModelScope.launch {
-            repository.updateSettings(transform)
+            saveSettingsChange(transform)
             refreshDeparturesNow()
         }
     }
 
     suspend fun testRoutingServer(url: String): Boolean = ValhallaClient.testServer(url)
 
-    fun finishOnboarding(dayStart: Int, dayEnd: Int, buffer: Int) {
+    /** Saves the setting, then re-syncs so imported events are masked (or restored) at once. */
+    fun setPrivacyMasking(enabled: Boolean) = syncing {
+        saveSettingsChange { it.copy(privacyMaskingEnabled = enabled) }
+        repository.syncAllCalendars()
+    }
+
+    fun finishOnboarding(dayStart: Int, dayEnd: Int, buffer: Int, workHours: com.example.domain.schedule.WorkHours) {
         viewModelScope.launch {
-            repository.updateSettings {
-                it.copy(dayStartMinutes = dayStart, dayEndMinutes = dayEnd, leaveBufferMinutes = buffer, onboardingCompleted = true)
+            saveSettingsChange {
+                it.copy(
+                    dayStartMinutes = dayStart,
+                    dayEndMinutes = dayEnd,
+                    leaveBufferMinutes = buffer,
+                    workStartMinutes = workHours.startMinutes,
+                    workEndMinutes = workHours.endMinutes,
+                    workDays = com.example.domain.schedule.WorkHours.formatDays(workHours.days),
+                    onboardingCompleted = true
+                )
             }
         }
     }

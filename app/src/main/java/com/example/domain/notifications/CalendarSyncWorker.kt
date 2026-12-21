@@ -20,8 +20,8 @@ class CalendarSyncWorker(
         if (!repository.getSettingsOnce().autoSyncCalendarsEnabled) return Result.success()
 
         val outcomes = repository.syncAllCalendars()
-        // A feed that failed is worth one more attempt on WorkManager's backoff; a feed that is
-        // simply unreachable will be shown as an error in the hub either way.
-        return if (outcomes.any { !it.isSuccess }) Result.retry() else Result.success()
+        // A feed that failed is worth a few more attempts on WorkManager's backoff; one that stays
+        // broken shows its error in the hub and waits for the next periodic run.
+        return if (outcomes.any { !it.isSuccess } && runAttemptCount < 3) Result.retry() else Result.success()
     }
 }

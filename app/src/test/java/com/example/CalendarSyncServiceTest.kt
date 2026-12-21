@@ -199,6 +199,182 @@ class CalendarSyncServiceTest {
         assertEquals("My own deep work", taskDao.tasks[99L]!!.title)
     }
 
+    // --- masking, moves, travel, disabling ---
+
+    private fun feedService(
+        vararg feeds: List<IcsCalendarImporter.IcsEvent>,
+        masked: () -> Boolean = { false }
+    ): Triple<CalendarSyncService, FakeTaskDao, FakeSubscriptionDao> {
+        val taskDao = FakeTaskDao()
+        val subscriptionDao = FakeSubscriptionDao()
+        var call = 0
+        val service = CalendarSyncService(taskDao, subscriptionDao, isMaskingEnabled = { masked() }) {
+            IcsCalendarImporter.ImportResult.Success(feeds[minOf(call++, feeds.lastIndex)])
+        }
+        return Triple(service, taskDao, subscriptionDao)
+    }
+
+    private val url = "https://cal.example.com/feed.ics"
+
+    @Test
+    fun `masking hides imported details and turning it off restores them`() = runTest {
+        var masked = true
+        val feed = listOf(eventAt("a", "Therapy", 2).copy(description = "Dr X", location = "12 High St"))
+        val (service, taskDao, subscriptions) = feedService(feed, feed, masked = { masked })
+
+        service.subscribeAndSync(url, null)
+        val hidden = taskDao.tasks.values.single()
+        assertEquals("Busy", hidden.title)
+        assertEquals("", hidden.description)
+        assertEquals("", hidden.location)
+
+        masked = false
+        service.syncOne(subscriptions.rows.values.first())
+        val shown = taskDao.tasks.values.single()
+        assertEquals("Therapy", shown.title)
+        assertEquals("12 High St", shown.location)
+    }
+
+    @Test
+    fun `masking also covers old rows the feed no longer returns, even when the fetch fails`() = runTest {
+        val taskDao = FakeTaskDao()
+        val service = CalendarSyncService(taskDao, FakeSubscriptionDao(), isMaskingEnabled = { true }) {
+            IcsCalendarImporter.ImportResult.Failure("offline")
+        }
+        taskDao.tasks[5] = TaskBlockEntity(
+            id = 5, title = "Secret", dateString = "2020-01-01", startTimeMinutes = 60, durationMinutes = 30,
+            calendarSubscriptionId = 1, externalUid = "s", calendarSource = "ICS_IMPORT", location = "Clinic"
+        )
+
+        service.subscribeAndSync(url, null)
+
+        assertEquals("Busy", taskDao.tasks[5]!!.title)
+        assertEquals("", taskDao.tasks[5]!!.location)
+    }
+
+    @Test
+    fun `a new location drops the old coordinates and measured travel`() = runTest {
+        val before = eventAt("a", "Visit", 2).copy(location = "Old Road")
+        val (service, taskDao, subscriptions) = feedService(listOf(before), listOf(before.copy(location = "New Road")))
+        service.subscribeAndSync(url, null)
+        val row = taskDao.tasks.values.single()
+        taskDao.tasks[row.id] = row.copy(
+            latitude = 1.0, longitude = 2.0, formattedAddress = "Old Road, Town", distanceKm = 4.0,
+            travelTimeMinutes = 25, travelSource = "MEASURED"
+        )
+
+        service.syncOne(subscriptions.rows.values.first())
+
+        val merged = taskDao.tasks.values.single()
+        assertNull(merged.latitude)
+        assertNull(merged.longitude)
+        assertNull(merged.formattedAddress)
+        assertNull(merged.distanceKm)
+        assertEquals(0, merged.travelTimeMinutes)
+        assertEquals("", merged.travelSource)
+    }
+
+    @Test
+    fun `a travel time the user typed survives a new location`() = runTest {
+        val before = eventAt("a", "Visit", 2).copy(location = "Old Road")
+        val (service, taskDao, subscriptions) = feedService(listOf(before), listOf(before.copy(location = "New Road")))
+        service.subscribeAndSync(url, null)
+        val row = taskDao.tasks.values.single()
+        taskDao.tasks[row.id] = row.copy(latitude = 1.0, travelTimeMinutes = 25, travelSource = "USER")
+
+        service.syncOne(subscriptions.rows.values.first())
+
+        assertEquals(25, taskDao.tasks.values.single().travelTimeMinutes)
+        assertNull(taskDao.tasks.values.single().latitude)
+    }
+
+    @Test
+    fun `a pinned block survives upstream deletion`() = runTest {
+        val (service, taskDao, subscriptions) = feedService(listOf(eventAt("a", "Standup", 2)), emptyList())
+        service.subscribeAndSync(url, null)
+        val row = taskDao.tasks.values.single()
+        taskDao.tasks[row.id] = row.copy(isPinned = true)
+
+        assertEquals(0, service.syncOne(subscriptions.rows.values.first()).removed)
+        assertEquals(1, taskDao.tasks.size)
+    }
+
+    @Test
+    fun `a moved phone event keeps the row and the user's notes`() = runTest {
+        val first = eventAt("device:12:111", "Dentist", 2)
+        val moved = eventAt("device:12:222", "Dentist", 26)
+        val (service, taskDao, subscriptions) = feedService(listOf(first), listOf(moved))
+        service.subscribeAndSync(url, null)
+        val row = taskDao.tasks.values.single()
+        taskDao.tasks[row.id] = row.copy(notes = "bring x-rays")
+
+        val outcome = service.syncOne(subscriptions.rows.values.first())
+
+        assertEquals(1, outcome.updated)
+        assertEquals(0, outcome.added + outcome.removed)
+        assertEquals("bring x-rays", taskDao.tasks.values.single().notes)
+        assertEquals("device:12:222", taskDao.tasks.values.single().externalUid)
+    }
+
+    @Test
+    fun `a removed occurrence of a repeating phone event is not mistaken for a move`() = runTest {
+        val a = eventAt("device:12:1", "Gym", 2)
+        val b = eventAt("device:12:2", "Gym", 26)
+        val c = eventAt("device:12:3", "Gym", 50)
+        val (service, taskDao, subscriptions) = feedService(listOf(a, b), listOf(a, c))
+        service.subscribeAndSync(url, null)
+
+        val outcome = service.syncOne(subscriptions.rows.values.first())
+
+        assertEquals(1, outcome.added)
+        assertEquals(1, outcome.removed)
+        assertEquals(2, taskDao.tasks.size)
+    }
+
+    @Test
+    fun `disabling keeps finished work and re-enabling does not duplicate it`() = runTest {
+        val feed = listOf(eventAt("a", "Standup", 2), eventAt("b", "Review", 4))
+        val (service, taskDao, subscriptions) = feedService(feed, feed)
+        service.subscribeAndSync(url, null)
+        val done = taskDao.tasks.values.first { it.externalUid == "a" }
+        taskDao.tasks[done.id] = done.copy(isCompleted = true)
+
+        service.setEnabled(subscriptions.rows.values.first(), false)
+        assertEquals(listOf("a"), taskDao.tasks.values.map { it.externalUid })
+
+        service.setEnabled(subscriptions.rows.values.first(), true)
+        assertEquals(2, taskDao.tasks.size)
+        assertTrue(taskDao.tasks.values.first { it.externalUid == "a" }.isCompleted)
+    }
+
+    @Test
+    fun `a failed re-sync keeps what was already imported`() = runTest {
+        val taskDao = FakeTaskDao()
+        val subscriptions = FakeSubscriptionDao()
+        var fail = false
+        val service = CalendarSyncService(taskDao, subscriptions) {
+            if (fail) IcsCalendarImporter.ImportResult.Failure("offline")
+            else IcsCalendarImporter.ImportResult.Success(listOf(eventAt("a", "Standup", 2)))
+        }
+        service.subscribeAndSync(url, null)
+        fail = true
+
+        service.syncOne(subscriptions.rows.values.first())
+
+        assertEquals(1, taskDao.tasks.size)
+    }
+
+    @Test
+    fun `reconnecting a switched off calendar switches it on again`() = runTest {
+        val (service, _, subscriptions) = feedService(listOf(eventAt("a", "Standup", 2)))
+        service.subscribeAndSync(url, null)
+        service.setEnabled(subscriptions.rows.values.first(), false)
+
+        service.subscribeAndSync(url, null)
+
+        assertTrue(subscriptions.rows.values.single().isEnabled)
+    }
+
     // --- in-memory fakes ---
 
     private class FakeTaskDao : TaskBlockDao {

@@ -36,23 +36,26 @@ internal fun DaySetup(
     start: Int, end: Int, buffer: Int,
     onStart: (Int) -> Unit, onEnd: (Int) -> Unit, onBuffer: (Int) -> Unit
 ) {
-    OnboardingTitle("Your day", "Timely fits flexible tasks into your working hours.")
+    OnboardingTitle("Your day", "From when you get up to when you go to bed. Timely plans inside these hours.")
     Spacer(Modifier.height(Space.x3))
     GlassCard(Modifier.fillMaxWidth()) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Schedule, null, tint = TimelyColors.TextSecondary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(Space.s))
-                Text("Working hours", Modifier.weight(1f), style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
-                Text(Dates.formatDuration(end - start), style = TimelyType.MonoS, color = TimelyColors.Accent)
+                Text("Awake", Modifier.weight(1f), style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
+                Text(Dates.formatDuration(clockSpan(start, end)), style = TimelyType.MonoS, color = TimelyColors.Accent)
             }
             DayBar(start, end)
-            TimeControl("Starts") {
-                Stepper(start, onStart, 0..(end - 60), 30, Dates::formatTime)
+            TimeControl("Day starts") {
+                ClockStepper(start, end, onStart)
             }
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(TimelyColors.Divider))
-            TimeControl("Ends") {
-                Stepper(end, onEnd, (start + 60)..1439, 30, Dates::formatTime)
+            TimeControl("Day ends") {
+                ClockStepper(end, start, onEnd)
+            }
+            if (end < start) {
+                Text("Your day ends after midnight.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
             }
         }
     }
@@ -80,7 +83,7 @@ internal fun DaySetup(
 }
 
 @Composable
-private fun TimeControl(title: String, minRowWidth: Dp = 224.dp, stepper: @Composable () -> Unit) {
+internal fun TimeControl(title: String, minRowWidth: Dp = 224.dp, stepper: @Composable () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = Space.xs)) {
         val label = @Composable {
             Text(title, style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
@@ -104,10 +107,14 @@ private fun DayBar(start: Int, end: Int) {
         Canvas(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = Space.s)) {
             val left = size.width * from
             val right = size.width * to
-            drawRect(
-                Brush.verticalGradient(listOf(TimelyColors.AccentGlow, TimelyColors.Accent.copy(alpha = .04f))),
-                topLeft = Offset(left, 0f), size = size.copy(width = right - left)
-            )
+            // A day that runs past midnight is drawn as its two ends.
+            val pieces = if (end > start) listOf(left to right) else listOf(left to size.width, 0f to right)
+            for ((a, b) in pieces) {
+                drawRect(
+                    Brush.verticalGradient(listOf(TimelyColors.AccentGlow, TimelyColors.Accent.copy(alpha = .04f))),
+                    topLeft = Offset(a, 0f), size = size.copy(width = (b - a).coerceAtLeast(0f))
+                )
+            }
             for (tick in 0..96) {
                 val x = size.width * tick / 96
                 val half = size.height * when {
@@ -116,7 +123,7 @@ private fun DayBar(start: Int, end: Int) {
                     else -> .13f
                 }
                 drawLine(
-                    if (x in left..right) TimelyColors.Accent else TimelyColors.RingTrack,
+                    if (pieces.any { x >= it.first && x <= it.second }) TimelyColors.Accent else TimelyColors.RingTrack,
                     Offset(x, center.y - half), Offset(x, center.y + half),
                     strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round
                 )

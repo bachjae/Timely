@@ -10,6 +10,9 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * Reads the calendars already on the phone.
@@ -145,16 +148,20 @@ object DeviceCalendarReader {
 
                     val eventId = cursor.getLong(0)
                     val begin = cursor.getLong(4)
-                    val end = cursor.getLong(5)
+                    val allDay = !cursor.isNull(6) && cursor.getInt(6) == 1
+                    // The provider stores all-day events at UTC midnight; move them to local
+                    // midnight of the same date. The UID keeps the raw value.
+                    val start = if (allDay) localMidnight(begin) else begin
+                    val end = cursor.getLong(5).let { if (allDay) localMidnight(it) else it }
                     events.add(
                         IcsCalendarImporter.IcsEvent(
                             uid = "device:$eventId:$begin",
                             summary = cursor.getStringOrBlank(1).ifBlank { "(No title)" },
                             description = cursor.getStringOrBlank(2),
                             location = cursor.getStringOrBlank(3),
-                            startMillis = begin,
-                            endMillis = if (end > begin) end else begin + 60 * 60 * 1000L,
-                            isAllDay = !cursor.isNull(6) && cursor.getInt(6) == 1
+                            startMillis = start,
+                            endMillis = if (end > start) end else start + 60 * 60 * 1000L,
+                            isAllDay = allDay
                         )
                     )
                 }
@@ -172,6 +179,10 @@ object DeviceCalendarReader {
 
         IcsCalendarImporter.ImportResult.Success(events)
     }
+
+    private fun localMidnight(utcMillis: Long): Long =
+        Instant.ofEpochMilli(utcMillis).atZone(ZoneOffset.UTC).toLocalDate()
+            .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     private fun Cursor.getStringOrBlank(index: Int): String =
         if (isNull(index)) "" else getString(index).orEmpty()
