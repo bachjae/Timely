@@ -48,11 +48,11 @@ internal fun DaySetup(
             }
             DayBar(start, end)
             TimeControl("Day starts") {
-                ClockStepper(start, end, onStart)
+                ClockStepper(start, end, onChange = onStart)
             }
             Spacer(Modifier.fillMaxWidth().height(1.dp).background(TimelyColors.Divider))
             TimeControl("Day ends") {
-                ClockStepper(end, start, onEnd)
+                ClockStepper(end, start, onChange = onEnd)
             }
             if (end < start) {
                 Text("Your day ends after midnight.", style = TimelyType.Caption, color = TimelyColors.TextMuted)

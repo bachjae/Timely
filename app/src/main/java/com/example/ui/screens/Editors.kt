@@ -123,7 +123,7 @@ fun TaskEditorSheet(planner: PlannerViewModel, original: TaskBlockEntity) {
         PickerRow("Starts", Dates.formatTime(start), { pickTime = true })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Duration", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-            Stepper(duration, { duration = it }, 5..maxOf(600, original.durationMinutes), 5, Dates::formatDuration)
+            Stepper(duration, { duration = it }, 5..maxOf(600, original.durationMinutes), 5, format = Dates::formatDuration)
         }
         if (original.isBacklog) {
             ToggleRow("Keep in Backlog", keepInBacklog, { keepInBacklog = it }, supporting = "Off puts it on the schedule")

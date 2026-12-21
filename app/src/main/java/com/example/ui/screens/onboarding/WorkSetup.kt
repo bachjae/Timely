@@ -54,14 +54,19 @@ internal fun clampWorkToDay(dayStart: Int, dayEnd: Int, workStart: Int, workEnd:
 /**
  * A time of day that wraps around midnight, so a night-shift day can be entered. It never lands
  * on [other]: the two ends of a span stay different.
+ * A button is off when the time it leads to is not [allowed].
  */
 @Composable
-internal fun ClockStepper(value: Int, other: Int, onChange: (Int) -> Unit) {
-    Stepper(value, { raw ->
-        var next = raw.mod(MinutesInDay)
-        if (next == other) next = (next + if (raw > value) ClockStep else -ClockStep).mod(MinutesInDay)
-        onChange(next)
-    }, -ClockStep..MinutesInDay, ClockStep, Dates::formatTime)
+internal fun ClockStepper(value: Int, other: Int, allowed: (Int) -> Boolean = { true }, onChange: (Int) -> Unit) {
+    fun target(raw: Int): Int {
+        val next = raw.mod(MinutesInDay)
+        return if (next == other) (next + if (raw > value) ClockStep else -ClockStep).mod(MinutesInDay) else next
+    }
+    Stepper(
+        value, { onChange(target(it)) }, -ClockStep..MinutesInDay, ClockStep,
+        canDecrease = allowed(target(value - ClockStep)), canIncrease = allowed(target(value + ClockStep)),
+        format = Dates::formatTime
+    )
 }
 
 /** Work days, work hours and the "no set hours" switch. Onboarding and Settings both use it. */
@@ -90,16 +95,16 @@ internal fun WorkHoursControls(
             val from = clockSpan(dayStart, start)
             val to = clockSpan(dayStart, end).let { if (it == 0) MinutesInDay else it }
             TimeControl("Work starts") {
-                ClockStepper(start, end) { next ->
+                ClockStepper(start, end, allowed = { next ->
                     val offset = clockSpan(dayStart, next)
-                    if (offset < to && offset < dayLength) onHours(next, end)
-                }
+                    offset < to && offset < dayLength
+                }) { next -> onHours(next, end) }
             }
             TimeControl("Work ends") {
-                ClockStepper(end, start) { next ->
+                ClockStepper(end, start, allowed = { next ->
                     val offset = clockSpan(dayStart, next).let { if (it == 0) MinutesInDay else it }
-                    if (offset > from && offset <= dayLength) onHours(start, next)
-                }
+                    offset > from && offset <= dayLength
+                }) { next -> onHours(start, next) }
             }
         }
         ToggleRow(
