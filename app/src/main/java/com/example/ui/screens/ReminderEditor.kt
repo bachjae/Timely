@@ -39,6 +39,7 @@ import com.example.LocalPermissions
 import com.example.data.local.ReminderEntity
 import com.example.data.remote.LatLng
 import com.example.domain.location.Locations
+import com.example.domain.notifications.AppNotifications
 import com.example.domain.reminders.Repeat
 import com.example.domain.time.Dates
 import com.example.ui.components.IconAction
@@ -82,6 +83,10 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
     }
     var repeat by remember { mutableStateOf(original.repeatRule) }
     var repeatDetail by remember { mutableStateOf(original.repeatDetail) }
+    var until by remember {
+        mutableStateOf(original.repeatUntilMillis?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() })
+    }
+    var pickUntil by remember { mutableStateOf(false) }
     var placeName by remember { mutableStateOf(original.placeName) }
     var placeAddress by remember { mutableStateOf(original.placeAddress) }
     var placePoint by remember {
@@ -104,15 +109,28 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
     fun build(): ReminderEntity {
         val due = if (hasDate) LocalDateTime.of(date, if (allDay) LocalTime.of(9, 0) else time).atZone(zone).toInstant().toEpochMilli() else null
         val items = checklist.toMutableList().apply { if (newItem.isNotBlank()) add(newItem.trim()) }
+        val rule = if (hasDate) repeat else Repeat.NONE
+        val detail = when (rule) {
+            Repeat.NONE -> ""
+            // The anchor day survives a short month unless the user moves the date.
+            Repeat.MONTHLY ->
+                if (original.repeatRule == Repeat.MONTHLY && date == initialDue?.toLocalDate() && repeatDetail.isNotBlank()) repeatDetail
+                else date.dayOfMonth.toString()
+            else -> repeatDetail
+        }
         return original.copy(
             title = title.trim(),
             notes = notes.trim(),
             dueAtMillis = due,
             isAllDay = hasDate && allDay,
-            repeatRule = if (hasDate) repeat else Repeat.NONE,
-            repeatDetail = if (hasDate) repeatDetail else "",
-            placeName = if (placePoint != null) placeName else "",
-            placeAddress = if (placePoint != null) placeAddress else "",
+            repeatRule = rule,
+            repeatDetail = detail,
+            // Inclusive: the series may still ring at any time on the last day.
+            repeatUntilMillis = until?.takeIf { rule != Repeat.NONE }
+                ?.plusDays(1)?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()?.minus(1),
+            // A name without coordinates (typed in quick add) is kept; it just can't trigger.
+            placeName = placeName,
+            placeAddress = placeAddress,
             placeLatitude = placePoint?.latitude,
             placeLongitude = placePoint?.longitude,
             placeTrigger = if (placePoint != null) trigger else ReminderEntity.TRIGGER_NONE,
@@ -152,10 +170,14 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
             if (!allDay) PickerRow("Time", Dates.formatTime(time), { pickTime = true })
             Text("Repeat", style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.s, bottom = Space.xs))
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
-                listOf(Repeat.NONE to "Never", Repeat.DAILY to "Daily", Repeat.WEEKLY to "Weekly", Repeat.MONTHLY to "Monthly", Repeat.YEARLY to "Yearly").forEach { (rule, label) ->
+                listOf(Repeat.NONE to "Never", Repeat.DAILY to "Daily", Repeat.WEEKLY to "Weekly", Repeat.MONTHLY to "Monthly", Repeat.YEARLY to "Yearly", Repeat.EVERY_N_DAYS to "Every N days").forEach { (rule, label) ->
                     TimelyChip(label, selected = repeat == rule, onClick = {
+                        if (rule != repeat) repeatDetail = when (rule) {
+                            Repeat.WEEKLY -> date.dayOfWeek.value.toString()
+                            Repeat.EVERY_N_DAYS -> "2"
+                            else -> ""
+                        }
                         repeat = rule
-                        repeatDetail = if (rule == Repeat.WEEKLY) date.dayOfWeek.value.toString() else ""
                     })
                 }
             }
@@ -171,6 +193,19 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
                     }
                 }
             }
+            if (repeat == Repeat.EVERY_N_DAYS) {
+                com.example.ui.components.Stepper(
+                    repeatDetail.toIntOrNull() ?: 2, { repeatDetail = it.toString() }, 1..365, 1
+                ) { if (it == 1) "Every day" else "Every $it days" }
+            }
+            if (repeat != Repeat.NONE) {
+                ToggleRow("Ends", until != null, { on -> until = if (on) date.plusMonths(1) else null })
+                until?.let { PickerRow("Last day", formatDate(it), { pickUntil = true }) }
+            }
+            if (!AppNotifications.canPost(context)) {
+                Warning("Notifications are off, so this won't alert you.", "Turn on", permissions.notifications)
+                com.example.ui.components.TextAction("Open app settings", permissions.openAppSettings)
+            }
         }
 
         Divider()
@@ -184,7 +219,19 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
             },
             onClear = { placePoint = null; placeName = ""; placeAddress = "" }
         )
+        if (placePoint == null && placeName.isNotBlank()) {
+            Text(
+                "“$placeName” has no map location yet. Search and pick it to be reminded there.",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted, modifier = Modifier.padding(top = Space.s)
+            )
+        }
         if (placePoint != null) {
+            if (!Locations.hasPrecise(context)) {
+                Warning("Place reminders need your precise location.", "Allow", permissions.location)
+                com.example.ui.components.TextAction("Open app settings", permissions.openAppSettings)
+            } else if (!Locations.hasBackground(context)) {
+                Warning("Set location to “Allow all the time” or this won't trigger.", "Allow", permissions.backgroundLocation)
+            }
             SegmentedControl(
                 listOf(ReminderEntity.TRIGGER_ARRIVE, ReminderEntity.TRIGGER_LEAVE), trigger.takeIf { it != ReminderEntity.TRIGGER_NONE } ?: ReminderEntity.TRIGGER_ARRIVE,
                 { if (it == ReminderEntity.TRIGGER_ARRIVE) "When I arrive" else "When I leave" }, { trigger = it },
@@ -228,6 +275,15 @@ fun ReminderEditorSheet(planner: PlannerViewModel, original: ReminderEntity) {
 
     if (pickDate) DatePickerSheet(date, { pickDate = false }) { date = it }
     if (pickTime) TimePickerSheet(time, { pickTime = false }) { time = it }
+    if (pickUntil) DatePickerSheet(until ?: date, { pickUntil = false }) { until = maxOf(it, date) }
+}
+
+@Composable
+private fun Warning(text: String, action: String, onAction: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = TimelyType.Caption, color = TimelyColors.Accent, modifier = Modifier.weight(1f))
+        com.example.ui.components.TextAction(action, onAction)
+    }
 }
 
 @Composable

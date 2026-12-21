@@ -43,9 +43,16 @@ import com.example.ui.viewmodel.PlannerViewModel
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AiSetup(planner: PlannerViewModel, token: String, onToken: (String) -> Unit, onSkip: () -> Unit) {
+internal fun AiSetup(
+    planner: PlannerViewModel, token: String, onToken: (String) -> Unit, onSkip: () -> Unit,
+    unsupported: String? = ModelManager.unsupportedReason(),
+    stateOverride: State? = null,
+    loadError: String? = planner.ai.llm.lastError
+) {
     val ai = planner.ai
-    val state by planner.aiState.collectAsState()
+    val liveState by planner.aiState.collectAsState()
+    val state = stateOverride ?: liveState
+    val permissions = com.example.LocalPermissions.current
     val enabled by planner.aiEnabled.collectAsState()
     val focus = LocalFocusManager.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -61,6 +68,12 @@ internal fun AiSetup(planner: PlannerViewModel, token: String, onToken: (String)
         Column {
             ModelStatus(state)
             Spacer(Modifier.height(Space.l))
+            val problem = unsupported ?: loadError?.takeIf { state is State.Ready }
+                ?.let { "This phone couldn't load the model, so AI features are off. ($it)" }
+            if (problem != null) {
+                Text(problem, style = TimelyType.Label, color = TimelyColors.Accent)
+                Spacer(Modifier.height(Space.s))
+            }
             when (state) {
                 is State.Ready -> ToggleRow("Use on-device AI", enabled, ai::setEnabled)
                 is State.Downloading -> {
@@ -74,13 +87,16 @@ internal fun AiSetup(planner: PlannerViewModel, token: String, onToken: (String)
                     TimelyField(token, onToken, "Hugging Face read token", placeholder = "hf_…", secret = true)
                     Spacer(Modifier.height(Space.s))
                     SecondaryButton(
-                        "Download", {
+                        if (ai.partialBytes > 0) "Resume download" else "Download", {
                             focus.clearFocus()
                             ai.token = token
                             ai.setEnabled(true)
+                            // The progress notification needs the permission; the download doesn't.
+                            permissions.notifications()
                             ai.download()
                         },
-                        Modifier.fillMaxWidth(), icon = Icons.Rounded.Download, enabled = token.isNotBlank()
+                        Modifier.fillMaxWidth(), icon = Icons.Rounded.Download,
+                        enabled = token.isNotBlank() && unsupported == null
                     )
                     TextAction("Import model file", {
                         focus.clearFocus()
@@ -90,7 +106,7 @@ internal fun AiSetup(planner: PlannerViewModel, token: String, onToken: (String)
             }
         }
     }
-    if (state == State.NotDownloaded || state is State.Failed) {
+    if (state == State.NotDownloaded || state is State.Failed || unsupported != null) {
         Spacer(Modifier.height(Space.m))
         TextAction("Not now", onSkip)
         Text("You can set this up later in Settings.", style = TimelyType.Label, color = TimelyColors.TextMuted)
@@ -129,7 +145,9 @@ private fun ModelStatus(state: State) {
         State.NotDownloaded -> "Optional · About 530 MB"
         is State.Downloading -> if (state.total > 0) {
             "Downloading ${(state.fraction * 100).toInt()}% of ${state.total / 1_000_000} MB"
-        } else "Waiting for Wi-Fi…"
+        } else if (!state.waiting) "Connecting…"
+        else if (state.retrying) "Connection lost. Will try again on Wi-Fi…"
+        else "Waiting for Wi-Fi (mobile data isn't used)…"
         is State.Importing -> "Importing ${state.bytes / 1_000_000} MB…"
         is State.Ready -> "Ready · ${state.sizeBytes / 1_000_000} MB"
         is State.Failed -> state.message
