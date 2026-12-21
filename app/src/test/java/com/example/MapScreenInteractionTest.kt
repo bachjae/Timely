@@ -134,6 +134,11 @@ internal class MapHarness(private val compose: ComposeContentTestRule) {
     }
     val planner by lazy { PlannerViewModel(app, repo) }
 
+    fun close() {
+        runBlocking { repo.seeding.join() }
+        db.close()
+    }
+
     fun show(realCanvas: Boolean = false, dock: Boolean = false) {
         com.example.ui.components.LiquidGlassConfig.shaders = false
         val permissions = Permissions(
@@ -199,7 +204,7 @@ class MapScreenInteractionTest {
 
     @Before fun setUp() { h = MapHarness(compose) }
 
-    @After fun tearDown() = h.db.close()
+    @After fun tearDown() = h.close()
 
     private fun click(text: String) {
         compose.onNodeWithText(text).performClick()
@@ -487,7 +492,7 @@ abstract class MapStateScreenshot {
         h.after()
         h.settle()
         compose.onRoot().captureRoboImage("build/screenshots/c1_map_$name.png")
-        h.db.close()
+        h.close()
     }
 
     internal fun MapHarness.previewStudio() {

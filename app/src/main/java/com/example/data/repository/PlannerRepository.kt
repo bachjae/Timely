@@ -33,6 +33,7 @@ import com.example.domain.engine.CalendarSyncService
 import com.example.domain.engine.DeviceCalendarReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -81,13 +82,13 @@ class PlannerRepository(
         isMaskingEnabled = { settingsDao.getSettings()?.privacyMaskingEnabled == true }
     )
 
-    init {
-        // A new install starts genuinely empty -- onboarding and the user's own calendar
-        // provide the first content, so nothing on the schedule is ever something they
-        // didn't put there. Only the two singleton rows the app needs to run are created.
-        CoroutineScope(Dispatchers.IO).launch {
-            settingsDao.insertIfAbsent(AppSettingsEntity(id = 0))
-        }
+    /**
+     * A new install starts genuinely empty -- onboarding and the user's own calendar provide the
+     * first content, so nothing on the schedule is ever something they didn't put there. Only the
+     * settings row the app needs to run is created. Tests wait for this before closing the database.
+     */
+    internal val seeding: Job = CoroutineScope(Dispatchers.IO).launch {
+        settingsDao.insertIfAbsent(AppSettingsEntity(id = 0))
     }
 
     fun getTasksForDate(dateString: String): Flow<List<TaskBlockEntity>> =

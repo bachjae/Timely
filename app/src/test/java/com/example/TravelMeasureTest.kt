@@ -55,7 +55,10 @@ class TravelMeasureTest {
         }
     }
 
-    @After fun tearDown() = db.close()
+    @After fun tearDown() {
+        runBlocking { repo.seeding.join() }
+        db.close()
+    }
 
     private fun block(
         id: Long, start: Int = 600, location: String = "Studio", travel: Int = 0, origin: String = "",

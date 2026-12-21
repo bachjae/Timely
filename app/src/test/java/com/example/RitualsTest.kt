@@ -75,6 +75,7 @@ class RitualsTest {
     @After
     fun tearDown() {
         Locale.setDefault(locale)
+        runBlocking { repo.seeding.join() }
         db.close()
     }
 
