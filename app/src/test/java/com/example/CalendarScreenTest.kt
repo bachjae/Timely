@@ -2,12 +2,15 @@ package com.example
 
 import android.app.Application
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
@@ -105,6 +108,17 @@ class CalendarScreenTest {
     private fun selected() = planner.chrome.value.selectedDate
 
     private fun header(date: LocalDate) = date.format(DateTimeFormatter.ofPattern("EEEE d MMMM"))
+
+    @Test
+    fun aShortBlockStillShowsItsTitleAndTimeOnTheDayView() {
+        val date = LocalDate.of(2027, 6, 16)
+        block("Dentist", date, start = 900, minutes = 15, place = "Harley Street")
+        show(date)
+        compose.onNodeWithText("Day").performClick()
+        waitForText("Dentist")
+        compose.onNodeWithText("Dentist").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(16.dp)
+        compose.onNodeWithText(" · Harley Street", substring = true).assertIsDisplayed().assertHeightIsAtLeast(12.dp)
+    }
 
     @Test
     fun monthWeekAndDayEachMoveAround() {

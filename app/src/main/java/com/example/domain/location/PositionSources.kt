@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -203,10 +204,15 @@ internal fun mergedUpdates(sources: List<PositionSource>): Flow<Location> =
     if (sources.isEmpty()) emptyFlow() else channelFlow {
         var last: Location? = null
         val all = Channel<Location>(Channel.UNLIMITED)
-        sources.forEach { source ->
+        val feeders = sources.map { source ->
             launch {
                 guarded { source.updates().catch { }.collect { all.send(it) } }
             }
+        }
+        // End the stream once every source has ended, instead of waiting on the channel for ever.
+        launch {
+            feeders.joinAll()
+            all.close()
         }
         for (next in all) {
             if (!next.usable() || last?.let { improvesOn(next, it) } == false) continue

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -338,14 +339,14 @@ private fun Agenda(
     }
 }
 
-/** [height] is set on the Day view, where a block is as tall as it is long. */
+/** [height] is set on the Day view, where a longer block is taller. A short one still fits its text. */
 @Composable
 private fun AgendaBlock(planner: PlannerViewModel, t: TaskBlockEntity, mask: Boolean, time: String, height: Dp?) {
     val place = t.displayLocation(mask)
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (height != null) Modifier.height(height) else Modifier)
+            .then(if (height != null) Modifier.heightIn(min = height) else Modifier)
             .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
             .clickable { planner.editTask(t) }
             .padding(Space.l),
