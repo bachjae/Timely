@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,9 +41,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ReminderEntity
 import com.example.data.local.TaskBlockEntity
+import com.example.domain.displayLocation
+import com.example.domain.displayTitle
 import com.example.domain.time.Dates
 import com.example.ui.components.EmptyState
 import com.example.ui.components.GlassLevel
@@ -73,7 +77,10 @@ fun CalendarScreen(planner: PlannerViewModel) {
     val reminders by planner.reminders.collectAsState()
     var view by remember { mutableStateOf(CalendarView.MONTH) }
     val selected = Dates.parseOrNull(chrome.selectedDate) ?: LocalDate.now()
-    var month by remember { mutableStateOf(YearMonth.from(selected)) }
+    // Arrows page the month without moving the selection; a new selection (here or from Today) brings it back.
+    var month by remember(chrome.selectedDate) { mutableStateOf(YearMonth.from(selected)) }
+    val headerMonth = if (view == CalendarView.MONTH) month else YearMonth.from(selected)
+    val settings by planner.settings.collectAsState()
 
     val zone = ZoneId.systemDefault()
     val byDate = remember(tasks) { tasks.filter { !it.isBacklog }.groupBy { it.dateString } }
@@ -87,6 +94,11 @@ fun CalendarScreen(planner: PlannerViewModel) {
         month = YearMonth.from(date)
     }
 
+    val selectedKey = Dates.format(selected)
+    if (view == CalendarView.DAY) {
+        LaunchedEffect(selectedKey, settings?.autoTravelEnabled) { planner.measureTravel(selectedKey) }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -97,9 +109,9 @@ fun CalendarScreen(planner: PlannerViewModel) {
     ) {
         Row(Modifier.fillMaxWidth().padding(top = Space.l), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(selected.year.toString(), style = TimelyType.Caption, color = TimelyColors.TextMuted)
+                Text(headerMonth.year.toString(), style = TimelyType.Caption, color = TimelyColors.TextMuted)
                 Text(
-                    month.month.getDisplayName(TextStyle.FULL, Locale.getDefault()),
+                    headerMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault()),
                     style = TimelyType.Display, color = TimelyColors.TextPrimary
                 )
             }
@@ -122,7 +134,14 @@ fun CalendarScreen(planner: PlannerViewModel) {
             style = TimelyType.TitleM, color = TimelyColors.TextPrimary
         )
         Spacer(Modifier.height(Space.s))
-        Agenda(planner, byDate[Dates.format(selected)].orEmpty().sortedBy { it.startTimeMinutes }, remindersByDate[selected.toString()].orEmpty(), view == CalendarView.DAY)
+        Agenda(
+            planner,
+            byDate[selectedKey].orEmpty().sortedBy { it.startTimeMinutes },
+            carriedInto(selected, byDate),
+            remindersByDate[selectedKey].orEmpty().sortedBy { it.dueAtMillis },
+            selectedKey,
+            hourly = view == CalendarView.DAY
+        )
     }
 }
 
@@ -161,12 +180,13 @@ private fun MonthGrid(
         val first = month.atDay(1).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         for (week in 0 until 6) {
             val weekStart = first.plusWeeks(week.toLong())
-            if (week == 5 && weekStart.month != month.month) break
+            if (weekStart > month.atEndOfMonth()) break
             Row(Modifier.fillMaxWidth()) {
                 for (i in 0 until 7) {
                     val date = weekStart.plusDays(i.toLong())
                     val inMonth = date.month == month.month
-                    val count = byDate[Dates.format(date)].orEmpty().size + remindersByDate[date.toString()].orEmpty().size
+                    val count = byDate[Dates.format(date)].orEmpty().size + carriedInto(date, byDate).size +
+                        remindersByDate[date.toString()].orEmpty().size
                     DayCell(date, inMonth, date == selected, date == today, count, Modifier.weight(1f)) { onSelect(date) }
                 }
             }
@@ -220,7 +240,9 @@ private fun WeekStrip(selected: LocalDate, byDate: Map<String, List<TaskBlockEnt
             for (i in 0 until 7) {
                 val date = start.plusDays(i.toLong())
                 val tasks = byDate[Dates.format(date)].orEmpty()
-                val minutes = tasks.sumOf { it.durationMinutes }
+                // Only the hours that fall on this date: a night shift counts on both sides of midnight.
+                val minutes = tasks.sumOf { minOf(it.durationMinutes, 1440 - it.startTimeMinutes) } +
+                    carriedInto(date, byDate).sumOf { minOf(it.startTimeMinutes + it.durationMinutes - 1440, 1440) }
                 val isSel = date == selected
                 Column(
                     Modifier
@@ -258,35 +280,85 @@ private fun DayHeader(selected: LocalDate, onSelect: (LocalDate) -> Unit) {
     }
 }
 
+/** Blocks that started the day before and are still running after midnight. */
+private fun carriedInto(date: LocalDate, byDate: Map<String, List<TaskBlockEntity>>): List<TaskBlockEntity> =
+    byDate[Dates.format(date.minusDays(1))].orEmpty()
+        .filter { it.startTimeMinutes + it.durationMinutes > 1440 }
+        .sortedBy { it.startTimeMinutes + it.durationMinutes }
+
 @Composable
-private fun Agenda(planner: PlannerViewModel, tasks: List<TaskBlockEntity>, reminders: List<ReminderEntity>, hourly: Boolean) {
-    if (tasks.isEmpty() && reminders.isEmpty()) {
+private fun Agenda(
+    planner: PlannerViewModel,
+    tasks: List<TaskBlockEntity>,
+    carried: List<TaskBlockEntity>,
+    reminders: List<ReminderEntity>,
+    date: String,
+    hourly: Boolean
+) {
+    if (tasks.isEmpty() && carried.isEmpty() && reminders.isEmpty()) {
         EmptyState(Icons.Rounded.EventAvailable, "Nothing planned", "Tap + to add a block for this day.")
         return
     }
+    val settings by planner.settings.collectAsState()
+    val mask = settings?.privacyMaskingEnabled == true
     Column(verticalArrangement = Arrangement.spacedBy(Space.s)) {
-        for (t in tasks) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .then(if (hourly) Modifier.height((t.durationMinutes.coerceIn(30, 240) * 1.2f).dp) else Modifier)
-                    .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
-                    .clickable { planner.editTask(t) }
-                    .padding(Space.l),
-                verticalAlignment = if (hourly) Alignment.Top else Alignment.CenterVertically
-            ) {
-                Box(Modifier.width(3.dp).height(36.dp).clip(CircleShape).background(if (t.calendarSource == "LOCAL") TimelyColors.TextPrimary else TimelyColors.Control))
-                Spacer(Modifier.width(Space.m))
-                Column(Modifier.weight(1f)) {
-                    Text(t.title, style = TimelyType.BodyStrong, color = if (t.isCompleted) TimelyColors.TextMuted else TimelyColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "${Dates.formatTime(t.startTimeMinutes)} – ${Dates.formatTime(t.startTimeMinutes + t.durationMinutes)}" +
-                            if (t.location.isNotBlank()) " · ${t.location}" else "",
-                        style = TimelyType.Caption, color = TimelyColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis
+        for (t in carried) {
+            AgendaBlock(planner, t, mask, "Until ${Dates.formatTime(t.startTimeMinutes + t.durationMinutes)}", height = null)
+        }
+        val items = if (hourly) {
+            timelineItems(tasks, rememberDayLegs(planner, date), dayStart = null, dayEnd = 1440, nowMinute = null)
+        } else {
+            tasks.map { TimelineItem.Block(it) }
+        }
+        for (item in items) {
+            when (item) {
+                is TimelineItem.Block -> {
+                    val t = item.task
+                    AgendaBlock(
+                        planner, t, mask,
+                        "${Dates.formatTime(t.startTimeMinutes)} – ${Dates.formatTime(t.startTimeMinutes + t.durationMinutes)}",
+                        height = if (hourly) (t.durationMinutes.coerceIn(30, 240) * 1.2f).dp else null
                     )
                 }
+                is TimelineItem.Travel -> {
+                    val leg = item.leg
+                    val target = tasks.firstOrNull { it.id == leg.targetTaskId }
+                    val navigate = legNavigate(leg, tasks)
+                    TravelLegRow(
+                        leg,
+                        onNavigate = navigate?.let { { planner.requestNavigate(it) } },
+                        onFix = { target?.let { planner.editTask(it) } }
+                    )
+                }
+                else -> Unit
             }
         }
-        for (r in reminders) ReminderRow(planner, r, overdue = false)
+        val now = System.currentTimeMillis()
+        for (r in reminders) ReminderRow(planner, r, overdue = (r.dueAtMillis ?: now) < now)
+    }
+}
+
+/** [height] is set on the Day view, where a block is as tall as it is long. */
+@Composable
+private fun AgendaBlock(planner: PlannerViewModel, t: TaskBlockEntity, mask: Boolean, time: String, height: Dp?) {
+    val place = t.displayLocation(mask)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (height != null) Modifier.height(height) else Modifier)
+            .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
+            .clickable { planner.editTask(t) }
+            .padding(Space.l),
+        verticalAlignment = if (height != null) Alignment.Top else Alignment.CenterVertically
+    ) {
+        Box(Modifier.width(3.dp).height(36.dp).clip(CircleShape).background(if (t.calendarSource == "LOCAL") TimelyColors.TextPrimary else TimelyColors.Control))
+        Spacer(Modifier.width(Space.m))
+        Column(Modifier.weight(1f)) {
+            Text(t.displayTitle(mask), style = TimelyType.BodyStrong, color = if (t.isCompleted) TimelyColors.TextMuted else TimelyColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                time + if (place.isNotBlank()) " · $place" else "",
+                style = TimelyType.Caption, color = TimelyColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }

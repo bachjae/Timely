@@ -28,7 +28,7 @@ class LeaveAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val estimates = repo.refreshDepartures(allowNetwork = true)
         val settings = repo.getSettingsOnce()
 
-        if (settings.notificationsEnabled && settings.taskRemindersEnabled && AppNotifications.canPost(context)) {
+        if (settings.autoTravelEnabled && settings.notificationsEnabled && settings.taskRemindersEnabled && AppNotifications.canPost(context)) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
             val sent = prefs.getStringSet(KEY_SENT, emptySet()).orEmpty()
@@ -37,16 +37,8 @@ class LeaveAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
             for (due in LeaveAlertPlanner.due(estimates, now, sent)) {
                 val e = due.estimate
-                val title = when (due.alert) {
-                    LeaveAlertPlanner.Alert.LEAVE_NOW -> "Leave now"
-                    LeaveAlertPlanner.Alert.LEAVE_SOON -> "Leave in ${due.minutesLeft} min"
-                }
-                val arrive = Dates.toLocalDateTime(e.arrivalMillis).toLocalTime()
-                    .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-                val mode = TravelMode.from(e.travelMode).label.lowercase()
+                val (title, body) = alertText(due)
                 val where = e.destinationName.ifBlank { e.title }
-                val body = "${e.title} · $where · ${e.travelMinutes} min $mode · Arrive by $arrive" +
-                    if (e.isLive) "" else " · Estimate"
                 AppNotifications.postLeaveAlert(
                     context, e.targetKey, title, body,
                     e.destinationLatitude, e.destinationLongitude, where, e.travelMode
@@ -65,6 +57,23 @@ class LeaveAlertWorker(context: Context, params: WorkerParameters) : CoroutineWo
         private const val PREFS = "timely_leave_alerts"
         private const val KEY_SENT = "sent"
         private const val DAY = 24 * 60 * 60 * 1000L
+
+        /** The notification's title and body. */
+        fun alertText(due: LeaveAlertPlanner.Due): Pair<String, String> {
+            val e = due.estimate
+            val title = when (due.alert) {
+                LeaveAlertPlanner.Alert.LEAVE_NOW -> "Leave now"
+                LeaveAlertPlanner.Alert.LEAVE_SOON -> "Leave in ${due.minutesLeft} min"
+            }
+            val arrive = Dates.toLocalDateTime(e.arrivalMillis).toLocalTime()
+                .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+            val mode = if (e.travelMode.equals("TRANSIT", ignoreCase = true)) "transit"
+                else TravelMode.from(e.travelMode).label.lowercase()
+            val where = e.destinationName.ifBlank { e.title }
+            val body = "${e.title} · $where · ${e.travelMinutes} min $mode · Arrive by $arrive" +
+                if (e.isLive) "" else " · Estimate"
+            return title to body
+        }
 
         fun enqueue(context: Context, delayMinutes: Long) {
             runCatching {

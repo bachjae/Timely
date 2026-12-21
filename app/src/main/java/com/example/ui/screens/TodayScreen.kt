@@ -53,6 +53,14 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.DepartureEstimateEntity
 import com.example.data.local.TaskBlockEntity
 import com.example.domain.ai.TravelAdvisor
+import com.example.data.local.AppSettingsEntity
+import com.example.domain.displayLocation
+import com.example.domain.displayTitle
+import com.example.domain.travel.TravelLeg
+import com.example.domain.travel.TravelPlanner
+import com.example.domain.travel.TravelSource
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DirectionsTransit
 import com.example.domain.time.Dates
 import com.example.domain.travel.TravelMode
 import com.example.domain.travel.TravelTargets
@@ -74,7 +82,6 @@ import com.example.ui.viewmodel.FocusViewModel
 import com.example.ui.viewmodel.NavigateRequest
 import com.example.ui.viewmodel.PlannerViewModel
 import com.example.ui.viewmodel.Tab
-import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -88,10 +95,22 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
     val departures by planner.departuresByKey.collectAsState()
     val now by planner.now.collectAsState()
     var segment by remember { mutableStateOf(TodaySegment.TIMELINE) }
+    var travelOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { planner.maybeOfferRitual() }
 
-    val today = Dates.today()
+    // Taken from the ticking clock, so the screen rolls over at midnight.
+    val date = Dates.toLocalDateTime(now).toLocalDate()
+    val today = Dates.format(date)
+    val autoTravel = settings?.autoTravelEnabled
+    val hasLocation = rememberHasLocation()
+    LaunchedEffect(today, autoTravel, hasLocation) { if (autoTravel == true) planner.measureTravel(today) }
+    val legs = rememberDayLegs(planner, today)
+    val places by planner.places.collectAsState()
+    val overnight = remember(tasks, today) {
+        val yesterday = Dates.offset(-1, today)
+        tasks.filter { it.dateString == yesterday && !it.isBacklog && it.startTimeMinutes + it.durationMinutes > 1440 }
+    }
     val todays = remember(tasks, today) {
         tasks.filter { it.dateString == today && !it.isBacklog }.sortedBy { it.startTimeMinutes }
     }
@@ -114,7 +133,7 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             Row(Modifier.fillMaxWidth().padding(top = Space.l), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())).uppercase(),
+                        date.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.getDefault())).uppercase(),
                         style = TimelyType.Caption, color = TimelyColors.TextMuted
                     )
                     Text("Today", style = TimelyType.Display, color = TimelyColors.TextPrimary)
@@ -122,8 +141,14 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
                 Avatar(settings?.displayName?.ifBlank { "Me" } ?: "Me") { planner.openProfile(true) }
             }
 
-            NextUp(planner, todays, departures, now)
-            TravelBriefCard(planner)
+            NextUp(planner, todays, legs, departures, now)
+            TravelRow(
+                travelSummary(
+                    autoTravel != false, hasLocation, TravelPlanner.homeOf(places) != null,
+                    legs, todays.any(TravelPlanner::isLocated)
+                )
+            ) { travelOpen = true }
+            if (autoTravel != false) TravelBriefCard(planner)
 
             Spacer(Modifier.height(Space.xl))
             SegmentedControl(
@@ -134,7 +159,8 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             )
 
             when (segment) {
-                TodaySegment.TIMELINE -> Timeline(planner, focus, todays, backlog, departures, now)
+                TodaySegment.TIMELINE ->
+                    Timeline(planner, focus, today, todays, overnight, legs, backlog, departures, now) { travelOpen = true }
                 TodaySegment.REMINDERS -> ReminderGroups(planner, reminders, now)
             }
         }
@@ -146,14 +172,54 @@ fun TodayScreen(planner: PlannerViewModel, focus: FocusViewModel) {
             )
         }
     }
+    if (travelOpen) TravelSheet(planner) { travelOpen = false }
+}
+
+/** Always on Today, so travel can be found before there is anything to show. */
+@Composable
+private fun TravelRow(state: String, onClick: () -> Unit) {
+    Spacer(Modifier.height(Space.m))
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
+            .clickable(onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = Space.l, vertical = Space.m),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.Route, null, tint = TimelyColors.TextSecondary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(Space.m))
+        Column(Modifier.weight(1f)) {
+            Text("Travel", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary)
+            Text(state, style = TimelyType.Caption, color = TimelyColors.TextMuted)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = TimelyColors.TextMuted, modifier = Modifier.size(20.dp))
+    }
 }
 
 /** The next timed thing today, with its leave chip — the screen's single most useful line. */
 @Composable
-private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, departures: Map<String, DepartureEstimateEntity>, now: Long) {
-    val minute = Dates.nowMinutesOfDay()
+private fun NextUp(
+    planner: PlannerViewModel,
+    todays: List<TaskBlockEntity>,
+    legs: List<TravelLeg>,
+    departures: Map<String, DepartureEstimateEntity>,
+    now: Long
+) {
+    val settings by planner.settings.collectAsState()
+    val mask = settings?.privacyMaskingEnabled == true
+    val minute = minuteOfDay(now)
     val next = todays.firstOrNull { !it.isCompleted && it.startTimeMinutes + it.durationMinutes > minute } ?: return
-    val dep = departures[TravelTargets.taskKey(next.id)]
+    val leg = legs.firstOrNull { it.targetTaskId == next.id }
+    // The chip says the same as the journey's row: one leave time everywhere.
+    val dep = when {
+        settings?.autoTravelEnabled == false -> null
+        leg == null -> departures[TravelTargets.taskKey(next.id)]
+        next.startTimeMinutes > minute -> leg.asDeparture(next, now)
+        else -> null
+    }
+    val location = next.displayLocation(mask)
     Spacer(Modifier.height(Space.xl))
     Column(
         Modifier
@@ -164,17 +230,38 @@ private fun NextUp(planner: PlannerViewModel, todays: List<TaskBlockEntity>, dep
     ) {
         Text(if (next.startTimeMinutes <= minute) "NOW" else "NEXT", style = TimelyType.Caption, color = TimelyColors.TextMuted)
         Spacer(Modifier.height(Space.xs))
-        Text(next.title, style = TimelyType.TitleM, color = TimelyColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(next.displayTitle(mask), style = TimelyType.TitleM, color = TimelyColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
             "${Dates.formatTime(next.startTimeMinutes)} – ${Dates.formatTime(next.startTimeMinutes + next.durationMinutes)}" +
-                if (next.location.isNotBlank()) " · ${next.location}" else "",
+                if (location.isNotBlank()) " · $location" else "",
             style = TimelyType.Label, color = TimelyColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (dep != null) {
             Spacer(Modifier.height(Space.m))
-            LeaveChip(dep, now, large = true) { planner.requestNavigate(dep.toNavigate()) }
+            LeaveChip(dep, now, large = true) {
+                val request = if (leg != null) legNavigate(leg, todays) else dep.toNavigate()
+                if (request != null) planner.requestNavigate(request)
+            }
         }
     }
+}
+
+private fun minuteOfDay(millis: Long) = Dates.toLocalDateTime(millis).let { it.hour * 60 + it.minute }
+
+/** A journey's time in the shape the leave chip reads; null when the time isn't known. */
+private fun TravelLeg.asDeparture(task: TaskBlockEntity, now: Long): DepartureEstimateEntity? {
+    val minutes = travelMinutes ?: return null
+    val leave = leaveMinutes ?: return null
+    return DepartureEstimateEntity(
+        targetKey = TravelTargets.taskKey(task.id), title = targetTitle, destinationName = destinationName,
+        destinationLatitude = task.latitude ?: 0.0, destinationLongitude = task.longitude ?: 0.0,
+        travelMode = travelMode,
+        arrivalMillis = Dates.toMillis(task.dateString, arriveMinutes),
+        departureMillis = Dates.toMillis(task.dateString, leave),
+        travelMinutes = minutes, bufferMinutes = arriveMinutes - leave - minutes,
+        // "est." is only for an estimate, not for a time the user typed.
+        rushHourApplied = false, isLive = source != TravelSource.ESTIMATED, computedAtMillis = now
+    )
 }
 
 /** Today's journeys in a sentence or two: when to leave, and which hops are too tight. */
@@ -183,6 +270,12 @@ private fun TravelBriefCard(planner: PlannerViewModel) {
     val brief by planner.travelBrief.collectAsState()
     val b = brief ?: return
     val warn = b.facts.any { it !is TravelAdvisor.Fact.Leave }
+    // The brief is written from real titles; hide the imported ones when masking is on.
+    val settings by planner.settings.collectAsState()
+    val tasks by planner.tasks.collectAsState()
+    val text = if (settings?.privacyMaskingEnabled != true) b.text else tasks
+        .filter { it.calendarSubscriptionId != 0L && it.title.isNotBlank() }
+        .fold(b.text) { line, task -> line.replace(task.title, "Busy") }
     Spacer(Modifier.height(Space.m))
     Row(
         Modifier
@@ -203,7 +296,7 @@ private fun TravelBriefCard(planner: PlannerViewModel) {
                 style = TimelyType.Caption, color = TimelyColors.TextMuted
             )
             Spacer(Modifier.height(Space.xs))
-            Text(b.text, style = TimelyType.Body, color = TimelyColors.TextPrimary)
+            Text(text, style = TimelyType.Body, color = TimelyColors.TextPrimary)
         }
     }
 }
@@ -213,9 +306,11 @@ fun DepartureEstimateEntity.toNavigate() = NavigateRequest(
     mode = travelMode, targetKey = targetKey
 )
 
-fun modeIcon(mode: String) = when (TravelMode.from(mode)) {
-    TravelMode.WALKING -> Icons.AutoMirrored.Rounded.DirectionsWalk
-    TravelMode.CYCLING -> Icons.Rounded.DirectionsBike
+fun modeIcon(mode: String) = when {
+    // Transit isn't a routing mode: TravelMode.from would read it as a drive.
+    mode.equals("TRANSIT", ignoreCase = true) -> Icons.Rounded.DirectionsTransit
+    TravelMode.from(mode) == TravelMode.WALKING -> Icons.AutoMirrored.Rounded.DirectionsWalk
+    TravelMode.from(mode) == TravelMode.CYCLING -> Icons.Rounded.DirectionsBike
     else -> Icons.Rounded.DirectionsCar
 }
 
@@ -245,7 +340,8 @@ fun LeaveChip(dep: DepartureEstimateEntity, nowMillis: Long, large: Boolean = fa
         Spacer(Modifier.width(Space.xs))
         Text(text, style = TimelyType.Label, color = fg)
         Text(
-            " · ${dep.travelMinutes} min" + if (!dep.isLive) " est." else "",
+            " · ${dep.travelMinutes} min" + (if (dep.travelMode == "TRANSIT") " transit" else "") +
+                if (!dep.isLive) " est." else "",
             style = TimelyType.Caption, color = fg.copy(alpha = 0.7f)
         )
         if (large) {
@@ -259,40 +355,78 @@ fun LeaveChip(dep: DepartureEstimateEntity, nowMillis: Long, large: Boolean = fa
 private fun Timeline(
     planner: PlannerViewModel,
     focus: FocusViewModel,
+    today: String,
     todays: List<TaskBlockEntity>,
+    overnight: List<TaskBlockEntity>,
+    legs: List<TravelLeg>,
     backlog: List<TaskBlockEntity>,
     departures: Map<String, DepartureEstimateEntity>,
-    now: Long
+    now: Long,
+    onTravel: () -> Unit
 ) {
     val settings by planner.settings.collectAsState()
-    val minute = Dates.nowMinutesOfDay()
+    val defaults = remember { AppSettingsEntity() }
+    val mask = settings?.privacyMaskingEnabled == true
+    val minute = minuteOfDay(now)
+    val dayStart = settings?.dayStartMinutes ?: defaults.dayStartMinutes
+    val dayEnd = settings?.dayEndMinutes ?: defaults.dayEndMinutes
+    // Today's buttons act on today, whatever date the Calendar tab was left on.
+    val autoPlan = {
+        planner.selectDate(today)
+        planner.previewAutoSchedule()
+    }
     Row(Modifier.fillMaxWidth().padding(top = Space.l), verticalAlignment = Alignment.CenterVertically) {
         Text("Schedule", style = TimelyType.TitleM, color = TimelyColors.TextPrimary, modifier = Modifier.weight(1f))
         val chrome by planner.chrome.collectAsState()
-        TextAction(if (chrome.aiBusy) "Planning…" else "Auto-plan", { if (!chrome.aiBusy) planner.previewAutoSchedule() })
-        TextAction("Add", { planner.newTask() })
+        TextAction(if (chrome.aiBusy) "Planning…" else "Auto-plan", { if (!chrome.aiBusy) autoPlan() })
+        TextAction("Add", { planner.newTask(today) })
+    }
+    overnight.forEach { task ->
+        Row(
+            Modifier.fillMaxWidth().clickable { planner.editTask(task) }.heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Spacer(Modifier.width(72.dp))
+            Text(
+                "Until ${Dates.formatTime(task.startTimeMinutes + task.durationMinutes)} · ${task.displayTitle(mask)}",
+                style = TimelyType.Label, color = TimelyColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
     }
     if (todays.isEmpty()) {
         EmptyState(
             Icons.Rounded.Event, "A clear day",
-            "Add a block, or let Auto-plan fit your backlog between ${Dates.formatTime(settings?.dayStartMinutes ?: 480)} and ${Dates.formatTime(settings?.dayEndMinutes ?: 1290)}.",
-            action = "Add block", onAction = { planner.newTask() }
+            "Add a block, or let Auto-plan fit your backlog between ${Dates.formatTime(dayStart)} and ${Dates.formatTime(dayEnd)}.",
+            action = "Add block", onAction = { planner.newTask(today) }
         )
     } else {
-        var cursor = settings?.dayStartMinutes ?: todays.first().startTimeMinutes
-        var nowDrawn = false
+        // Free time starts after anything still running from last night.
+        val freeFrom = maxOf(dayStart, overnight.maxOfOrNull { it.startTimeMinutes + it.durationMinutes - 1440 } ?: 0)
+        val items = timelineItems(todays, legs, freeFrom, dayEnd, minute)
         Column(Modifier.padding(top = Space.s)) {
-            for (task in todays) {
-                val gap = task.startTimeMinutes - cursor
-                if (!nowDrawn && minute < task.startTimeMinutes) {
-                    if (minute >= cursor) NowLine(minute)
-                    nowDrawn = true
+            for (item in items) {
+                when (item) {
+                    is TimelineItem.Now -> NowLine(item.minute)
+                    is TimelineItem.Free -> FreeGap(item.start, item.minutes) {
+                        planner.newTask(today, startMinutes = item.start.coerceAtLeast(minute))
+                    }
+                    is TimelineItem.Travel -> TravelLegRow(
+                        item.leg,
+                        onNavigate = legNavigate(item.leg, todays)?.let { request -> { planner.requestNavigate(request) } },
+                        onFix = {
+                            if (item.leg.problem == TravelPlanner.PROBLEM_NO_HOME) onTravel()
+                            else todays.firstOrNull { it.id == item.leg.targetTaskId }?.let { planner.editTask(it) }
+                        }
+                    )
+                    is TimelineItem.Block -> {
+                        val task = item.task
+                        // A journey row already says when to leave.
+                        val dep = departures[TravelTargets.taskKey(task.id)]
+                            .takeIf { settings?.autoTravelEnabled != false && legs.none { it.targetTaskId == task.id } }
+                        TimelineBlock(planner, focus, task, dep, now, minute, mask)
+                    }
                 }
-                if (gap >= 30) FreeGap(cursor, gap) { planner.newTask(startMinutes = cursor.coerceAtLeast(minute)) }
-                TimelineBlock(planner, focus, task, departures[TravelTargets.taskKey(task.id)], now, minute)
-                cursor = maxOf(cursor, task.startTimeMinutes + task.durationMinutes)
             }
-            if (!nowDrawn && minute in cursor..(settings?.dayEndMinutes ?: 1440)) NowLine(minute)
         }
     }
     if (backlog.isNotEmpty()) {
@@ -301,7 +435,7 @@ private fun Timeline(
                 .fillMaxWidth()
                 .padding(top = Space.l)
                 .glass(RoundedCornerShape(Radii.Card), GlassLevel.One, shadow = false)
-                .clickable { planner.previewAutoSchedule() }
+                .clickable { autoPlan() }
                 .padding(Space.l),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -349,7 +483,8 @@ private fun TimelineBlock(
     task: TaskBlockEntity,
     dep: DepartureEstimateEntity?,
     now: Long,
-    minute: Int
+    minute: Int,
+    mask: Boolean
 ) {
     val active = minute in task.startTimeMinutes until task.startTimeMinutes + task.durationMinutes && !task.isCompleted
     Row(Modifier.fillMaxWidth().padding(vertical = Space.xs)) {
@@ -375,14 +510,14 @@ private fun TimelineBlock(
                 )
                 Column(Modifier.weight(1f)) {
                     Text(
-                        task.title, style = TimelyType.BodyStrong,
+                        task.displayTitle(mask), style = TimelyType.BodyStrong,
                         color = if (task.isCompleted) TimelyColors.TextMuted else TimelyColors.TextPrimary,
                         textDecoration = if (task.isCompleted) TextDecoration.LineThrough else null,
                         maxLines = 2, overflow = TextOverflow.Ellipsis
                     )
                     val meta = listOfNotNull(
                         task.category.takeIf { it.isNotBlank() },
-                        task.location.takeIf { it.isNotBlank() },
+                        task.displayLocation(mask).takeIf { it.isNotBlank() },
                         "Calendar".takeIf { task.calendarSource != "LOCAL" }
                     )
                     if (meta.isNotEmpty()) {
