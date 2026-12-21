@@ -169,19 +169,12 @@ class TodayScreenTest {
     }
 
     @Test
-    fun `zz debug`() = runBlocking {
-        home()
-        studio()
-        repo.measureTravel(today)
-        println("DBG routed=$routed " + repo.observePlaces().first() + db.taskBlockDao().getTasksForDate(today).first())
-        Unit
-    }
-
-    @Test
     fun `tapping a journey asks for directions`() {
         home()
         studio()
         show()
+        // Until it is measured, tapping the row opens the block to fix the travel time.
+        waitFor("20 min · ${leave(690)}")
         tap("Drive to North Studio")
         val request = planner.chrome.value.navigate
         assertNotNull(request)
