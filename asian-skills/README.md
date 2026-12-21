@@ -2,7 +2,7 @@
 
 Agent skills for website design, software and app development, social content and brand identity. Named by an Asian parent. Held to an Asian standard.
 
-84 skills in four plugins. Every skill has a name your parents would use and a plain-English description, so Claude still picks the right one on its own. Not sure which to use? Type `/ask-auntie`.
+85 skills in four plugins. Every skill has a name your parents would use and a plain-English description, so Claude still picks the right one on its own. Not sure which to use? Type `/ask-auntie`.
 
 ## Installation
 
@@ -33,7 +33,7 @@ Open Claude in the repo and run `/housewarming`. It looks at the repo, proposes 
 
 | Plugin | For | Sets | Skills |
 |---|---|---|---|
-| `asian-core` | Every repo | Planning, Engineering, Agents and standards | 33 |
+| `asian-core` | Every repo | Planning, Engineering, Agents and standards | 34 |
 | `asian-web` | Websites and web apps | Design, Motion, UI review, SEO, Vercel | 30 |
 | `asian-app` | Expo and React Native apps | App | 12 |
 | `asian-content` | Social content and brand | Content, Brand and marketing | 9 |
@@ -96,6 +96,7 @@ It grades each area on the Asian scale: **A**verage, **B**ad, **C**an't eat dinn
 
 #### Agents and standards
 
+- **[army](./plugins/asian-core/skills/army/SKILL.md)**: Sends a task to 21 subagents: 1 general, 4 captains and 16 soldiers.
 - **[asian-standard](./plugins/asian-core/skills/asian-standard/SKILL.md)**: Scores finished work out of 200% and keeps improving it past what was asked.
 - **[eldest-child](./plugins/asian-core/skills/eldest-child/SKILL.md)** *(was `chief-of-staff`)*: Pursues one long goal by coordinating subagents.
 - **[extra-classes](./plugins/asian-core/skills/extra-classes/SKILL.md)** *(was `skill-creator`)*: Creates and tests new skills.
