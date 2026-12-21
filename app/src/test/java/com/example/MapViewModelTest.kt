@@ -473,7 +473,13 @@ class MapBackHandlingTest {
     @Before fun setUp() {
         com.example.ui.components.LiquidGlassConfig.shaders = false
         f = Fakes()
-        runBlocking { f.repo.saveSettings(AppSettingsEntity(onboardingCompleted = true)) }
+        // Already offered today, or the kickoff or wrap-up sheet opens over Today and takes the back press.
+        val today = com.example.domain.time.Dates.today()
+        runBlocking {
+            f.repo.saveSettings(
+                AppSettingsEntity(onboardingCompleted = true, lastKickoffPromptDate = today, lastWrapupPromptDate = today)
+            )
+        }
         planner = PlannerViewModel(f.app, f.repo)
         map = f.viewModel()
         map.startEngine = {}

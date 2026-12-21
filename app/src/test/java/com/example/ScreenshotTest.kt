@@ -84,8 +84,14 @@ abstract class ScreenshotTest {
         com.example.ui.components.LiquidGlassConfig.shaders = false
         app = ApplicationProvider.getApplicationContext()
         repo = PlannerRepository(AppDatabase.getDatabase(app), app)
-        repo.saveSettings(AppSettingsEntity(onboardingCompleted = true, displayName = "Jae", dayStartMinutes = 480, dayEndMinutes = 1320))
         val today = Dates.today()
+        repo.saveSettings(
+            AppSettingsEntity(
+                onboardingCompleted = true, displayName = "Jae", dayStartMinutes = 480, dayEndMinutes = 1320,
+                // Already offered today, or the kickoff or wrap-up sheet opens over Today.
+                lastKickoffPromptDate = today, lastWrapupPromptDate = today
+            )
+        )
         val now = Dates.nowMinutesOfDay().coerceIn(600, 1200)
         val designId = repo.insertTask(TaskBlockEntity(title = "Design review", dateString = today, startTimeMinutes = now + 40, durationMinutes = 60, category = "Work", location = "North Studio", latitude = 51.52, longitude = -0.09, travelTimeMinutes = 20))
         repo.insertTask(TaskBlockEntity(title = "Review project brief", dateString = today, startTimeMinutes = now - 20, durationMinutes = 45, category = "Deep Work"))
