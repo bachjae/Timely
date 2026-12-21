@@ -1,16 +1,10 @@
 package com.example.data.remote
 
-import android.util.Log
 import com.example.domain.travel.TravelMode
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.TimeUnit
 
 data class LatLng(val latitude: Double, val longitude: Double)
 
@@ -24,12 +18,7 @@ data class RouteSummary(val seconds: Double, val meters: Double, val mode: Trave
  */
 object ValhallaClient {
 
-    private const val TAG = "Valhalla"
-
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private const val USER_AGENT = "Timely-Android/1.0"
 
     private val mapAdapter = Moshi.Builder().build().adapter<Map<String, Any?>>(
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
@@ -54,36 +43,20 @@ object ValhallaClient {
         return RouteSummary(seconds = seconds, meters = km * 1000.0, mode = mode)
     }
 
+    /**
+     * Asks the Valhalla server at [baseUrl], then OSRM ([OsrmClient]) when that fails or the URL
+     * is unusable. Null means the journey could not be measured.
+     */
     suspend fun route(baseUrl: String, from: LatLng, to: LatLng, mode: TravelMode): RouteSummary? =
         withContext(Dispatchers.IO) {
-            val request = Request.Builder()
-                .url(routeUrl(baseUrl))
-                .header("User-Agent", "Timely-Android/1.0")
-                .post(requestBody(from, to, mode).toRequestBody("application/json".toMediaType()))
-                .build()
-            try {
-                http.newCall(request).execute().use { response ->
-                    val body = response.body.string()
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "Valhalla ${response.code}: ${body.take(200)}")
-                        null
-                    } else parseSummary(body, mode)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Valhalla request failed: ${e.message}")
-                null
-            }
+            RemoteHttp.get(HttpCall(routeUrl(baseUrl), USER_AGENT, requestBody(from, to, mode)))
+                ?.let { parseSummary(it, mode) }
+                ?: OsrmClient.route(from, to, mode)
         }
 
     /** True when [baseUrl] answers like a Valhalla server. Used by Settings → Test connection. */
     suspend fun testServer(baseUrl: String): Boolean = withContext(Dispatchers.IO) {
         val url = baseUrl.trim().trimEnd('/').removeSuffix("/route") + "/status"
-        if (!url.startsWith("https://")) return@withContext false
-        try {
-            http.newCall(Request.Builder().url(url).header("User-Agent", "Timely-Android/1.0").build())
-                .execute().use { it.isSuccessful }
-        } catch (e: Exception) {
-            false
-        }
+        url.startsWith("https://") && RemoteHttp.get(HttpCall(url, USER_AGENT)) != null
     }
 }
