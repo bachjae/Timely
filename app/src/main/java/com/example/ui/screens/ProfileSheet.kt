@@ -30,23 +30,28 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.LocalPermissions
 import com.example.data.local.AppSettingsEntity
 import com.example.data.local.HabitEntity
 import com.example.domain.ai.ModelManager
+import com.example.domain.schedule.HabitStreaks
+import com.example.domain.schedule.WorkHours
 import com.example.domain.time.Dates
 import com.example.ui.components.IconAction
 import com.example.ui.components.ListRow
@@ -56,6 +61,9 @@ import com.example.ui.components.Stepper
 import com.example.ui.components.TextAction
 import com.example.ui.components.TimelySheet
 import com.example.ui.components.ToggleRow
+import com.example.ui.screens.onboarding.ClockStepper
+import com.example.ui.screens.onboarding.WorkHoursControls
+import com.example.ui.screens.onboarding.clampWorkToDay
 import com.example.ui.theme.Space
 import com.example.ui.theme.TimelyColors
 import com.example.ui.theme.TimelyType
@@ -107,15 +115,19 @@ private fun ProfileHome(planner: PlannerViewModel) {
 }
 
 @Composable
-private fun HabitsPage(planner: PlannerViewModel) {
+internal fun HabitsPage(planner: PlannerViewModel) {
     val habits by planner.habits.collectAsState()
     val today = Dates.today()
     var newTitle by remember { mutableStateOf("") }
+    if (habits.isEmpty()) {
+        Text("No habits yet. Add one below and tap it on the days you do it.", style = TimelyType.Body, color = TimelyColors.TextSecondary)
+    }
     habits.forEach { h ->
+        val streak = HabitStreaks.of(h.completedDatesCsv)
         val done = today in h.completedDatesCsv.split(",")
         ListRow(
             h.title,
-            supporting = "${h.currentStreak} day streak · best ${h.bestStreak} · ${h.frequencyPerWeek}× a week",
+            supporting = "${streak.current} day streak · best ${streak.best} · ${h.frequencyPerWeek}× a week",
             onClick = { planner.toggleHabitToday(h) },
             trailing = {
                 Icon(if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, if (done) "Done today" else "Not done", tint = if (done) TimelyColors.Accent else TimelyColors.TextMuted)
@@ -144,12 +156,19 @@ private fun WeekDots(h: HabitEntity) {
 }
 
 @Composable
-private fun InsightsPage(planner: PlannerViewModel) {
+internal fun InsightsPage(planner: PlannerViewModel) {
     val tasks by planner.tasks.collectAsState()
     val rituals by planner.rituals.collectAsState()
     val week = (0..6).map { LocalDate.now().minusDays(it.toLong()).toString() }.reversed()
     val inWeek = tasks.filter { it.dateString in week && !it.isBacklog }
     val done = inWeek.filter { it.isCompleted }
+    if (inWeek.isEmpty() && rituals.none { it.dateString in week && it.eveningWrapupCompleted }) {
+        Text(
+            "Nothing from the last 7 days yet. Plan a few blocks and check them off, and your week shows up here.",
+            style = TimelyType.Body, color = TimelyColors.TextSecondary
+        )
+        return
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
         Stat("Done", "${done.size}/${inWeek.size}", Modifier.weight(1f))
         Stat("Focused", Dates.formatDuration(done.sumOf { it.actualMinutesSpent }), Modifier.weight(1f))
@@ -182,7 +201,7 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ExportPage(planner: PlannerViewModel) {
+internal fun ExportPage(planner: PlannerViewModel) {
     val context = LocalContext.current
     Text("Tasks and habits as a CSV file you can open in any spreadsheet.", style = TimelyType.Body, color = TimelyColors.TextSecondary)
     Spacer(Modifier.height(Space.l))
@@ -200,12 +219,20 @@ private fun ExportPage(planner: PlannerViewModel) {
 }
 
 @Composable
-private fun SyncPage(planner: PlannerViewModel) {
+internal fun SyncPage(planner: PlannerViewModel) {
     val chrome by planner.chrome.collectAsState()
     val subs by planner.subscriptions.collectAsState()
     val permissions = LocalPermissions.current
     var url by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { if (planner.hasDeviceCalendarPermission()) planner.scanDeviceCalendars() }
+    val settings by planner.settings.collectAsState()
+    var granted by remember { mutableStateOf(planner.hasDeviceCalendarPermission()) }
+    var asked by rememberSaveable { mutableStateOf(false) }
+    // Runs again after the permission prompt and after a trip to system settings.
+    LifecycleResumeEffect(planner) {
+        granted = planner.hasDeviceCalendarPermission()
+        if (granted) planner.scanDeviceCalendars()
+        onPauseOrDispose {}
+    }
 
     subs.forEach { s ->
         ListRow(
@@ -216,7 +243,10 @@ private fun SyncPage(planner: PlannerViewModel) {
                 else -> "Not synced yet"
             },
             trailing = {
-                androidx.compose.material3.Switch(s.isEnabled, { planner.setCalendarEnabled(s, it) })
+                androidx.compose.material3.Switch(
+                    s.isEnabled, { planner.setCalendarEnabled(s, it) },
+                    Modifier.semantics { contentDescription = "Show ${s.label}" }
+                )
                 IconAction(Icons.Rounded.Delete, "Remove calendar", { planner.disconnectCalendar(s.id) }, tint = TimelyColors.TextMuted)
             }
         )
@@ -224,25 +254,41 @@ private fun SyncPage(planner: PlannerViewModel) {
     SecondaryButton(if (chrome.isSyncing) "Syncing…" else "Sync now", planner::syncAllCalendars, Modifier.fillMaxWidth().padding(vertical = Space.s), enabled = !chrome.isSyncing)
 
     Text("On this phone", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
-    if (!planner.hasDeviceCalendarPermission()) {
-        TextAction("Allow calendar access", permissions.calendar)
+    if (!granted) {
+        TextAction("Allow calendar access", { asked = true; permissions.calendar() })
+        if (asked) {
+            Text("If no prompt appears, allow Calendar in the app's settings.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
+            TextAction("Open app settings", permissions.openAppSettings)
+        }
     } else {
         val connected = subs.map { it.deviceCalendarId }.toSet()
         chrome.deviceCalendars.filter { it.id !in connected }.forEach { c ->
             ListRow(c.displayName, supporting = c.accountName, trailing = { TextAction("Add", { planner.connectDeviceCalendar(c) }) })
         }
         if (chrome.deviceCalendarsScanned && chrome.deviceCalendars.all { it.id in connected }) {
-            Text("All phone calendars added.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
+            Text(if (chrome.deviceCalendars.isEmpty()) "No calendars found on this phone." else "All phone calendars added.", style = TimelyType.Caption, color = TimelyColors.TextMuted)
         }
     }
 
     Text("Subscribe by link", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
     TimelyField(url, { url = it }, ".ics or webcal link", placeholder = "https://…", keyboardType = KeyboardType.Uri)
     SecondaryButton("Subscribe", { planner.connectCalendar(url.trim()); url = "" }, Modifier.fillMaxWidth(), enabled = url.isNotBlank())
+
+    Spacer(Modifier.height(Space.l))
+    val s = settings ?: AppSettingsEntity()
+    ToggleRow(
+        "Sync automatically", s.autoSyncCalendarsEnabled,
+        { v -> planner.updateSettings { it.copy(autoSyncCalendarsEnabled = v) } },
+        supporting = "Refresh connected calendars in the background"
+    )
+    ToggleRow(
+        "Hide event titles", s.privacyMaskingEnabled, planner::setPrivacyMasking,
+        supporting = "Imported events show only as Busy"
+    )
 }
 
 @Composable
-private fun SettingsPage(planner: PlannerViewModel) {
+internal fun SettingsPage(planner: PlannerViewModel) {
     val settings by planner.settings.collectAsState()
     val places by planner.places.collectAsState()
     val s = settings ?: AppSettingsEntity()
@@ -251,6 +297,7 @@ private fun SettingsPage(planner: PlannerViewModel) {
     var server by remember(s.routingServerUrl) { mutableStateOf(s.routingServerUrl) }
     var testResult by remember { mutableStateOf<String?>(null) }
 
+    val permissions = LocalPermissions.current
     TimelyField(name, { name = it; planner.updateSettings { st -> st.copy(displayName = it.trim()) } }, "Your name", placeholder = "Optional")
 
     Text("Leave alerts", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
@@ -261,21 +308,43 @@ private fun SettingsPage(planner: PlannerViewModel) {
         }
         Stepper(s.leaveBufferMinutes, { v -> planner.updateSettings { it.copy(leaveBufferMinutes = v) } }, 0..60, 5) { "$it min" }
     }
-    ToggleRow("Notifications", s.notificationsEnabled, { v -> planner.updateSettings { it.copy(notificationsEnabled = v) } })
+    ToggleRow("Notifications", s.notificationsEnabled, { v ->
+        planner.updateSettings { it.copy(notificationsEnabled = v) }
+        if (v) permissions.notifications()
+    })
+    ToggleRow(
+        "Automatic travel", s.autoTravelEnabled,
+        { v -> planner.updateSettings { it.copy(autoTravelEnabled = v) } },
+        supporting = "Adds journeys between your blocks' places"
+    )
     ToggleRow("Block reminders", s.taskRemindersEnabled, { v -> planner.updateSettings { it.copy(taskRemindersEnabled = v) } }, supporting = "${s.reminderLeadMinutes} min before a block starts")
 
-    Text("Working hours", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
+    Text("Your day", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
+    Text("From when you get up to when you go to bed", style = TimelyType.Caption, color = TimelyColors.TextMuted)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Day starts", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-        Stepper(s.dayStartMinutes, { v -> planner.updateSettings { it.copy(dayStartMinutes = v) } }, 0..(s.dayEndMinutes - 60), 30, Dates::formatTime)
+        ClockStepper(s.dayStartMinutes, s.dayEndMinutes) { v -> planner.updateSettings { it.copy(dayStartMinutes = v).withWorkInsideDay() } }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Day ends", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
-        Stepper(s.dayEndMinutes, { v -> planner.updateSettings { it.copy(dayEndMinutes = v) } }, (s.dayStartMinutes + 60)..1439, 30, Dates::formatTime)
+        ClockStepper(s.dayEndMinutes, s.dayStartMinutes) { v -> planner.updateSettings { it.copy(dayEndMinutes = v).withWorkInsideDay() } }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Default focus", style = TimelyType.Body, color = TimelyColors.TextSecondary, modifier = Modifier.weight(1f))
         Stepper(s.defaultFocusMinutes, { v -> planner.updateSettings { it.copy(defaultFocusMinutes = v) } }, 5..120, 5) { "$it min" }
+    }
+
+    Text("Work hours", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l, bottom = Space.s))
+    WorkHoursControls(
+        s.dayStartMinutes, s.dayEndMinutes, s.workStartMinutes, s.workEndMinutes, WorkHours.parseDays(s.workDays),
+        onHours = { from, to -> planner.updateSettings { it.copy(workStartMinutes = from, workEndMinutes = to) } },
+        onDays = { days -> planner.updateSettings { it.copy(workDays = WorkHours.formatDays(days)).withWorkInsideDay() } }
+    )
+    if (s.workDays.isNotEmpty() && s.dayStartMinutes == s.workStartMinutes && s.dayEndMinutes == s.workEndMinutes) {
+        Text(
+            "Your day is the same as your work hours. Set the whole day, from wake-up to bedtime, so personal time has room.",
+            style = TimelyType.Label, color = TimelyColors.Accent
+        )
     }
 
     Text("Routing", style = TimelyType.BodyStrong, color = TimelyColors.TextPrimary, modifier = Modifier.padding(top = Space.l))
@@ -308,6 +377,13 @@ private fun SettingsPage(planner: PlannerViewModel) {
             ListRow(p.name, supporting = p.address, trailing = { IconAction(Icons.Rounded.Delete, "Delete place", { planner.deletePlace(p) }, tint = TimelyColors.TextMuted) })
         }
     }
+}
+
+/** Settings keeps the work hours inside the day, the same way onboarding does. */
+private fun AppSettingsEntity.withWorkInsideDay(): AppSettingsEntity {
+    if (workDays.isEmpty()) return this
+    val (from, to) = clampWorkToDay(dayStartMinutes, dayEndMinutes, workStartMinutes, workEndMinutes)
+    return copy(workStartMinutes = from, workEndMinutes = to)
 }
 
 /** Download, import or remove Gemma 3 1B, and switch the AI features on or off. */

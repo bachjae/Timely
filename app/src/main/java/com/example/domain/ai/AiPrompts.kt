@@ -27,9 +27,17 @@ object AiPrompts {
         flexible: List<TaskBlockEntity>,
         dayStartMinutes: Int,
         dayEndMinutes: Int,
-        earliestMinutes: Int
+        earliestMinutes: Int,
+        workHours: com.example.domain.schedule.WorkHours = com.example.domain.schedule.WorkHours.NONE
     ): String {
-        val busy = fixed.sortedBy { it.startTimeMinutes }.joinToString("\n") {
+        val workDay = runCatching { java.time.LocalDate.parse(date) }.getOrNull()?.let(workHours::appliesOn) == true
+        val work = if (workDay) {
+            "Work hours ${hhmm(workHours.startMinutes)}-${hhmm(workHours.endMinutes)}: " +
+                "Work and Deep Work only inside them, everything else outside."
+        } else {
+            ""
+        }
+        val busy = fixed.filterNot(com.example.domain.engine.AutoSchedulerEngine::isAllDayImport).sortedBy { it.startTimeMinutes }.joinToString("\n") {
             "- ${hhmm(it.startTimeMinutes)}-${hhmm(it.startTimeMinutes + it.durationMinutes)} ${it.title.take(40)}"
         }.ifBlank { "- none" }
         val todo = flexible.joinToString("\n") { t ->
@@ -40,10 +48,11 @@ object AiPrompts {
                 else -> ""
             }
             val travel = if (t.travelTimeMinutes > 0) ", needs ${t.travelTimeMinutes} min travel before" else ""
-            "- id ${t.id}: ${t.title.take(40)}, ${t.durationMinutes} min$pref$energy$travel"
+            "- id ${t.id}: ${t.title.take(40)} (${t.category}), ${t.durationMinutes} min$pref$energy$travel"
         }
         return """
-            Plan $date. Working hours ${hhmm(dayStartMinutes)}-${hhmm(dayEndMinutes)}. Nothing may start before ${hhmm(earliestMinutes)}.
+            Plan $date. Day ${hhmm(dayStartMinutes)}-${hhmm(dayEndMinutes)}. Nothing may start before ${hhmm(earliestMinutes)}.
+            $work
             Busy (do not overlap):
             $busy
             To place:

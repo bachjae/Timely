@@ -36,25 +36,42 @@ class AiAssistant(private val generator: TextGenerator) {
         habits: List<HabitEntity>,
         dayStartMinutes: Int,
         dayEndMinutes: Int,
-        earliestMinutes: Int
+        earliestMinutes: Int,
+        workHours: com.example.domain.schedule.WorkHours = com.example.domain.schedule.WorkHours.NONE
     ): DayPlan? {
-        if (flexible.isEmpty()) return null
-        val prompt = AiPrompts.planDay(date, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes)
+        val workDay = runCatching { java.time.LocalDate.parse(date) }.getOrNull()?.let(workHours::appliesOn) == true
+        // What the model may place. Blocks under way stay put; completed backlog rows and (on work
+        // days) habits are left to the engine, which knows the rules for them.
+        val (underWay, rest) = flexible.partition {
+            AutoSchedulerEngine.isUnderWay(it, date, dayStartMinutes, earliestMinutes)
+        }
+        val (open, held) = rest.partition { t ->
+            !t.isCompleted && !(workDay && habits.any { it.title.equals(t.title, ignoreCase = true) })
+        }
+        if (open.isEmpty()) return null
+        val busy = fixed + underWay
+        val prompt = AiPrompts.planDay(date, busy, open, dayStartMinutes, dayEndMinutes, earliestMinutes, workHours)
         val slots = generator.generate(prompt)?.let(AiParsers::parsePlan) ?: return null
-        val outcome = PlanVerifier.verify(slots, fixed, flexible, dayStartMinutes, dayEndMinutes, earliestMinutes)
+        val outcome = PlanVerifier.verify(
+            slots, busy, open, dayStartMinutes, dayEndMinutes, earliestMinutes,
+            if (workDay) workHours else com.example.domain.schedule.WorkHours.NONE
+        )
         if (outcome.accepted.isEmpty()) return null
+        val accepted = outcome.accepted.map { it.copy(dateString = date) }
 
         // Hold fixed and accepted blocks in place while the engine fills the rest, then restore flags.
-        val anchors = (fixed + outcome.accepted).map { it.copy(isPinned = true) }
-        val originalPin = (fixed + outcome.accepted).associate { it.id to it.isPinned }
+        val anchors = (busy + accepted).map { it.copy(isPinned = true) }
+        val originalPin = (busy + accepted).associate { it.id to it.isPinned }
         val result = AutoSchedulerEngine.autoScheduleDay(
             dateString = date,
             currentScheduled = anchors,
-            backlogTasks = outcome.leftover,
+            backlogTasks = outcome.leftover + held,
             habits = habits,
             allowSplitting = true,
             dayStartMinutes = dayStartMinutes,
-            dayEndMinutes = dayEndMinutes
+            dayEndMinutes = dayEndMinutes,
+            workHours = workHours,
+            earliestMinutes = earliestMinutes
         ).map { t -> originalPin[t.id]?.let { t.copy(isPinned = it) } ?: t }
         return DayPlan(result, outcome.accepted.size, outcome.rejected)
     }
