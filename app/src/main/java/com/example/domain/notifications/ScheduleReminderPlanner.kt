@@ -15,8 +15,11 @@ object ScheduleReminderPlanner {
         val kind: Kind,
         val minutesUntil: Int
     ) {
-        /** Stable per-day identity, so a reminder fires once even though the worker runs repeatedly. */
-        val dedupeKey: String get() = "${task.dateString}:${task.id}:$kind"
+        /**
+         * Stable identity, so a reminder fires once even though the worker runs repeatedly. A block
+         * moved to another time gets a new one and is announced again.
+         */
+        val dedupeKey: String get() = "${task.dateString}:${task.id}:$kind:${task.startTimeMinutes}"
 
         val title: String
             get() = "Starting soon"

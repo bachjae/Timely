@@ -15,7 +15,9 @@ object Repeat {
 
     /**
      * The occurrence after [current], or null when the rule doesn't repeat or has ended.
-     * Monthly repeats on the 31st land on the last day of shorter months.
+     * Monthly repeats on the 31st land on the last day of shorter months. For MONTHLY, [detail] may
+     * hold the anchor day ("31"), so a short month doesn't move the series to the 28th for good.
+     * [until] is the last day an occurrence may fall on, whatever its time of day.
      */
     fun next(current: LocalDateTime, rule: String, detail: String, until: LocalDateTime? = null): LocalDateTime? {
         val next = when (rule) {
@@ -31,13 +33,33 @@ object Repeat {
                     else current.with(TemporalAdjusters.next(days.first()))
                 }
             }
-            MONTHLY -> current.plusMonths(1)
+            MONTHLY -> current.plusMonths(1).let { m ->
+                val anchor = detail.trim().toIntOrNull()?.takeIf { it in 1..31 }
+                if (anchor == null) m else m.withDayOfMonth(minOf(anchor, m.toLocalDate().lengthOfMonth()))
+            }
             YEARLY -> current.plusYears(1)
             EVERY_N_DAYS -> current.plusDays((detail.toLongOrNull() ?: 1L).coerceAtLeast(1L))
             else -> return null
         }
-        return if (until != null && next.isAfter(until)) null else next
+        return if (until != null && next.toLocalDate().isAfter(until.toLocalDate())) null else next
     }
+
+    /** The first occurrence of the series starting at [current] that is strictly after [after]. */
+    fun nextAfter(
+        current: LocalDateTime, rule: String, detail: String, until: LocalDateTime?, after: LocalDateTime
+    ): LocalDateTime? {
+        // Stepping a blank monthly rule one month at a time would drift after February.
+        val anchored = if (rule == MONTHLY && detail.isBlank()) current.dayOfMonth.toString() else detail
+        var at = current
+        repeat(MAX_STEPS) {
+            at = next(at, rule, anchored, until) ?: return null
+            if (at.isAfter(after)) return at
+        }
+        return null
+    }
+
+    /** Far more than the days in any realistic backlog of a daily reminder. */
+    private const val MAX_STEPS = 20_000
 
     fun label(rule: String, detail: String): String = when (rule) {
         DAILY -> "Daily"

@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -313,72 +315,180 @@ class PlannerViewModel(
     fun editReminder(reminder: ReminderEntity?) = _chrome.update { it.copy(editingReminder = reminder) }
 
     /**
-     * Quick add. With the model on, it reads the line first: a plain reminder is saved at once;
-     * one with a place or an appointment opens the editor, filled in, to confirm. Otherwise, or if
-     * the model gives nothing usable, [fallback] (the rule-based reading) is saved.
+     * Quick add: saves the line as a reminder, a backlog task or a calendar event. The rules in
+     * [com.example.domain.reminders.QuickAddClassifier] decide; with the model on it only fills
+     * the gaps. [pickedType] is the type the user tapped and always wins. The row is saved before
+     * any place lookup, so this works offline.
      */
-    fun quickAdd(text: String, fallback: ReminderEntity) {
-        if (!ai.isActive) { saveReminder(fallback); return }
+    fun quickAdd(text: String, pickedType: com.example.domain.reminders.QuickAddType? = null) {
+        val input = text.trim()
+        if (input.isEmpty()) return
         viewModelScope.launch {
-            _chrome.update { it.copy(aiBusy = true) }
-            val proposal = runCatching { assistant.smartAdd(text) }.getOrNull()
-            if (proposal == null) {
-                _chrome.update { it.copy(aiBusy = false) }
-                saveReminder(fallback)
+            val now = java.time.LocalDateTime.now()
+            val saved = repository.observePlaces().first()
+            var q = com.example.domain.reminders.QuickAddClassifier.classify(input, now, saved.map { it.name }, pickedType)
+            if (smartReady()) q = withModel(q, input, pickedType)
+
+            val known = q.place?.let { name -> saved.firstOrNull { it.name.equals(name, ignoreCase = true) } }
+            // "gym" or "home" names no particular place: searching for it would pick a stranger's.
+            val searchable = known == null && q.place != null && q.place!!.lowercase() !in GENERIC_PLACES
+            val zone = java.time.ZoneId.systemDefault()
+
+            if (q.type == com.example.domain.reminders.QuickAddType.REMINDER) {
+                val dueMillis = q.dueAt?.atZone(zone)?.toInstant()?.toEpochMilli()
+                val trigger = when {
+                    q.place == null -> ReminderEntity.TRIGGER_NONE
+                    q.placeTrigger != ReminderEntity.TRIGGER_NONE -> q.placeTrigger
+                    q.dueAt == null -> ReminderEntity.TRIGGER_ARRIVE
+                    else -> ReminderEntity.TRIGGER_NONE
+                }
+                var row = ReminderEntity(
+                    title = q.title,
+                    dueAtMillis = dueMillis,
+                    isAllDay = q.isAllDay,
+                    repeatRule = q.repeatRule,
+                    // Monthly keeps the day it was made for, so short months don't move it for good.
+                    repeatDetail = if (q.repeatRule == com.example.domain.reminders.Repeat.MONTHLY && q.repeatDetail.isBlank()) {
+                        q.dueAt?.dayOfMonth?.toString().orEmpty()
+                    } else q.repeatDetail,
+                    placeName = q.place.orEmpty()
+                )
+                if (known != null) row = row.copy(
+                    placeAddress = known.address, placeLatitude = known.latitude,
+                    placeLongitude = known.longitude, placeTrigger = trigger
+                )
+                val id = repository.saveReminder(row)
+                val undo: () -> Unit = { viewModelScope.launch { quickAddLock.withLock { repository.deleteReminder(id) } } }
+                val noAlert = "Reminder added. No map location for ${q.place} yet, so no place alert."
+                val missing = known == null && !searchable && q.placeTrigger != ReminderEntity.TRIGGER_NONE
+                toast(if (missing) noAlert else "Reminder added", undo)
+                if (searchable) {
+                    val found = lookUp(q.place!!)
+                    if (found != null) quickAddLock.withLock {
+                        val current = repository.getReminder(id) ?: return@withLock
+                        if (current.placeName != q.place) return@withLock
+                        repository.saveReminder(
+                            current.copy(
+                                placeAddress = found.formattedAddress, placeLatitude = found.latitude,
+                                placeLongitude = found.longitude, placeTrigger = trigger
+                            )
+                        )
+                    } else if (q.placeTrigger != ReminderEntity.TRIGGER_NONE && repository.getReminder(id) != null) {
+                        toast(noAlert, undo)
+                    }
+                }
                 return@launch
             }
-            val zone = java.time.ZoneId.systemDefault()
-            val dueMillis = proposal.dueAt?.atZone(zone)?.toInstant()?.toEpochMilli()
-            val found = proposal.place?.let { runCatching { OpenStreetMapGeocodingService.resolveLocation(it) }.getOrNull() }
-            val savedPlace = proposal.place?.let { name -> places.value.firstOrNull { it.name.equals(name, ignoreCase = true) } }
-            val lat = savedPlace?.latitude ?: found?.latitude
-            val lon = savedPlace?.longitude ?: found?.longitude
-            val address = savedPlace?.address ?: found?.formattedAddress.orEmpty()
-            _chrome.update { it.copy(aiBusy = false) }
-            when {
-                proposal.isEvent && proposal.dueAt != null -> {
-                    val start = proposal.dueAt
-                    editTask(
-                        TaskBlockEntity(
-                            title = proposal.title,
-                            dateString = Dates.format(start.toLocalDate()),
-                            startTimeMinutes = start.hour * 60 + start.minute,
-                            durationMinutes = proposal.durationMinutes,
-                            isPinned = true,
-                            location = proposal.place.orEmpty(),
-                            formattedAddress = address.ifBlank { null },
-                            latitude = lat,
-                            longitude = lon,
-                            travelMode = proposal.travelMode
-                        )
-                    )
+
+            val isEvent = q.type == com.example.domain.reminders.QuickAddType.EVENT
+            val start = if (isEvent) com.example.ui.screens.quickAddEventStart(q.dueAt, q.isAllDay, now) else null
+            val date = start?.toLocalDate() ?: q.dueAt?.toLocalDate() ?: now.toLocalDate()
+            val time = start?.toLocalTime() ?: q.dueAt?.takeUnless { q.isAllDay }?.toLocalTime()
+            val row = TaskBlockEntity(
+                title = q.title,
+                category = q.category,
+                dateString = Dates.format(date),
+                startTimeMinutes = time?.let { it.hour * 60 + it.minute } ?: 0,
+                durationMinutes = q.durationMinutes ?: 60,
+                isPinned = isEvent,
+                isBacklog = !isEvent,
+                isDefensiveLocked = q.isHighPriority,
+                energyLevel = q.energyLevel,
+                timeOfDayPreference = q.timeOfDayPreference,
+                location = q.place.orEmpty(),
+                travelMode = q.travelMode,
+                formattedAddress = known?.address,
+                latitude = known?.latitude,
+                longitude = known?.longitude
+            )
+            val id = repository.insertTask(row)
+            val undo: () -> Unit = {
+                viewModelScope.launch {
+                    quickAddLock.withLock {
+                        repository.deleteTaskById(id)
+                        repository.clearDeparture(com.example.domain.travel.TravelTargets.taskKey(id))
+                    }
                 }
-                proposal.isSimple -> saveReminder(
-                    fallback.copy(
-                        title = proposal.title,
-                        dueAtMillis = dueMillis,
-                        isAllDay = proposal.isAllDay,
-                        repeatRule = proposal.repeatRule,
-                        repeatDetail = proposal.repeatDetail
+            }
+            toast(
+                if (start == null) "Task added to backlog"
+                else "Event added ${Dates.relativeDay(date)} ${Dates.formatTime(start.toLocalTime())}",
+                undo
+            )
+            // Under the lock: re-timing the day rewrites its rows, which must not undo an Undo.
+            if (isEvent) quickAddLock.withLock { afterQuickEvent(row.dateString) }
+            if (searchable) {
+                val found = lookUp(q.place!!) ?: return@launch
+                quickAddLock.withLock {
+                    val current = repository.getAllTasks().first().firstOrNull { it.id == id } ?: return@withLock
+                    if (current.location != q.place) return@withLock
+                    repository.updateTask(
+                        current.copy(formattedAddress = found.formattedAddress, latitude = found.latitude, longitude = found.longitude)
                     )
-                )
-                else -> editReminder(
-                    fallback.copy(
-                        title = proposal.title,
-                        dueAtMillis = dueMillis,
-                        isAllDay = proposal.isAllDay,
-                        repeatRule = proposal.repeatRule,
-                        repeatDetail = proposal.repeatDetail,
-                        placeName = proposal.place.orEmpty(),
-                        placeAddress = address,
-                        placeLatitude = lat,
-                        placeLongitude = lon,
-                        // No time given: remind on arrival there.
-                        placeTrigger = if (dueMillis == null && lat != null) ReminderEntity.TRIGGER_ARRIVE else ReminderEntity.TRIGGER_NONE
-                    )
-                )
+                    if (!current.isBacklog) afterQuickEvent(current.dateString)
+                }
             }
         }
+    }
+
+    private val GENERIC_PLACES = setOf("home", "work", "office", "gym", "school", "library", "uni", "university", "college", "shop", "shops", "store")
+
+    internal var geocode: suspend (String) -> com.example.data.remote.ResolvedLocation? =
+        { OpenStreetMapGeocodingService.resolveLocation(it) }
+    internal var smartReady: () -> Boolean = { ai.isActive }
+    internal var smartRead: suspend (String) -> com.example.domain.ai.SmartAddProposal? = { assistant.smartAdd(it) }
+
+    /** Keeps a late place lookup from bringing back a row that Undo just removed. */
+    private val quickAddLock = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun lookUp(place: String): com.example.data.remote.ResolvedLocation? = try {
+        geocode(place)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    private suspend fun afterQuickEvent(date: String) {
+        repository.recalculateTravelBuffersForDate(date)
+        LeaveAlertWorker.enqueue(getApplication(), 0)
+        refreshDeparturesNow()
+    }
+
+    /** Lets the model fill what the rules left open. Slow, broken or silent: [q] unchanged. */
+    private suspend fun withModel(
+        q: com.example.domain.reminders.QuickAdd,
+        input: String,
+        pickedType: com.example.domain.reminders.QuickAddType?
+    ): com.example.domain.reminders.QuickAdd {
+        _chrome.update { it.copy(aiBusy = true) }
+        val p = try {
+            kotlinx.coroutines.withTimeoutOrNull(8_000) { smartRead(input) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            null
+        } finally {
+            _chrome.update { it.copy(aiBusy = false) }
+        } ?: return q
+
+        var type = pickedType ?: if (q.typeIsExplicit) q.type else p.type
+        val repeat = if (q.repeatRule != com.example.domain.reminders.Repeat.NONE) q.repeatRule else p.repeatRule
+        val modelRepeat = q.repeatRule == com.example.domain.reminders.Repeat.NONE && repeat != com.example.domain.reminders.Repeat.NONE
+        // Blocks can't repeat, so a repeat the model found makes it a reminder.
+        if (modelRepeat && pickedType == null && !q.typeIsExplicit) type = com.example.domain.reminders.QuickAddType.REMINDER
+        val place = q.place ?: p.place
+        return q.copy(
+            type = type,
+            title = if (q.place == null && p.place != null) com.example.domain.ai.AiParsers.withoutPlace(q.title, p.place) else q.title,
+            dueAt = q.dueAt ?: p.dueAt,
+            isAllDay = if (q.dueAt != null) q.isAllDay else p.isAllDay,
+            durationMinutes = q.durationMinutes ?: p.durationMinutes,
+            place = place,
+            travelMode = if (q.travelMode != "DRIVING") q.travelMode else p.travelMode,
+            repeatRule = repeat,
+            repeatDetail = if (modelRepeat) p.repeatDetail else q.repeatDetail
+        )
     }
 
     fun saveReminder(reminder: ReminderEntity, announce: Boolean = true) {

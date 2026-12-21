@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +34,8 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
@@ -53,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
@@ -63,7 +65,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ReminderEntity
 import com.example.domain.ai.ModelManager
+import com.example.domain.reminders.QuickAdd
+import com.example.domain.reminders.QuickAddClassifier
 import com.example.domain.reminders.QuickAddParser
+import com.example.domain.reminders.QuickAddType
 import com.example.domain.reminders.ReminderGrouping
 import com.example.domain.reminders.Repeat
 import com.example.domain.time.Dates
@@ -78,6 +83,7 @@ import com.example.ui.theme.TimelyType
 import com.example.ui.viewmodel.PlannerViewModel
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 /** Human label for a reminder's due time, e.g. "Today 6:30 PM", "Tomorrow", "Mon 12 Jan 9:00 AM". */
@@ -88,52 +94,139 @@ fun dueLabel(r: ReminderEntity, zone: ZoneId = ZoneId.systemDefault()): String? 
     return if (r.isAllDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}"
 }
 
+private fun whenLabel(dt: LocalDateTime, allDay: Boolean): String {
+    val day = Dates.relativeDay(dt.toLocalDate())
+    return if (allDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}"
+}
+
 fun parsedLabel(result: QuickAddParser.Result): String? {
     if (!result.hasInterpretation) return null
     val parts = mutableListOf<String>()
-    result.dueAt?.let { dt ->
-        val day = Dates.relativeDay(dt.toLocalDate())
-        parts += if (result.isAllDay) day else "$day ${Dates.formatTime(dt.toLocalTime())}"
-    }
+    result.dueAt?.let { parts += whenLabel(it, result.isAllDay) }
     if (result.repeatRule != Repeat.NONE) parts += Repeat.label(result.repeatRule, result.repeatDetail)
     return parts.joinToString(" · ")
 }
 
+/** When an event without a stated time starts: the next full hour today, else 09:00. */
+fun quickAddEventStart(dueAt: LocalDateTime?, isAllDay: Boolean, now: LocalDateTime): LocalDateTime {
+    if (dueAt != null && !isAllDay) return dueAt
+    val date = dueAt?.toLocalDate() ?: now.toLocalDate()
+    return when {
+        date != now.toLocalDate() -> date.atTime(9, 0)
+        now.hour >= 23 -> date.plusDays(1).atTime(9, 0)
+        else -> date.atTime(now.hour + 1, 0)
+    }
+}
+
+private fun typeName(type: QuickAddType) = when (type) {
+    QuickAddType.REMINDER -> "Reminder"
+    QuickAddType.TASK -> "Task"
+    QuickAddType.EVENT -> "Event"
+}
+
+private fun durationLabel(minutes: Int): String {
+    val h = minutes / 60
+    val m = minutes % 60
+    return when {
+        h == 0 -> "$m min"
+        m == 0 -> "$h h"
+        else -> "$h h $m min"
+    }
+}
+
+/** What will be saved, before it is saved. Tapping the type chip changes the type. */
+@Composable
+private fun Understood(q: QuickAdd, onType: (QuickAddType) -> Unit) {
+    val isBlock = q.type != QuickAddType.REMINDER
+    val now = LocalDateTime.now()
+    Row(
+        Modifier.padding(top = Space.xs).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(Space.s)
+    ) {
+        TimelyChip(
+            typeName(q.type),
+            Modifier.testTag("quickadd-type"),
+            icon = Icons.Rounded.SwapHoriz,
+            selected = true,
+            onClick = { onType(QuickAddType.entries[(q.type.ordinal + 1) % QuickAddType.entries.size]) }
+        )
+        val whenText = if (q.type == QuickAddType.EVENT) {
+            whenLabel(quickAddEventStart(q.dueAt, q.isAllDay, now), false)
+        } else q.dueAt?.let { whenLabel(it, q.isAllDay) }
+        if (whenText != null) TimelyChip(whenText, icon = Icons.Rounded.Schedule)
+        q.place?.let { place ->
+            val prefix = when (q.placeTrigger) {
+                ReminderEntity.TRIGGER_ARRIVE -> "Arrive · "
+                ReminderEntity.TRIGGER_LEAVE -> "Leave · "
+                else -> ""
+            }
+            TimelyChip(prefix + place, icon = Icons.Rounded.Place)
+        }
+        if (isBlock) TimelyChip(durationLabel(q.durationMinutes ?: 60), icon = Icons.Rounded.Timelapse)
+        if (isBlock) TimelyChip(q.category)
+        if (q.repeatRule != Repeat.NONE) {
+            TimelyChip(if (isBlock) "Won’t repeat" else Repeat.label(q.repeatRule, q.repeatDetail), icon = Icons.Rounded.Repeat)
+        }
+    }
+}
+
 /**
- * Samsung Reminder-style quick add: type naturally, the parsed date shows as a chip, the
- * Time/Place/Repeat/Image/Checklist chips open the full editor with that field focused.
+ * Samsung Reminder-style quick add: type naturally and see what was understood (reminder, task or
+ * event, when, where) before saving. The Time/Place/Repeat/Image/Checklist chips open the full
+ * reminder editor with the draft filled in.
  */
 @Composable
 fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
     var text by remember { mutableStateOf("") }
+    var pickedType by remember { mutableStateOf<QuickAddType?>(null) }
     var focused by remember { mutableStateOf(false) }
     val chrome by planner.chrome.collectAsState()
     val aiOn by planner.aiEnabled.collectAsState()
     val aiState by planner.aiState.collectAsState()
+    val places by planner.places.collectAsState()
     val smart = aiOn && aiState is ModelManager.State.Ready
-    val parsed = remember(text) { if (text.isBlank()) null else QuickAddParser.parse(text) }
+    val parsed = remember(text, pickedType, places) {
+        if (text.isBlank()) null
+        else QuickAddClassifier.classify(text, LocalDateTime.now(), places.map { it.name }, pickedType)
+    }
 
     fun draft(): ReminderEntity {
         val p = parsed
         val zone = ZoneId.systemDefault()
+        val known = p?.place?.let { name -> places.firstOrNull { it.name.equals(name, ignoreCase = true) } }
         return ReminderEntity(
             title = p?.title?.ifBlank { text.trim() } ?: text.trim(),
             dueAtMillis = p?.dueAt?.atZone(zone)?.toInstant()?.toEpochMilli(),
             isAllDay = p?.isAllDay ?: false,
             repeatRule = p?.repeatRule ?: Repeat.NONE,
-            repeatDetail = p?.repeatDetail ?: ""
+            repeatDetail = p?.repeatDetail ?: "",
+            placeName = p?.place.orEmpty(),
+            placeAddress = known?.address.orEmpty(),
+            placeLatitude = known?.latitude,
+            placeLongitude = known?.longitude,
+            placeTrigger = when {
+                known == null -> ReminderEntity.TRIGGER_NONE
+                p.placeTrigger != ReminderEntity.TRIGGER_NONE -> p.placeTrigger
+                p.dueAt == null -> ReminderEntity.TRIGGER_ARRIVE
+                else -> ReminderEntity.TRIGGER_NONE
+            }
         )
+    }
+
+    fun clear() {
+        text = ""
+        pickedType = null
     }
 
     fun submit() {
         if (text.isBlank()) return
-        planner.quickAdd(text.trim(), draft())
-        text = ""
+        planner.quickAdd(text.trim(), pickedType)
+        clear()
     }
 
     fun openEditor() {
         planner.editReminder(if (text.isBlank()) ReminderEntity(title = "") else draft())
-        text = ""
+        clear()
     }
 
     Column(
@@ -147,8 +240,7 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                 if (text.isEmpty()) Text(
                     when {
                         chrome.aiBusy -> "Reading that on device…"
-                        smart -> "Add a reminder or event"
-                        else -> "Add a reminder"
+                        else -> "Add a reminder, task or event"
                     },
                     style = TimelyType.Body, color = TimelyColors.TextMuted
                 )
@@ -162,13 +254,13 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                 }
                 BasicTextField(
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = { text = it; if (it.isBlank()) pickedType = null },
                     textStyle = TimelyType.Body.copy(color = TimelyColors.TextPrimary),
                     cursorBrush = SolidColor(TimelyColors.Accent),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                     visualTransformation = { androidx.compose.ui.text.input.TransformedText(highlighted, androidx.compose.ui.text.input.OffsetMapping.Identity) },
-                    modifier = Modifier.fillMaxWidth().onFocus { focused = it }
+                    modifier = Modifier.fillMaxWidth().testTag("quickadd-field").onFocus { focused = it }
                 )
             }
             Spacer(Modifier.width(Space.s))
@@ -191,15 +283,7 @@ fun QuickAddComposer(planner: PlannerViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
-        val label = parsed?.let(::parsedLabel)
-        AnimatedVisibility(label != null) {
-            Row(Modifier.padding(top = Space.s), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.clip(CircleShape).border(1.dp, TimelyColors.Accent.copy(alpha = 0.5f), CircleShape)
-                        .padding(horizontal = Space.m, vertical = Space.xs)
-                ) { Text(label.orEmpty(), style = TimelyType.Caption, color = TimelyColors.Accent) }
-            }
-        }
+        if (parsed != null) Understood(parsed) { pickedType = it }
         AnimatedVisibility(focused || text.isNotEmpty()) {
             Row(
                 Modifier.padding(top = Space.s).horizontalScroll(rememberScrollState()),
@@ -301,8 +385,12 @@ fun ReminderRow(planner: PlannerViewModel, r: ReminderEntity, overdue: Boolean) 
                 val meta = buildList {
                     dueLabel(r)?.let { add(if (overdue) "Overdue · $it" else it) }
                     if (r.repeatRule != Repeat.NONE) add(Repeat.label(r.repeatRule, r.repeatDetail))
-                    if (r.placeTrigger != ReminderEntity.TRIGGER_NONE && r.placeName.isNotBlank()) {
-                        add((if (r.placeTrigger == ReminderEntity.TRIGGER_ARRIVE) "Arrive · " else "Leave · ") + r.placeName)
+                    if (r.placeName.isNotBlank()) {
+                        add(when (r.placeTrigger) {
+                            ReminderEntity.TRIGGER_ARRIVE -> "Arrive · "
+                            ReminderEntity.TRIGGER_LEAVE -> "Leave · "
+                            else -> ""
+                        } + r.placeName)
                     }
                     val items = r.checklist.lines().filter { it.isNotBlank() }
                     if (items.isNotEmpty()) add("${items.count { it.startsWith("[x] ") }}/${items.size}")

@@ -1,6 +1,5 @@
 package com.example.domain.ai
 
-import com.example.domain.reminders.QuickAddParser
 import com.example.domain.reminders.Repeat
 import com.squareup.moshi.Moshi
 import java.time.LocalDate
@@ -17,7 +16,13 @@ data class SmartAddProposal(
     val place: String?,
     val travelMode: String,
     val repeatRule: String,
-    val repeatDetail: String
+    val repeatDetail: String,
+    val type: com.example.domain.reminders.QuickAddType =
+        if (isEvent) com.example.domain.reminders.QuickAddType.EVENT else com.example.domain.reminders.QuickAddType.REMINDER,
+    val category: String = "Essential",
+    val timeOfDayPreference: String = "ANY",
+    val placeTrigger: String = "NONE",
+    val isHighPriority: Boolean = false
 ) {
     /** Nothing to confirm: no place to geocode and not a calendar block. Saved straight away. */
     val isSimple: Boolean get() = !isEvent && place == null
@@ -96,23 +101,25 @@ object AiParsers {
         return words.count { it in typed } * 2 >= words.size
     }
 
+    /** [title] without the place the model found, so "Coffee at Blue Bottle" reads "Coffee". */
+    internal fun withoutPlace(title: String, place: String): String = title
+        .replace(Regex("(?i)(?<![\\p{L}\\d])(?:(?:at|in)\\s+|@\\s*)?(?:the\\s+)?" + Regex.escape(place) + "(?![\\p{L}\\d])"), " ")
+        .replace(Regex("\\s+"), " ").trim(' ', ',', '-')
+        .ifBlank { title }
+
     /**
-     * Merges the model's reading of [input] with [QuickAddParser]'s. The parser wins on anything
-     * it recognised (it is exact); the model fills what the parser can't read: whether this is a
-     * calendar block, its length, the place and how to get there.
+     * Merges the model's reading of [input] with [QuickAddClassifier]'s. The rules win on anything
+     * they recognised (they are exact); the model only fills gaps: a date, whether this is a
+     * calendar block, its length, the place, how to get there and a repeat.
      */
     fun parseSmartAdd(output: String, input: String, now: LocalDateTime): SmartAddProposal? {
         val obj = parseObject(output) ?: return null
-        val rule = QuickAddParser.parse(input, now)
+        val base = com.example.domain.reminders.QuickAddClassifier.classify(input, now)
+        if (base.title.isBlank()) return null
 
-        val place = obj.str("place")?.take(100)?.takeIf { grounded(it, input) }
-        val modelTitle = obj.str("title")?.take(120)?.takeIf { grounded(it, input) }
-        val title = modelTitle ?: rule.title
-        if (title.isBlank()) return null
-
-        // Dates: the parser's reading if it had one; otherwise the model's, within the next year.
-        var dueAt = rule.dueAt
-        var allDay = rule.isAllDay
+        // Dates: the rules' reading if they had one; otherwise the model's, within the next year.
+        var dueAt = base.dueAt
+        var allDay = base.isAllDay
         if (dueAt == null) {
             val date = parseDate(obj.str("date"))?.takeIf { !it.isBefore(now.toLocalDate()) && it.isBefore(now.toLocalDate().plusYears(1)) }
             val time = parseTime(obj.str("time"))
@@ -126,19 +133,8 @@ object AiParsers {
             }
         }
 
-        val wantsEvent = obj.str("kind")?.lowercase() == "event"
-        // A block on the calendar needs a start time.
-        val isEvent = wantsEvent && dueAt != null && !allDay
-        val duration = (obj.int("duration") ?: 60).let { if (it in 5..720) it else 60 }
-
-        val mode = when (obj.str("mode")?.lowercase()) {
-            "walk", "walking" -> "WALKING"
-            "cycle", "cycling", "bike" -> "CYCLING"
-            else -> "DRIVING"
-        }
-
-        var repeat = rule.repeatRule
-        var repeatDetail = rule.repeatDetail
+        var repeat = base.repeatRule
+        var repeatDetail = base.repeatDetail
         if (repeat == Repeat.NONE) {
             when (obj.str("repeat")?.lowercase()) {
                 "daily" -> repeat = Repeat.DAILY
@@ -152,16 +148,39 @@ object AiParsers {
             }
         }
 
+        // A block on the calendar needs a start time.
+        val wantsEvent = obj.str("kind")?.lowercase() == "event" && dueAt != null && !allDay
+        val type = when {
+            base.typeIsExplicit -> base.type
+            wantsEvent -> com.example.domain.reminders.QuickAddType.EVENT
+            else -> base.type
+        }
+        val duration = base.durationMinutes ?: obj.int("duration")?.takeIf { it in 5..720 } ?: 60
+
+        val modelPlace = if (base.place != null) null else obj.str("place")?.take(100)?.takeIf { grounded(it, input) }
+        val title = modelPlace?.let { withoutPlace(base.title, it) } ?: base.title
+
+        val mode = if (base.travelMode != "DRIVING") base.travelMode else when (obj.str("mode")?.lowercase()) {
+            "walk", "walking" -> "WALKING"
+            "cycle", "cycling", "bike" -> "CYCLING"
+            else -> "DRIVING"
+        }
+
         return SmartAddProposal(
-            isEvent = isEvent,
+            isEvent = type == com.example.domain.reminders.QuickAddType.EVENT,
             title = title,
             dueAt = dueAt,
             isAllDay = allDay,
             durationMinutes = duration,
-            place = place,
+            place = base.place ?: modelPlace,
             travelMode = mode,
             repeatRule = repeat,
-            repeatDetail = repeatDetail
+            repeatDetail = repeatDetail,
+            type = type,
+            category = base.category,
+            timeOfDayPreference = base.timeOfDayPreference,
+            placeTrigger = base.placeTrigger,
+            isHighPriority = base.isHighPriority
         )
     }
 

@@ -139,4 +139,13 @@ class ScheduleReminderPlannerTest {
 
         assertEquals(listOf(2L, 1L), due.map { it.task.id })
     }
+
+    @Test
+    fun `a block moved later is announced again`() {
+        val first = ScheduleReminderPlanner.dueReminders(listOf(task(startTimeMinutes = 600)), 592, 10, emptySet())
+        val moved = ScheduleReminderPlanner.dueReminders(
+            listOf(task(startTimeMinutes = 700)), 692, 10, setOf(first.single().dedupeKey)
+        )
+        assertEquals(1, moved.size)
+    }
 }

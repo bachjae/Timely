@@ -66,21 +66,18 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
 
         try {
             client.newCall(request).execute().use { response ->
-                when (response.code) {
-                    401, 403 -> return@withContext Result.failure(
-                        error(
-                            if (manager.token.isBlank()) "Gemma needs a Hugging Face token: accept the licence, then add a read token"
-                            else "Hugging Face refused the token. Check it has read access and the licence is accepted"
-                        )
-                    )
-                    404 -> return@withContext Result.failure(error("Model not found at that address"))
-                    416 -> { part.delete(); return@withContext Result.retry() }
+                permanentError(response.code, manager.token.isNotBlank())?.let {
+                    return@withContext Result.failure(error(it))
                 }
+                if (response.code == 416) { part.delete(); return@withContext Result.retry() }
                 if (!response.isSuccessful) return@withContext retryOrFail("Server error ${response.code}")
                 val body = response.body
                 val resumed = response.code == 206
                 val start = if (resumed) existing else 0L
                 val total = start + body.contentLength().coerceAtLeast(0)
+                ModelManager.spaceProblem(part.parentFile!!.usableSpace, total - start)?.let {
+                    return@withContext Result.failure(error(it))
+                }
 
                 FileOutputStream(part, resumed).use { out ->
                     body.byteStream().use { input ->
@@ -103,6 +100,10 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 }
             }
         } catch (e: IOException) {
+            // Retrying can't help a full disk; the part file is kept so the download can resume.
+            if (part.parentFile!!.usableSpace < 1_000_000) {
+                return@withContext Result.failure(error("Your phone ran out of space. Free some up, then resume"))
+            }
             return@withContext retryOrFail(e.message ?: "Connection lost")
         }
 
@@ -127,5 +128,14 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         const val KEY_ERROR = "error"
         private const val NOTIFICATION_ID = 7301
         private const val MAX_ATTEMPTS = 8
+
+        /** What to tell the user for a response that retrying won't fix, or null. */
+        internal fun permanentError(code: Int, hasToken: Boolean): String? = when (code) {
+            401, 403 ->
+                if (!hasToken) "Gemma needs a Hugging Face token: accept the licence, then add a read token"
+                else "Hugging Face refused the token. Check it has read access and the licence is accepted"
+            404 -> "Model not found at that address"
+            else -> null
+        }
     }
 }
