@@ -159,6 +159,8 @@ class C4ViewModelTest {
         val block = insert(studio())
         planner.moveToBacklog(block)
         await("backlog") { row(block.id)?.isBacklog == true }
+        // Its message comes a moment after the save; wait, or it can replace the delete's undo.
+        await("moved toast") { planner.chrome.value.toast?.message == "Moved to Backlog" }
         planner.deleteTask(row(block.id)!!)
         await("deleted") { row(block.id) == null }
         await("toast") { planner.chrome.value.toast?.undo != null }
