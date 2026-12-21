@@ -95,7 +95,7 @@ class ModelSetupTest {
 
     private fun show(state: State, unsupported: String? = null, loadError: String? = null) {
         val db = AppDatabase.getDatabase(app)
-        val planner = PlannerViewModel(app, PlannerRepository(db, app))
+        val planner = PlannerViewModel(app, PlannerRepository(db, app, offlineTravel()))
         compose.setContent {
             TimelyTheme { AiSetup(planner, "hf_x", {}, {}, unsupported, state, loadError) }
         }

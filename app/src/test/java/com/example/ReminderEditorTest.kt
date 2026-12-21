@@ -58,7 +58,7 @@ class ReminderEditorTest {
         app = ApplicationProvider.getApplicationContext()
         val db = AppDatabase.getDatabase(app)
         runBlocking { withContext(Dispatchers.IO) { db.clearAllTables() } }
-        repo = PlannerRepository(db, app)
+        repo = PlannerRepository(db, app, offlineTravel())
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     }
 

@@ -83,7 +83,7 @@ abstract class ScreenshotTest {
     fun seed() = runBlocking {
         com.example.ui.components.LiquidGlassConfig.shaders = false
         app = ApplicationProvider.getApplicationContext()
-        repo = PlannerRepository(AppDatabase.getDatabase(app), app)
+        repo = PlannerRepository(AppDatabase.getDatabase(app), app, offlineTravel())
         val today = Dates.today()
         repo.saveSettings(
             AppSettingsEntity(

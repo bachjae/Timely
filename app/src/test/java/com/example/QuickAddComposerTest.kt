@@ -72,7 +72,7 @@ class QuickAddComposerTest {
         com.example.ui.components.LiquidGlassConfig.shaders = false
         val app = ApplicationProvider.getApplicationContext<Application>()
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).allowMainThreadQueries().build()
-        repo = PlannerRepository(db, app)
+        repo = PlannerRepository(db, app, offlineTravel())
         planner = PlannerViewModel(app, repo)
         planner.geocode = { asked += it; null }
         planner.smartReady = { false }
@@ -187,6 +187,27 @@ class QuickAddComposerTest {
         assertEquals("Blue Bottle", t.location)
         assertNull(t.latitude)
         assertNull(t.longitude)
+    }
+
+    @Test fun `undo does not wait for a slow place search`() {
+        val answer = CompletableDeferred<ResolvedLocation?>()
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val hanging = com.example.data.repository.TravelServices(
+            route = { _, _, _, _ -> null },
+            geocode = { asked += it; answer.await() },
+            position = { null }
+        )
+        planner = PlannerViewModel(app, PlannerRepository(db, app, hanging))
+        planner.geocode = { null }
+        planner.smartReady = { false }
+        planner.quickAdd("meeting at Blue Bottle tomorrow 2pm")
+        await { asked.isNotEmpty() }
+        try {
+            undo()
+            await { tasks().isEmpty() }
+        } finally {
+            answer.complete(null) // measuring holds a lock the other tests share
+        }
     }
 
     @Test fun `a place found later updates the block but an undone block is not brought back`() {

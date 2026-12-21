@@ -47,7 +47,7 @@ class ReminderFlowTest {
         app = ApplicationProvider.getApplicationContext()
         val db = AppDatabase.getDatabase(app)
         runBlocking { withContext(Dispatchers.IO) { db.clearAllTables() } }
-        repo = PlannerRepository(db, app)
+        repo = PlannerRepository(db, app, offlineTravel())
         planner = PlannerViewModel(app, repo)
     }
 

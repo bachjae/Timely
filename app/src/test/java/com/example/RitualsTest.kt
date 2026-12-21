@@ -64,7 +64,7 @@ class RitualsTest {
             .setQueryExecutor { it.run() }
             .setTransactionExecutor { it.run() }
             .build()
-        repo = PlannerRepository(db, app)
+        repo = PlannerRepository(db, app, offlineTravel())
         // The repository creates the settings row in the background; wait so it can't overwrite ours.
         runBlocking { while (db.appSettingsDao().getSettings() == null) kotlinx.coroutines.delay(5) }
         runBlocking {

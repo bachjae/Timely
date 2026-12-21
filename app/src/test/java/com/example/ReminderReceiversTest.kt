@@ -50,7 +50,7 @@ class ReminderReceiversTest {
         app = ApplicationProvider.getApplicationContext()
         val db = AppDatabase.getDatabase(app)
         runBlocking { withContext(Dispatchers.IO) { db.clearAllTables() } }
-        repo = PlannerRepository(db, app)
+        repo = PlannerRepository(db, app, offlineTravel())
         app.getSharedPreferences("timely_reminder_alarms", Context.MODE_PRIVATE).edit().clear().commit()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         ShadowAlarmManager.setCanScheduleExactAlarms(true)

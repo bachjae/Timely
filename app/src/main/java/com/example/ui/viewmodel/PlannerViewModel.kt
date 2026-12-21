@@ -562,18 +562,19 @@ class PlannerViewModel(
                 else "Event added ${Dates.relativeDay(date)} ${Dates.formatTime(start.toLocalTime())}",
                 undo
             )
-            // Under the lock: re-timing the day rewrites its rows, which must not undo an Undo.
-            if (isEvent) quickAddLock.withLock { afterQuickEvent(row.dateString) }
+            // Not under the lock: this can wait on the network, and Undo must not wait with it.
+            if (isEvent) afterQuickEvent(row.dateString)
             if (searchable) {
                 val found = lookUp(q.place!!) ?: return@launch
-                quickAddLock.withLock {
-                    val current = repository.getAllTasks().first().firstOrNull { it.id == id } ?: return@withLock
-                    if (current.location != q.place) return@withLock
+                val updated = quickAddLock.withLock {
+                    val current = repository.getAllTasks().first().firstOrNull { it.id == id } ?: return@withLock null
+                    if (current.location != q.place) return@withLock null
                     repository.updateTask(
                         current.copy(formattedAddress = found.formattedAddress, latitude = found.latitude, longitude = found.longitude)
                     )
-                    if (!current.isBacklog) afterQuickEvent(current.dateString)
+                    current
                 }
+                if (updated != null && !updated.isBacklog) afterQuickEvent(updated.dateString)
             }
         }
     }

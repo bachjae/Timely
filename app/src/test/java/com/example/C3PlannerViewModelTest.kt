@@ -43,7 +43,7 @@ class C3PlannerViewModelTest {
             .setQueryExecutor { it.run() }
             .setTransactionExecutor { it.run() }
             .build()
-        repo = PlannerRepository(db, app)
+        repo = PlannerRepository(db, app, offlineTravel())
         // The repository creates the settings row in the background; wait so it can't overwrite ours.
         runBlocking { repo.seeding.join() }
     }
@@ -98,7 +98,7 @@ class C3PlannerViewModelTest {
         runBlocking { repo.saveSettings(AppSettingsEntity(onboardingCompleted = true)) }
         // Real executors: the lost update needs the read and the write to interleave.
         val real = Room.databaseBuilder(app, AppDatabase::class.java, "c3-race.db").build()
-        val realRepo = PlannerRepository(real, app)
+        val realRepo = PlannerRepository(real, app, offlineTravel())
         runBlocking { realRepo.seeding.join() }
         runBlocking { realRepo.saveSettings(AppSettingsEntity(onboardingCompleted = true)) }
         val vm = PlannerViewModel(app, realRepo).also { idle() }
@@ -189,7 +189,7 @@ class C3PlannerViewModelTest {
             .setQueryExecutor { if (holding) held.add(it) else it.run() }
             .setTransactionExecutor { it.run() }
             .build()
-        val slowRepo = PlannerRepository(slow, app)
+        val slowRepo = PlannerRepository(slow, app, offlineTravel())
         runBlocking { slowRepo.seeding.join() }
         runBlocking { slowRepo.saveSettings(AppSettingsEntity(onboardingCompleted = true, dayStartMinutes = 0, dayEndMinutes = 1440)) }
         idle()

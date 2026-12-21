@@ -98,7 +98,7 @@ private class FakeLocation : LocationSource {
 private class Fakes(val app: Application = ApplicationProvider.getApplicationContext()) {
     val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
         .allowMainThreadQueries().setQueryExecutor { it.run() }.setTransactionExecutor { it.run() }.build()
-    val repo = PlannerRepository(db, app)
+    val repo = PlannerRepository(db, app, offlineTravel())
     val location = FakeLocation()
     var search: suspend (String) -> List<ResolvedLocation> = { emptyList() }
     var routes: suspend () -> List<Route> = { listOf(route()) }

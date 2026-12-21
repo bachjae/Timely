@@ -61,7 +61,7 @@ class ProfilePagesTest {
         app = ApplicationProvider.getApplicationContext()
         db = AppDatabase.getDatabase(app)
         runBlocking(Dispatchers.IO) { db.clearAllTables() }
-        repo = PlannerRepository(db, app)
+        repo = PlannerRepository(db, app, offlineTravel())
         runBlocking { repo.saveSettings(AppSettingsEntity(onboardingCompleted = true)) }
     }
 

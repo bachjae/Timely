@@ -45,7 +45,7 @@ class OnboardingFlowTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val db = AppDatabase.getDatabase(app)
         runBlocking(Dispatchers.IO) { db.clearAllTables() }
-        repo = PlannerRepository(db, app)
+        repo = PlannerRepository(db, app, offlineTravel())
     }
 
     private fun start() {

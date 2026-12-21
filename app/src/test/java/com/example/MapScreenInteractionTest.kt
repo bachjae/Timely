@@ -111,7 +111,7 @@ internal class MapHarness(private val compose: ComposeContentTestRule) {
     val app: Application = ApplicationProvider.getApplicationContext()
     val db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
         .allowMainThreadQueries().setQueryExecutor { it.run() }.setTransactionExecutor { it.run() }.build()
-    val repo = PlannerRepository(db, app)
+    val repo = PlannerRepository(db, app, offlineTravel())
     val location = MapUiFakeLocation()
     var found: List<ResolvedLocation> = emptyList()
     var routes: List<Route> = listOf(mapRoute())
